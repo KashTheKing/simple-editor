@@ -29,40 +29,34 @@ fn acts_if(ui: &mut egui::Ui, on: bool, items: &[Option<Action>]) {
     ui.add_enabled_ui(on, |ui| acts(ui, items));
 }
 
-/// Window menu: the everyday panels first, then the niche ones under More ▸ (hidden, not deleted).
-const MAIN_PANES: [Pane; 23] = [
+/// Window menu: the eight everyday panels first, then every other one under More panels ▸ (hidden,
+/// not deleted), alphabetical with a filter box (ws:simplicity change 27).
+const MAIN_PANES: [Pane; 8] = [
     Pane::Library,
-    Pane::MediaBrowser,
     Pane::Presets,
-    Pane::Source,
     Pane::Preview,
     Pane::Inspector,
     Pane::Timeline,
     Pane::Mixer,
-    Pane::AudioScopes, // ws:parity-audio
     Pane::Subtitles,
+    Pane::Export,
+];
+const MORE_PANES: [Pane; 25] = [
+    Pane::MediaBrowser,
+    Pane::Source,
+    Pane::AudioScopes,
     Pane::Markers,
     Pane::Scopes,
-    Pane::Export,
     Pane::Jobs,
-    // ---- ws:perf-window ----
     Pane::Performance,
-    // ---- ws:pro-schema ----
     Pane::Assistant,
-    // ---- feat/styles-context ----
     Pane::Context,
-    // ---- ws:panels-multiscreen ----
     Pane::Voiceover,
     Pane::Transcript,
     Pane::Rendering,
-    // ---- feat/recorder-2 ----
     Pane::ScreenRecording,
-    // ---- ws:device-emulator ----
     Pane::Emulator,
-    // ---- feat/reference-clips ----
     Pane::References,
-];
-const MORE_PANES: [Pane; 10] = [
     Pane::Grade,
     Pane::Clips,
     Pane::Curves,
@@ -72,7 +66,6 @@ const MORE_PANES: [Pane; 10] = [
     Pane::Moodboard,
     Pane::History,
     Pane::AutoCut,
-    // ---- feat/scripts-editor ----
     Pane::ScriptEditor,
 ];
 
@@ -482,13 +475,36 @@ impl App {
                     layout_ctl::switch_page(self, page);
                 }
             }
+            // ws:simplicity (change 41): which pages the page bar shows
+            ui.separator();
+            menu::sub(ui, None, "Show in the page bar", |ui| {
+                for page in self.settings.pages.clone() {
+                    let shown = !self.settings.hidden_pages.contains(&page);
+                    if menu::check(ui, shown, &page, "").clicked() {
+                        if shown {
+                            self.settings.hidden_pages.retain(|p| p != &page);
+                            self.settings.hidden_pages.push(page);
+                        } else {
+                            self.settings.hidden_pages.retain(|p| p != &page);
+                        }
+                        self.settings.save();
+                    }
+                }
+            });
         });
         ui.separator();
         for p in MAIN_PANES {
             self.pane_row(ui, p);
         }
-        menu::sub(ui, None, "More", |ui| {
-            for p in MORE_PANES {
+        menu::sub(ui, None, "More panels", |ui| {
+            let fid = egui::Id::new("more_panels_filter");
+            let mut q: String = ui.data(|d| d.get_temp(fid)).unwrap_or_default();
+            ui.add(egui::TextEdit::singleline(&mut q).hint_text("Find a panel").desired_width(160.0)).request_focus();
+            ui.data_mut(|d| d.insert_temp(fid, q.clone()));
+            let ql = q.to_lowercase();
+            let mut more: Vec<Pane> = MORE_PANES.iter().copied().filter(|p| p.title().to_lowercase().contains(&ql)).collect();
+            more.sort_by_key(|p| p.title().to_lowercase());
+            for p in more {
                 self.pane_row(ui, p);
             }
         });

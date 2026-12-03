@@ -573,6 +573,10 @@ pub struct Settings {
     /// The pages in switcher order (Alt+1..6 = the first six): built-ins (`ui::layout::PAGES` names)
     /// and custom ones, any of them deletable. Missing in an older file = the six built-ins.
     pub pages: Vec<String>,
+    /// ws:simplicity (change 41): pages kept off the page bar (View ▸ Pages ticks them back on). Their
+    /// layouts and keys stay. Missing in an older file = Media, Plan and Animate, like a fresh install.
+    #[serde(default = "default_hidden_pages")]
+    pub hidden_pages: Vec<String>,
     /// The other pages' trees as JSON, by page name - the current page's own lives in `layout`.
     pub page_layouts: BTreeMap<String, String>,
     /// Window ▸ Layout ▸ Lock panels: a tab only clicks. Off (the default) a tab drags to re-dock;
@@ -1129,6 +1133,7 @@ impl Default for Settings {
             page: String::new(),
             track_kinds: BTreeMap::new(),
             pages: crate::ui::layout::PAGES.iter().map(|p| p.to_string()).collect(),
+            hidden_pages: default_hidden_pages(),
             page_layouts: BTreeMap::new(),
             panels_locked: false,
             page_defaults: BTreeMap::new(),
@@ -1514,6 +1519,12 @@ impl Settings {
 /// so it never reads or writes the real profile.
 #[cfg(test)]
 pub static TEST_DIR: std::sync::Mutex<Option<PathBuf>> = std::sync::Mutex::new(None);
+
+/// The pages a first start keeps off the page bar: four pages, each one clear task (Edit, Color, Audio,
+/// Export). See `Settings::hidden_pages`.
+fn default_hidden_pages() -> Vec<String> {
+    ["Media", "Plan", "Animate"].iter().map(|p| p.to_string()).collect()
+}
 
 #[cfg(test)]
 mod tests {
