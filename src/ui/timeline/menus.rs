@@ -320,7 +320,7 @@ pub(super) fn clip_menu(
             });
         }
         menu::sub(ui, None, "Add", |ui| {
-            acts(ui, &[Some(AddMarker), Some(AddTransition), Some(AddTransitionEnd)]);
+            acts(ui, &[Some(AddClipMarker), Some(AddTransition), Some(AddTransitionEnd)]);
             // a mask means nothing on audio
             if !m.audio {
                 acts(ui, &[Some(AddMask)]);

@@ -473,6 +473,8 @@ enum PageOp {
     Delete(String),
     Move(usize, usize),
     Restore,
+    /// ws:simplicity: take a page off the bar (it keeps its layout and key)
+    Hide(String),
     /// Open the name dialog: `Some(page)` renames it, `None` makes a new page.
     Name(Option<String>),
 }
@@ -488,6 +490,19 @@ struct NameDialog {
 
 fn apply_page_op(app: &mut App, op: PageOp) {
     let result = match op {
+        PageOp::Hide(page) => {
+            if !app.settings.hidden_pages.contains(&page) {
+                app.settings.hidden_pages.push(page.clone());
+            }
+            if app.settings.page == page {
+                let next = app.settings.pages.iter().find(|p| !app.settings.hidden_pages.contains(p)).cloned();
+                if let Some(next) = next {
+                    switch_page(app, &next);
+                }
+            }
+            app.settings.save();
+            Ok(())
+        }
         PageOp::Reset(page, builtin) => {
             reset_page(app, &page, builtin);
             Ok(())
@@ -573,7 +588,13 @@ fn name_dialog(app: &mut App, ctx: &egui::Context, id: egui::Id) {
 /// page on screen filled with the accent. Drag a page to reorder it; right-click for New Page… /
 /// Rename… / Duplicate / Delete / Move / Reset / Restore Default Pages.
 pub(super) fn page_switcher(app: &mut App, ui: &mut egui::Ui) {
-    let pages = app.settings.pages.clone();
+    // ws:simplicity (change 41): hidden pages leave the bar (the one on screen always shows); `idx` maps
+    // a shown slot back to its place in `Settings.pages`, which keys, moves and deletes work on
+    let all = app.settings.pages.clone();
+    let idx: Vec<usize> = (0..all.len())
+        .filter(|&i| all[i] == app.settings.page || !app.settings.hidden_pages.contains(&all[i]))
+        .collect();
+    let pages: Vec<String> = idx.iter().map(|&i| all[i].clone()).collect();
     let font = egui::TextStyle::Button.resolve(ui.style());
     let pad = ui.spacing().button_padding.x * 2.0 + 12.0;
     let widths: Vec<f32> = pages
@@ -618,7 +639,7 @@ pub(super) fn page_switcher(app: &mut App, ui: &mut egui::Ui) {
                 if on {
                     b = b.fill(accent);
                 }
-                let key = PAGE_ACTIONS.get(i).map(|&a| app.hotkeys.text(a)).unwrap_or_default();
+                let key = PAGE_ACTIONS.get(idx[i]).map(|&a| app.hotkeys.text(a)).unwrap_or_default();
                 let r = b.atom_ui(ui).response.on_hover_text(format!("{page} page   {key}\nDrag to reorder, right-click for more"));
                 rects.push(r.rect);
                 if r.clicked() && !on {
@@ -639,17 +660,20 @@ pub(super) fn page_switcher(app: &mut App, ui: &mut egui::Ui) {
                     if menu::row(ui, None, "Duplicate", "").clicked() {
                         op = Some(PageOp::Duplicate(page.clone()));
                     }
-                    let del = ui.add_enabled_ui(pages.len() > 1, |ui| menu::row(ui, None, "Delete", ""));
+                    if menu::row(ui, None, "Hide", "").on_hover_text("View ▸ Pages brings it back").clicked() {
+                        op = Some(PageOp::Hide(page.clone()));
+                    }
+                    let del = ui.add_enabled_ui(all.len() > 1, |ui| menu::row(ui, None, "Delete", ""));
                     if del.inner.on_disabled_hover_text("At least one page must stay").clicked() {
                         op = Some(PageOp::Delete(page.clone()));
                     }
                     ui.separator();
                     if ui.add_enabled_ui(i > 0, |ui| menu::row(ui, None, "Move Left", "")).inner.clicked() {
-                        op = Some(PageOp::Move(i, i - 1));
+                        op = Some(PageOp::Move(idx[i], idx[i - 1]));
                     }
                     let last = i + 1 == pages.len();
                     if ui.add_enabled_ui(!last, |ui| menu::row(ui, None, "Move Right", "")).inner.clicked() {
-                        op = Some(PageOp::Move(i, i + 1));
+                        op = Some(PageOp::Move(idx[i], idx[i + 1]));
                     }
                     ui.separator();
                     if menu::row(ui, None, "Reset Page Layout", "").clicked() {
@@ -660,7 +684,7 @@ pub(super) fn page_switcher(app: &mut App, ui: &mut egui::Ui) {
                     if b.inner.on_disabled_hover_text(NO_SAVED_DEFAULT).clicked() {
                         op = Some(PageOp::Reset(page.clone(), true));
                     }
-                    let missing = PAGES.iter().any(|p| !pages.iter().any(|q| q == p));
+                    let missing = PAGES.iter().any(|p| !all.iter().any(|q| q == p));
                     let restore = ui.add_enabled_ui(missing, |ui| menu::row(ui, None, "Restore Default Pages", ""));
                     if restore.inner.on_disabled_hover_text("All six built-in pages are here").clicked() {
                         op = Some(PageOp::Restore);
@@ -674,7 +698,7 @@ pub(super) fn page_switcher(app: &mut App, ui: &mut egui::Ui) {
         let slot = rects.iter().position(|r| x < r.center().x).unwrap_or(rects.len());
         let to = if slot > from { slot - 1 } else { slot };
         if released && to != from {
-            op = Some(PageOp::Move(from, to));
+            op = Some(PageOp::Move(idx[from], idx[to]));
         } else if !released && to != from {
             let lx = rects.get(slot).map_or(rect.right() + gap, |r| r.left()) - gap / 2.0;
             ui.painter().vline(lx, rect.y_range(), egui::Stroke::new(2.0, accent));

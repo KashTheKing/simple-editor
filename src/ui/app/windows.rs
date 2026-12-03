@@ -261,6 +261,17 @@ impl App {
             }
         }
         // imported timeline report - "Use this project" swaps it in
+        // ws:simplicity (change 83): a clean import (nothing missing, nothing skipped) skips the report
+        // and goes straight to "Use this project"; the report opens only when something went wrong
+        if self.import_ui.open && self.import_ui.report.as_ref().is_some_and(|r| r.problems() == 0 && r.missing_media == 0) {
+            self.import_ui.open = false;
+            self.confirm_discard_then(move |app| {
+                if let Some(r) = app.import_ui.report.take() {
+                    app.set_project(r.project, None);
+                    app.toast("Imported timeline is now the project");
+                }
+            });
+        }
         if self.import_ui.open {
             let accept = {
                 let App { import_ui: st, palette, .. } = self;

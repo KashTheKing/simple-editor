@@ -1057,18 +1057,18 @@ const fn pt(id: &'static str, name: &'static str, glyph: Glyph, tool: Option<Too
 /// still works from its key and its other home - Text / Draw / Shapes / Mask / Crop are the Preview's
 /// tool rail, Rate Stretch (R), Track Select, Marker (Shift+M), Spacer and Pen (P) keep their keys and
 /// `Action`s - and an id from older settings (`Settings.hidden_tools`) is simply never matched.
+///
+/// ws:simplicity (change 20): Select and Razor cover most cutting, so they are the two always shown;
+/// the six trim and view tools share one "more tools" slot (same keys as before: Rolling N, Slip Y,
+/// Hand H), which shows whichever of them was used last.
 pub(crate) const PANEL: &[&[PanelTool]] = &[
     &[pt("select", "Selection", Glyph::Cursor, Some(Tool::Select), Some(Action::ToolSelect))],
+    &[pt("razor", "Razor", Glyph::Razor, Some(Tool::Cut), Some(Action::ToolCut))],
     &[
         pt("ripple", "Ripple Edit", Glyph::Jump(Dir::Right), Some(Tool::Ripple), Some(Action::ToolRipple)),
         pt("rolling", "Rolling Edit", Glyph::RollCursor, Some(Tool::Rolling), Some(Action::ToolRolling)),
-    ],
-    &[
         pt("slip", "Slip", Glyph::SlipCursor, Some(Tool::Slip), Some(Action::ToolSlip)),
         pt("slide", "Slide", Glyph::Transition, Some(Tool::Slide), Some(Action::ToolSlide)),
-    ],
-    &[pt("razor", "Razor", Glyph::Razor, Some(Tool::Cut), Some(Action::ToolCut))],
-    &[
         pt("hand", "Hand", Glyph::Maximize, Some(Tool::Hand), Some(Action::ToolHand)),
         pt("zoom", "Zoom", Glyph::Zoom, Some(Tool::Zoom), Some(Action::ToolZoom)),
     ],
@@ -1358,12 +1358,38 @@ pub(crate) fn glyph_text_button_w(ui: &mut egui::Ui, icon: Glyph, text: &str, wi
     );
     let (rect, r) = ui.allocate_exact_size(size, Sense::click());
     let v = ui.style().interact(&r);
-    ui.painter().rect(rect, v.corner_radius, v.weak_bg_fill, v.bg_stroke, StrokeKind::Inside);
+    if crate::theme::aero() {
+        // ws:simplicity: a glossy gel, like every Aero button
+        crate::theme::gloss(ui.painter(), rect, v.corner_radius.nw as f32, v.weak_bg_fill, r.is_pointer_button_down_on());
+    } else {
+        ui.painter().rect(rect, v.corner_radius, v.weak_bg_fill, v.bg_stroke, StrokeKind::Inside);
+    }
     let icon_x = if text.is_empty() { rect.center().x - icon_w / 2.0 } else { rect.left() + pad.x };
     let icon_rect = egui::Rect::from_min_size(egui::pos2(icon_x, rect.top()), egui::vec2(icon_w, rect.height()));
     draw_glyph(ui.painter(), icon_rect, icon, v.text_color());
     let tp = egui::pos2(icon_rect.right() + gap, rect.center().y - galley.size().y / 2.0);
     ui.painter().galley(tp, galley, v.text_color());
+    r
+}
+
+/// ws:simplicity: the one main button of a pane (Import, Record, Export): icon and words on the accent,
+/// at least 28 pt tall, glossy in Aero - big enough to find and hit.
+pub(crate) fn primary_button(ui: &mut egui::Ui, palette: &Palette, icon: Glyph, text: &str) -> egui::Response {
+    let font = egui::FontId::proportional(14.0);
+    let galley = ui.painter().layout_no_wrap(text.to_owned(), font, Color32::PLACEHOLDER);
+    let size = egui::vec2(8.0 + 16.0 + 4.0 + galley.size().x + 10.0, 28.0);
+    let (rect, r) = ui.allocate_exact_size(size, Sense::click());
+    let base = if r.hovered() { crate::theme::lighten_pub(palette.accent, 0.12) } else { palette.accent };
+    if crate::theme::aero() {
+        crate::theme::gloss(ui.painter(), rect, 7.0, base, r.is_pointer_button_down_on());
+    } else {
+        ui.painter().rect_filled(rect, CornerRadius::same(palette.rounding as u8), base);
+    }
+    let fg = on_accent(palette.accent);
+    let icon_rect = egui::Rect::from_min_size(egui::pos2(rect.left() + 8.0, rect.top()), egui::vec2(16.0, rect.height()));
+    draw_glyph(ui.painter(), icon_rect, icon, fg);
+    let tp = egui::pos2(icon_rect.right() + 4.0, rect.center().y - galley.size().y / 2.0);
+    ui.painter().galley(tp, galley, fg);
     r
 }
 
@@ -1376,11 +1402,23 @@ pub(crate) fn icon_button(
     tip: &str,
     active: bool,
 ) -> egui::Response {
-    let (rect, _) = ui.allocate_exact_size(egui::vec2(24.0, 22.0), Sense::hover());
+    let aero = crate::theme::aero();
+    // ws:simplicity: Aero buttons are a touch bigger and every one is a glossy gel with an outline
+    let size = if aero { egui::vec2(28.0, 26.0) } else { egui::vec2(24.0, 22.0) };
+    let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
     let r = ui.interact(rect, id, Sense::click());
     let p = ui.painter();
     let cr = CornerRadius::same(palette.rounding as u8);
-    if active {
+    if aero {
+        let base = if active {
+            palette.accent
+        } else if r.hovered() {
+            crate::theme::lighten_pub(palette.header, 0.25)
+        } else {
+            palette.header
+        };
+        crate::theme::gloss(p, rect, palette.rounding, base, r.is_pointer_button_down_on());
+    } else if active {
         p.rect_filled(rect, cr, palette.accent);
     } else if r.hovered() {
         p.rect_filled(rect, cr, palette.header);
@@ -2142,7 +2180,7 @@ mod tests {
         let ids: Vec<Vec<&str>> = PANEL.iter().map(|g| g.iter().map(|t| t.id).collect()).collect();
         assert_eq!(
             ids,
-            vec![vec!["select"], vec!["ripple", "rolling"], vec!["slip", "slide"], vec!["razor"], vec!["hand", "zoom"]],
+            vec![vec!["select"], vec!["razor"], vec!["ripple", "rolling", "slip", "slide", "hand", "zoom"]],
         );
         for t in [Tool::Select, Tool::Ripple, Tool::Rolling, Tool::Slip, Tool::Slide, Tool::Cut, Tool::Hand, Tool::Zoom] {
             let hit = PANEL.iter().flat_map(|g| g.iter()).filter(|e| panel_active(e, t, false)).count();
@@ -2189,9 +2227,9 @@ mod tests {
         for gi in 0..PANEL.len() {
             h.slot(gi);
         }
-        let hand = h.slot(4);
-        h.click(hand);
-        assert_eq!(h.tool, Tool::Hand, "the Hand/Zoom slot shows Hand while Zoom is hidden");
+        let more = h.slot(2);
+        h.click(more);
+        assert_eq!(h.tool, Tool::Ripple, "the more-tools slot still works while Zoom is hidden");
         let (mut tool, mut crop) = (Tool::Pen, false);
         ensure_tool(&mut tool, &mut crop, &s.hidden_tools, false);
         assert_eq!(tool, Tool::Pen, "a hidden id with no slot never kicks its tool off");
@@ -2213,12 +2251,12 @@ mod tests {
 
         // live: pick Rolling from the ripple group's right-click flyout, then hide it from the same menu
         let mut h = PanelHarness::new(&[]);
-        let slot = h.slot(1);
+        let slot = h.slot(2);
         h.button(slot, egui::PointerButton::Secondary, 0.0);
         let row = h.text("Rolling Edit").expect("right-click opens the group");
         h.click(row);
         assert_eq!(h.tool, Tool::Rolling);
-        h.button(h.slot(1), egui::PointerButton::Secondary, 0.0);
+        h.button(h.slot(2), egui::PointerButton::Secondary, 0.0);
         let hide = h.text("Hide Rolling Edit").expect("the group menu offers Hide");
         h.click(hide);
         assert!(h.hidden.contains(&"rolling".to_string()));
@@ -2240,7 +2278,7 @@ mod tests {
     #[test]
     fn panel_click_and_long_press() {
         let mut h = PanelHarness::new(&[]);
-        h.click(h.slot(3));
+        h.click(h.slot(1));
         assert_eq!(h.tool, Tool::Cut, "Razor slot");
         let slot = h.slot(2);
         h.button(slot, egui::PointerButton::Primary, 0.6);
@@ -2251,11 +2289,12 @@ mod tests {
         h.frame(vec![]);
         assert!(h.text("Slide").is_none(), "the flyout closed");
         // a hidden group member leaves the flyout; hiding every member drops the slot
-        let mut h = PanelHarness::new(&["hand", "zoom"]);
-        assert!(h.ctx.read_response(egui::Id::new(("tools-panel", 4))).is_none(), "Hand/Zoom slot gone");
+        let all = ["ripple", "rolling", "slip", "slide", "hand", "zoom"];
+        let mut h = PanelHarness::new(&all);
+        assert!(h.ctx.read_response(egui::Id::new(("tools-panel", 2))).is_none(), "more-tools slot gone");
         h.hidden.clear();
         h.frame(vec![]);
-        assert!(h.ctx.read_response(egui::Id::new(("tools-panel", 4))).is_some(), "Reset brings it back");
+        assert!(h.ctx.read_response(egui::Id::new(("tools-panel", 2))).is_some(), "Reset brings it back");
     }
 
     /// Text on every accent fill reads at WCAG AA (4.5:1): the default accent and a few user ones, the

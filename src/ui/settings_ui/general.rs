@@ -165,6 +165,26 @@ pub(super) fn general(ui: &mut egui::Ui, state: &mut SettingsUi, s: &mut Setting
         .on_disabled_hover_text("Used when the Home page is off")
         .changed();
     changed |= ui.checkbox(&mut s.snap, "Snapping in the timeline").changed();
+    changed |= ui
+        .checkbox(&mut s.timeline_wheel_zoom, "Mouse wheel zooms the timeline")
+        .on_hover_text("Off: the wheel scrolls tracks, Ctrl+wheel zooms. Shift+wheel always scrolls sideways, Alt+wheel sizes tracks.")
+        .changed();
+    changed |= ui
+        .checkbox(&mut s.inspector_auto, "Quiet Inspector when nothing is selected")
+        .on_hover_text("The Inspector shows Project settings as a button instead of filling up with them")
+        .changed();
+    changed |= ui
+        .checkbox(&mut s.status_bar, "Status line")
+        .on_hover_text("A row along the bottom: what is selected, the tool, snapping and playback")
+        .changed();
+    changed |= ui
+        .checkbox(&mut s.radial_menu, "Hold Alt to open the Navigator")
+        .on_hover_text("Hold Alt on its own: the editor frosts over and a card of pages, panels and everyday jobs floats up, with a search box over every command. Let go of Alt over a tile to run it, or click one.")
+        .changed();
+    changed |= ui
+        .checkbox(&mut s.assistant_bubble, "Assistant bubble over the Preview")
+        .on_hover_text("With clips selected, a small box on the Preview to ask the assistant about them")
+        .changed();
     let mut detailed = s.timeline_waveform == "detailed";
     if ui
         .checkbox(&mut detailed, "Detailed waveforms in the timeline")

@@ -67,7 +67,8 @@ use std::path::PathBuf;
 const RULER_H: f32 = 22.0;
 /// Height of the subtitle lane pinned under the ruler (shown only when the project has cues).
 const SUB_LANE_H: f32 = 20.0;
-const EDGE_W: f32 = 6.0;
+/// Trim-handle width (ws:simplicity change 15: 6 -> 10 pt; narrow clips get a third of their width each).
+const EDGE_W: f32 = 10.0;
 const HANDLE_H: f32 = 4.0;
 const SNAP_PX: f32 = 8.0;
 /// Scrollbar strip thickness (points).
@@ -193,6 +194,16 @@ pub struct TimelineState {
     /// `ui::app::tools_context::tick`; 0 = nothing drawn).
     pub flash: Vec<Id>,
     pub flash_alpha: f32,
+    // ---- ws:simplicity ----
+    /// `Settings.timeline_wheel_zoom`, set by the pane each frame: the plain wheel zooms (change 1).
+    pub wheel_zoom: bool,
+    /// The view refits itself while true: on until the user zooms by hand, back on with Zoom to Fit
+    /// (`Shift+Z`) or a double-click on the ruler (changes 3, 8).
+    pub auto_fit: bool,
+    /// (content length, lanes width) the last auto-fit was made for; a change refits.
+    fit_for: (f64, f32),
+    /// The view before the last Zoom to Selection, so pressing it again goes back (change 5).
+    pub view_back: Option<(f32, f64)>,
 }
 
 impl Default for TimelineState {
@@ -231,6 +242,10 @@ impl Default for TimelineState {
             // ---- ws:mcp-context ----
             flash: Vec::new(),
             flash_alpha: 0.0,
+            wheel_zoom: true,
+            auto_fit: true,
+            fit_for: (-1.0, -1.0),
+            view_back: None,
         }
     }
 }
@@ -288,9 +303,54 @@ impl TimelineState {
         let d = duration.max(1.0) as f32;
         self.zoom = ((avail_w - 20.0).max(50.0) / d).clamp(0.5, 2000.0);
         self.scroll_x = 0.0;
+        // ws:simplicity: an explicit fit turns auto-fit back on
+        self.auto_fit = true;
+        self.fit_for = (duration, avail_w);
     }
-    /// Multiply zoom, keeping the time under `anchor_x` (absolute points) fixed if given.
+    /// ws:simplicity (change 3): refit while `auto_fit` is on and the content length or the lanes'
+    /// width changed since the last fit. Returns true when it refitted.
+    pub fn auto_fit_tick(&mut self, duration: f64) -> bool {
+        let w = self.lanes_rect.width();
+        if !self.auto_fit || !w.is_finite() || w < 50.0 {
+            return false;
+        }
+        let (d0, w0) = self.fit_for;
+        if (d0 - duration).abs() < 1e-6 && (w0 - w).abs() < 0.5 {
+            return false;
+        }
+        self.zoom_to_fit(duration, w);
+        true
+    }
+    /// ws:simplicity (change 5): frame `[a, b]` with a 10 % margin each side; a second call with the same
+    /// span (or `back`) returns to the view before it.
+    pub fn zoom_to_range(&mut self, a: f64, b: f64) {
+        if let Some((z, x)) = self.view_back.take() {
+            self.zoom = z;
+            self.scroll_x = x;
+            self.auto_fit = false;
+            return;
+        }
+        let w = self.lanes_rect.width();
+        if !w.is_finite() || w < 50.0 || b <= a {
+            return;
+        }
+        self.view_back = Some((self.zoom, self.scroll_x));
+        let span = (b - a).max(0.05);
+        let pad = span * 0.1;
+        self.zoom = (w / (span + 2.0 * pad) as f32).clamp(0.5, 2000.0);
+        self.scroll_x = (a - pad).max(0.0);
+        self.auto_fit = false;
+    }
+    /// The visible span of time, in seconds (for the toolbar's readout, change 6).
+    pub fn visible_span(&self) -> (f64, f64) {
+        let w = (self.lanes_rect.width() / self.zoom.max(0.01)) as f64;
+        (self.scroll_x, self.scroll_x + w.max(0.0))
+    }
+    /// Multiply zoom, keeping the time under `anchor_x` (absolute points) fixed if given. A manual zoom:
+    /// auto-fit stops until the next Zoom to Fit, and the Zoom to Selection "back" step is forgotten.
     pub fn zoom_by(&mut self, factor: f32, anchor_x: Option<f32>) {
+        self.auto_fit = false;
+        self.view_back = None;
         let anchor_t = anchor_x.map(|x| self.time_at(x));
         self.zoom = (self.zoom * factor).clamp(0.5, 2000.0);
         if let (Some(t), Some(x)) = (anchor_t, anchor_x) {
@@ -719,7 +779,25 @@ pub fn show(ui: &mut egui::Ui, state: &mut TimelineState, mut c: TimelineCtx<'_>
     if ui.rect_contains_pointer(full) {
         if let Some(pos) = pointer {
             let sx = state.scroll_x;
-            let (delta, zoom) = ui.input(|i| (i.smooth_scroll_delta, i.zoom_delta()));
+            let (mut delta, zoom) = ui.input(|i| (i.smooth_scroll_delta, i.zoom_delta()));
+            // ws:simplicity (change 1): with `wheel_zoom` the plain wheel zooms around the pointer and
+            // Ctrl+wheel (egui's zoom modifier) scrolls up and down; a trackpad pinch (Event::Zoom) zooms
+            // either way. Shift+wheel stays horizontal (egui folds it into delta.x), Alt+wheel stays
+            // track height (below).
+            let (pinch, ctrl_wheel) = ui.input(|i| {
+                let pinch: f32 = i.events.iter().map(|e| if let egui::Event::Zoom(f) = e { *f } else { 1.0 }).product();
+                (pinch, i.modifiers.command && !i.modifiers.alt)
+            });
+            let mut zoom = zoom;
+            if state.wheel_zoom && zoom != 1.0 && ctrl_wheel && pinch == 1.0 {
+                // Ctrl+wheel: vertical scroll, sized like a plain wheel notch
+                delta.y += zoom.ln() * 400.0;
+                zoom = 1.0;
+            }
+            if state.wheel_zoom && !mods.alt && !mods.shift && !mods.command && delta.y != 0.0 && delta.x.abs() < 0.5 {
+                zoom *= (delta.y * 0.0035).exp();
+                delta.y = 0.0;
+            }
             if zoom != 1.0 {
                 state.zoom_by(zoom.clamp(0.5, 2.0), Some(pos.x));
             }
@@ -732,6 +810,9 @@ pub fn show(ui: &mut egui::Ui, state: &mut TimelineState, mut c: TimelineCtx<'_>
                         t.height = (t.height + delta.y * 0.25).clamp(MIN_TRACK_H, MAX_TRACK_H);
                     }
                 } else {
+                    if delta.x != 0.0 {
+                        state.auto_fit = false;
+                    }
                     state.scroll_x = (state.scroll_x - (delta.x / state.zoom) as f64).max(0.0);
                     state.scroll_y -= delta.y;
                 }
@@ -808,6 +889,10 @@ pub fn show(ui: &mut egui::Ui, state: &mut TimelineState, mut c: TimelineCtx<'_>
     // lanes background response first so clips (added later) win hit-testing
     let lanes_resp = ui.interact(lanes, id.with("lanes"), Sense::click_and_drag());
     let ruler_resp = ui.interact(ruler, id.with("ruler"), Sense::click_and_drag());
+    // ws:simplicity (change 8): double-click the ruler to fit the whole project
+    if ruler_resp.double_clicked() {
+        out.actions.push(crate::hotkeys::Action::ZoomFit);
+    }
     // playhead line: registered before the clips so egui's thin-widget tie-break lets the 6 px edge handles
     // beat the 8 px playhead, which still beats clip bodies
     let px = state.x_at(*c.playhead);
@@ -942,6 +1027,14 @@ pub fn show(ui: &mut egui::Ui, state: &mut TimelineState, mut c: TimelineCtx<'_>
             }
         }
 
+        // ws:simplicity (change 54): a locked track reads at a glance - its lane is lightly hatched
+        if track.locked {
+            let lr = Rect::from_x_y_ranges(lanes.x_range(), row.y_range()).intersect(lanes);
+            if lr.is_positive() {
+                hatch(&lp.with_clip_rect(lr), lr, pal.text.gamma_multiply(0.07));
+            }
+        }
+
         // clips
         for clip in &track.clips {
             let (x0, x1) = (state.x_at(clip.start), state.x_at(clip.end()));
@@ -966,8 +1059,14 @@ pub fn show(ui: &mut egui::Ui, state: &mut TimelineState, mut c: TimelineCtx<'_>
                 color = color.gamma_multiply(0.5);
             }
             let cr = CornerRadius::same(pal.clip_rounding as u8);
-            lp.rect_filled(rect, cr, color);
-            lp.rect_stroke(rect, cr, thin, StrokeKind::Inside);
+            if crate::theme::aero() && vis.width() >= 2.0 {
+                // ws:simplicity: Aero clips are glossy gels with a clear edge (painted over the visible
+                // part only, so a long clip zoomed in costs the same as a short one)
+                crate::theme::gloss(&lp, vis, pal.clip_rounding, color, false);
+            } else {
+                lp.rect_filled(rect, cr, color);
+                lp.rect_stroke(rect, cr, thin, StrokeKind::Inside);
+            }
             if clip.container {
                 lp.rect_stroke(rect, cr, Stroke::new(1.5, pal.accent), StrokeKind::Inside);
             }
@@ -1166,7 +1265,11 @@ pub fn show(ui: &mut egui::Ui, state: &mut TimelineState, mut c: TimelineCtx<'_>
                     pal.text,
                 );
             }
-            if clip.kind == ClipKind::Audio {
+            // ws:simplicity (change 66): the volume line and the fade handles show on the clip under the
+            // pointer or in the selection (a changed volume always shows), so a resting timeline is calm
+            let near = c.selection.contains(&clip.id) || pointer.is_some_and(|p| vis.contains(p));
+            let vol_changed = clip.volume.is_animated() || (clip.volume.value - 1.0).abs() > 1e-6;
+            if clip.kind == ClipKind::Audio && (near || vol_changed) {
                 // volume line (dB mapped) + fade ramps/handles over the waveform
                 let vs = Stroke::new(1.0, pal.accent);
                 if clip.volume.is_animated() {
@@ -1198,8 +1301,10 @@ pub fn show(ui: &mut egui::Ui, state: &mut TimelineState, mut c: TimelineCtx<'_>
                 if clip.fade_out > 0.0 {
                     name_pc.line_segment([pos2(fo_x, rect.top()), pos2(rect.right(), rect.bottom())], fs);
                 }
-                for hx in [fi_x, fo_x] {
-                    lp.rect_filled(Rect::from_center_size(pos2(hx, rect.top() + 3.0), vec2(6.0, 6.0)), 0, pal.text);
+                if near {
+                    for hx in [fi_x, fo_x] {
+                        lp.rect_filled(Rect::from_center_size(pos2(hx, rect.top() + 3.0), vec2(6.0, 6.0)), 0, pal.text);
+                    }
                 }
             }
             // ws:animator: keyframes live in the Animator / curve editor, not on the clip. A clip that is animated
@@ -1377,9 +1482,11 @@ pub fn show(ui: &mut egui::Ui, state: &mut TimelineState, mut c: TimelineCtx<'_>
                     }
                 }
             }
-            if rect.width() >= 3.0 * EDGE_W {
-                let le = Rect::from_min_max(rect.min, pos2(rect.left() + EDGE_W, rect.bottom())).intersect(lanes);
-                let re = Rect::from_min_max(pos2(rect.right() - EDGE_W, rect.top()), rect.max).intersect(lanes);
+            // a third of the clip each side at most, so a short clip keeps a body to move it by
+            let ew = EDGE_W.min(rect.width() / 3.0);
+            if ew >= 3.0 {
+                let le = Rect::from_min_max(rect.min, pos2(rect.left() + ew, rect.bottom())).intersect(lanes);
+                let re = Rect::from_min_max(pos2(rect.right() - ew, rect.top()), rect.max).intersect(lanes);
                 for (er, is_start, salt) in [(le, true, "l"), (re, false, "r")] {
                     if !er.is_positive() {
                         continue;
@@ -1937,6 +2044,14 @@ pub fn show(ui: &mut egui::Ui, state: &mut TimelineState, mut c: TimelineCtx<'_>
         if gx >= lanes.left() - 1.0 && gx <= lanes.right() + 1.0 {
             let gp = painter.with_clip_rect(Rect::from_min_max(ruler.min, lanes.max));
             gp.vline(gx, Rangef::new(ruler.top(), lanes.bottom()), Stroke::new(1.5, pal.accent));
+            // ws:simplicity (change 19): name what it snapped to, in a small tag at the top of the line
+            if let Some(t) = state.drag.as_ref().and_then(|d| d.snapped) {
+                let name = snap::kind_name(c.project, t, *c.playhead);
+                let galley = gp.layout_no_wrap(name.to_string(), small.clone(), pal.bg);
+                let r = Rect::from_min_size(pos2(gx + 3.0, ruler.top() + 2.0), galley.size() + vec2(8.0, 2.0));
+                gp.rect_filled(r, 3.0, pal.accent);
+                gp.galley(r.min + vec2(4.0, 1.0), galley, pal.bg);
+            }
         }
     }
     // scrub: ruler press/drag or playhead line drag
@@ -1966,8 +2081,11 @@ pub fn show(ui: &mut egui::Ui, state: &mut TimelineState, mut c: TimelineCtx<'_>
             (_, pp) => {
                 c.selection.clear();
                 c.sel_transitions.clear();
-                // a plain click on a real gap selects it (arm()'s Lane row; Shift = band-add, not a gap)
+                // ws:simplicity (change 10): a single click on empty space only deselects; a DOUBLE-click on
+                // a real gap selects it (arm()'s Lane row; Shift = band-add, not a gap), so Delete never acts
+                // on a selection nobody saw being made
                 state.gap_sel = pp
+                    .filter(|_| lanes_resp.double_clicked())
                     .filter(|_| arm(mods, Zone::Lane, TrackFlags::default(), c.tool) == Some(GestureKind::GapSelect))
                     .and_then(|pp| {
                         let ti = state.track_at(pp.y, c.project)?;

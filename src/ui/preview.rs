@@ -1206,7 +1206,7 @@ fn viewer_menu(resp: &egui::Response, state: &mut PreviewState, c: &mut PreviewC
             if menu::check(ui, c.use_proxies, "Proxies", &menu::shortcut(Action::ToggleProxies)).clicked() {
                 r.actions.push(Action::ToggleProxies);
             }
-            if menu::check(ui, c.movie_mode, "Movie Mode (pre-render)", &menu::shortcut(Action::MovieMode)).clicked() {
+            if menu::check(ui, c.movie_mode, "Pre-render", &menu::shortcut(Action::MovieMode)).on_hover_text("Renders the timeline ahead in the background so heavy effects play smoothly").clicked() {
                 r.set_movie_mode = Some(!c.movie_mode);
             }
             // ws:preview-audio-only

@@ -357,6 +357,17 @@ impl Pane {
         if name.eq_ignore_ascii_case("Device Emulator") {
             return Some(Pane::Emulator);
         }
+        // ws:simplicity (change 35): the names before the plain-labels sweep still find their panes
+        for (old, p) in [
+            ("Platform Emulator", Pane::Emulator),
+            ("Rendering", Pane::Rendering),
+            ("Project Context", Pane::Context),
+            ("Find a Reference", Pane::References),
+        ] {
+            if name.eq_ignore_ascii_case(old) {
+                return Some(p);
+            }
+        }
         Pane::ALL.iter().copied().find(|p| p.title().eq_ignore_ascii_case(name))
     }
     pub fn title(self) -> &'static str {
@@ -390,13 +401,13 @@ impl Pane {
             Pane::Animator => "Animator",
             Pane::Voiceover => "Voiceover",
             Pane::Transcript => "Transcript",
-            Pane::Rendering => "Rendering",
+            Pane::Rendering => "Export Progress",
             Pane::BeatAligner => "Beat Aligner",
             Pane::Playlists => "Playlists",
-            Pane::Emulator => "Platform Emulator",
+            Pane::Emulator => "Device Preview",
             Pane::ScreenRecording => "Screen Recording",
-            Pane::Context => "Project Context", // feat/styles-context
-            Pane::References => "Find a Reference", // feat/reference-clips
+            Pane::Context => "Project Notes", // feat/styles-context
+            Pane::References => "References", // feat/reference-clips
             Pane::ScriptEditor => "Script Editor",
             Pane::Plugins => "Plugins",
             Pane::Plugin(n) => crate::engine::plugins::panel::slot_title(n),
@@ -620,7 +631,7 @@ impl Layout {
     }
 
     /// The Color page: a big [Preview] beside [Inspector | Nodes | Gallery] on top, [Clips | Timeline] in one
-    /// panel across the middle, [Color Wheels] · [Curves] · [Scopes] along the bottom.
+    /// panel across the middle, [Color Wheels | Curves | Scopes] as one tabbed strip along the bottom.
     pub fn color_layout() -> Self {
         use egui_tiles::LinearDir::{Horizontal, Vertical};
         let mut tiles = egui_tiles::Tiles::default();
@@ -629,10 +640,8 @@ impl Layout {
         let side = Self::tabs(t, &[Pane::Inspector, Pane::Nodes, Pane::Presets], 0);
         let top = Self::linear(t, Horizontal, &[(preview, 0.68), (side, 0.32)]);
         let edit = Self::tabs(t, &[Pane::Clips, Pane::Timeline], 0);
-        let grade = t.insert_pane(Pane::Grade);
-        let curves = t.insert_pane(Pane::Curves);
-        let scopes = t.insert_pane(Pane::Scopes);
-        let bottom = Self::linear(t, Horizontal, &[(grade, 0.5), (curves, 0.25), (scopes, 0.25)]);
+        // ws:simplicity (change 42): Color Wheels | Curves | Scopes as tabs of one bottom strip, not three tiles
+        let bottom = Self::tabs(t, &[Pane::Grade, Pane::Curves, Pane::Scopes], 0);
         let root = Self::linear(t, Vertical, &[(top, 0.50), (edit, 0.19), (bottom, 0.31)]);
         Self::stack_unplaced(t, side);
         Self::new(egui_tiles::Tree::new("layout", root, tiles))
@@ -1478,6 +1487,8 @@ impl egui_tiles::Behavior<Pane> for Behaviour<'_> {
             self.hovered = Some(*pane);
         }
         self.panes.push((*pane, ui.max_rect()));
+        // ws:simplicity: Aero gives every pane a softly shaded, clearly outlined frame
+        crate::theme::aero_frame(ui.painter(), ui.max_rect(), ui.visuals().dark_mode);
         (self.draw)(ui, *pane);
         egui_tiles::UiResponse::None
     }
@@ -1777,6 +1788,9 @@ impl egui_tiles::Behavior<Pane> for Behaviour<'_> {
         button_response
     }
     fn tab_bar_color(&self, visuals: &egui::Visuals) -> egui::Color32 {
+        if crate::theme::aero() {
+            return crate::theme::AERO_BAR; // swapped for the glossy bar by `theme::aero_post_paint`
+        }
         self.chrome.tab_bar.unwrap_or_else(|| {
             if visuals.dark_mode {
                 visuals.extreme_bg_color
@@ -1793,9 +1807,18 @@ impl egui_tiles::Behavior<Pane> for Behaviour<'_> {
         ui: &mut egui::Ui,
         tile_id: egui_tiles::TileId,
         _tabs: &egui_tiles::Tabs,
-        _scroll_offset: &mut f32,
+        scroll_offset: &mut f32,
     ) {
         self.tab_bars.push(ui.max_rect()); // ws:ui-kit: the whole bar - see `grab_cursor_fix`
+        // the mouse wheel over a tab bar slides its tabs (wheel down = later tabs), so a crowded bar never
+        // needs its little arrows; sideways scrolling the tab strip already takes itself, and egui_tiles
+        // clamps the offset to the tabs' width
+        if ui.rect_contains_pointer(ui.max_rect()) {
+            let step = ui.input(|i| i.smooth_scroll_delta.y);
+            if step != 0.0 {
+                *scroll_offset = (*scroll_offset - step).max(0.0);
+            }
+        }
         if self.maximized.is_some() {
             return; // the maximised tree is a stand-in: a pane added to it would vanish on restore
         }

@@ -161,6 +161,70 @@ pub fn fuzzy_score(query: &str, text: &str) -> Option<u32> {
     Some(score)
 }
 
+/// ws:simplicity (change 231): the words people use for an action, so "cut", "slow motion" or "louder"
+/// find it even though its name says Split, Speed or Volume.
+pub fn keywords(a: Action) -> &'static str {
+    use Action::*;
+    match a {
+        Split => "cut razor blade chop slice divide",
+        Delete => "remove erase clear trash",
+        RippleDelete => "remove close gap erase",
+        Retime => "speed faster slower slow motion fast forward retime reverse",
+        FreezeFrame => "hold still pause frame",
+        Normalize => "volume louder quieter gain level loudness",
+        AutoDuck => "lower music volume voice ducking",
+        AddMarker => "flag bookmark note pin",
+        AddClipMarker => "flag bookmark note pin",
+        ExportVideo => "render save output mp4 share publish",
+        ImportMedia => "add open load bring in files video photo music",
+        ImportFolder => "add open load bring in",
+        Undo => "back revert oops",
+        Redo => "again forward",
+        PlayPause => "play stop start pause",
+        SelectAll => "everything all",
+        MarkIn => "start range begin",
+        MarkOut => "end range finish",
+        AddText => "title caption words type lettering",
+        ToggleEnabled => "disable enable hide mute switch off",
+        ToggleSnap => "magnet snapping stick",
+        Fullscreen => "big whole screen maximize",
+        AddTransition => "fade crossfade dissolve wipe blend",
+        AutoCut => "silence remove pauses trim jump cut",
+        NestSequence => "group compound combine",
+        AddShape => "rectangle circle box square",
+        AddMask => "cut out crop shape hide part",
+        CopyClips => "duplicate clipboard",
+        PasteClips => "clipboard put",
+        DuplicateClips => "copy clone double",
+        DetectBeats => "music rhythm tempo bpm",
+        AutoColor => "fix colour color correct white balance exposure",
+        AutoReframe => "crop vertical portrait tiktok shorts resize aspect",
+        GetCaptions => "subtitles transcribe speech words text",
+        ToggleMixer => "volume levels audio faders",
+        ToggleInspector => "properties settings details",
+        ToggleLibrary => "media files bin project assets",
+        ZoomToSelection => "zoom focus frame look closer",
+        ZoomFit => "zoom whole all overview",
+        _ => "",
+    }
+}
+
+/// `fuzzy_score` over an action's label, falling back to its search words (a word starting with the
+/// query, or the query starting with a word) at a lower score than a label hit.
+pub(crate) fn action_score(query: &str, a: Action) -> Option<u32> {
+    if let Some(s) = fuzzy_score(query, a.label()) {
+        return Some(s);
+    }
+    let q = query.trim().to_lowercase();
+    if q.len() < 2 {
+        return None;
+    }
+    let words = keywords(a);
+    let hit = words.split(' ').any(|w| w.starts_with(&q) || (q.starts_with(w) && w.len() >= 3))
+        || (q.contains(' ') && words.contains(&q));
+    hit.then(|| 4 + q.len() as u32)
+}
+
 fn push_scored(rows: &mut Vec<(u32, Row)>, query: &str, label: &str, row: Row) {
     if let Some(s) = fuzzy_score(query, label) {
         rows.push((s, row));
@@ -200,7 +264,7 @@ pub fn rows(
     };
     for &a in Action::ALL {
         let label = a.label();
-        let Some(mut s) = fuzzy_score(query, label) else { continue };
+        let Some(mut s) = action_score(query, a) else { continue };
         s += boost(a.id());
         let reason = snap.disabled.get(&a).copied();
         // a pane's Show / Hide row wears the pane's icon, unless the user picked one for the action
@@ -918,6 +982,18 @@ mod tests {
     use super::*;
     use crate::scripting::ScriptMeta;
     use std::time::Duration;
+
+    #[test]
+    fn everyday_words_find_actions() {
+        // ws:simplicity (change 231)
+        assert!(action_score("cut", Action::Split).is_some(), "cut finds Split");
+        assert!(action_score("slow motion", Action::Retime).is_some(), "slow motion finds Speed");
+        assert!(action_score("louder", Action::Normalize).is_some());
+        assert!(action_score("bookmark", Action::AddMarker).is_some());
+        assert!(action_score("x", Action::Split).is_none(), "one letter never matches a search word");
+        // a label hit outranks a search-word hit
+        assert!(action_score("split", Action::Split).unwrap() > action_score("cut", Action::Split).unwrap());
+    }
 
     #[test]
     fn fuzzy_score_prefers_word_starts() {

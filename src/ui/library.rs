@@ -46,7 +46,7 @@ use crate::settings::{RecentAsset, Settings};
 use crate::theme::Palette;
 use crate::ui::confirm::{self, ConfirmAction};
 use crate::ui::menu;
-use crate::ui::tools::{draw_glyph, glyph_text_button, icon_button, Glyph};
+use crate::ui::tools::{draw_glyph, icon_button, Glyph};
 use crate::ui::{duration_text, label_color, DragPayload};
 use eframe::egui::{self, RichText};
 use std::collections::HashSet;
@@ -1009,7 +1009,12 @@ fn fallback_glyph(class: u8) -> Glyph {
 /// Paint `art` inside `rect` on the panel fill. The box is drawn even when empty, so names line up.
 fn paint_art(ui: &egui::Ui, rect: egui::Rect, art: Art, palette: &Palette) {
     let p = ui.painter();
-    p.rect_filled(rect, 2.0, palette.panel);
+    if crate::theme::aero() {
+        // ws:simplicity: a glassy, outlined frame behind every thumbnail and icon
+        crate::theme::gloss(p, rect, 4.0, palette.header, false);
+    } else {
+        p.rect_filled(rect, 2.0, palette.panel);
+    }
     match art {
         Art::Image(tex, [w, h]) if h > 0 => {
             let k = (rect.width() / w as f32).min(rect.height() / h as f32);
@@ -1020,7 +1025,11 @@ fn paint_art(ui: &egui::Ui, rect: egui::Rect, art: Art, palette: &Palette) {
                 egui::Color32::WHITE,
             );
         }
-        Art::Icon(g) => draw_glyph(p, rect, g, palette.text_dim),
+        // ws:simplicity (change 213): a real-looking colour icon where there is one
+        Art::Icon(g) => match crate::ui::color_icons::Kind::for_glyph(g) {
+            Some(k) => crate::ui::color_icons::paint(p, rect.shrink(rect.height() * 0.12), k),
+            None => draw_glyph(p, rect, g, palette.text_dim),
+        },
         _ => {}
     }
 }
@@ -1152,7 +1161,21 @@ fn row(
             } else {
                 egui::Color32::TRANSPARENT
             };
-            ui.painter().set(bg, egui::Shape::rect_filled(rect, 2.0, fill));
+            if crate::theme::aero() {
+                // ws:simplicity: selected and hovered rows are glossy and outlined; resting rows get a
+                // faint hairline under them so each one reads as its own line
+                let shapes = if selected {
+                    crate::theme::gloss_shapes(rect, 5.0, v.selection.stroke.color, false)
+                } else if ui.rect_contains_pointer(rect) {
+                    crate::theme::gloss_shapes(rect, 5.0, v.widgets.hovered.weak_bg_fill, false)
+                } else {
+                    let line = v.widgets.noninteractive.bg_stroke.color.gamma_multiply(0.5);
+                    vec![egui::Shape::line_segment([rect.left_bottom(), rect.right_bottom()], egui::Stroke::new(1.0, line))]
+                };
+                ui.painter().set(bg, egui::Shape::Vec(shapes));
+            } else {
+                ui.painter().set(bg, egui::Shape::rect_filled(rect, 2.0, fill));
+            }
         });
         // drag_source senses click_and_drag on one widget, so clicks, double-clicks, right-clicks and
         // drags all come off this response - no second click-sensing overlay to register.
@@ -1226,7 +1249,16 @@ fn tile(
         });
     });
     let r = src;
-    if selected {
+    if crate::theme::aero() {
+        // ws:simplicity: a clear outline round every item (thicker and accent-coloured when selected or
+        // under the pointer) so each one reads as its own card
+        let (wd, c) = match (selected, r.hovered()) {
+            (true, _) => (2.0, palette.selection),
+            (false, true) => (1.5, palette.accent),
+            _ => (1.0, palette.border),
+        };
+        ui.painter().rect_stroke(r.rect.expand(2.0), 6.0, egui::Stroke::new(wd, c), egui::StrokeKind::Inside);
+    } else if selected {
         ui.painter().rect_stroke(r.rect, 2.0, egui::Stroke::new(1.0, palette.selection), egui::StrokeKind::Inside);
     }
     // Put the button in the reserved slot on the name line, same reason as `row()`: appending it after
@@ -1722,7 +1754,8 @@ fn header(
                 } else {
                     format!("Import media files ({key})")
                 };
-                if glyph_text_button(ui, Glyph::Letter('+'), "Import").on_hover_text(tip).clicked() {
+                // ws:simplicity (change 84): Import is the pane's one big main button
+                if crate::ui::tools::primary_button(ui, palette, Glyph::ImportArrow, "Import").on_hover_text(tip).clicked() {
                     resp.import = true;
                 }
                 let tip = "Import a folder as a bin: its sub-folders become nested bins";
@@ -2371,7 +2404,10 @@ impl Tree<'_, '_> {
 
     fn folder_icon(&self, ui: &mut egui::Ui, g: Glyph) {
         let (rect, _) = ui.allocate_exact_size(egui::vec2(18.0, 14.0), egui::Sense::hover());
-        draw_glyph(ui.painter(), rect, g, self.palette.text_dim);
+        match crate::ui::color_icons::Kind::for_glyph(g) {
+            Some(k) => crate::ui::color_icons::paint(ui.painter(), rect, k),
+            None => draw_glyph(ui.painter(), rect, g, self.palette.text_dim),
+        }
     }
 
     /// Move what was dropped onto a folder row into that folder - the whole selection when the dragged

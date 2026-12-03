@@ -227,6 +227,19 @@ pub struct Settings {
     /// Preview is rendered at most this wide (pixels) to keep CPU low.
     pub preview_max_width: u32,
     pub snap: bool,
+    // ---- ws:simplicity ----
+    /// The plain mouse wheel over the timeline zooms around the pointer (Ctrl+wheel scrolls up and down,
+    /// Shift+wheel sideways). Off = the old way: the wheel scrolls, Ctrl+wheel zooms.
+    pub timeline_wheel_zoom: bool,
+    /// ws:simplicity (change 202): with nothing selected the Inspector shows a short empty state (and a
+    /// Project settings button) instead of the project's fields. Off: the project card, as before.
+    pub inspector_auto: bool,
+    /// ws:simplicity (change 51): the status line along the bottom of the window.
+    pub status_bar: bool,
+    /// ws:simplicity (change 119): hold Alt alone to open the radial menu at the pointer.
+    pub radial_menu: bool,
+    /// ws:simplicity (change 137): the assistant bubble over the Preview while clips are selected.
+    pub assistant_bubble: bool,
     /// Linked Selection (the timeline toolbar's chain): a click selects the clip's whole link group (its
     /// audio with its video). Off, a click selects just that clip; Alt+click inverts either way.
     pub linked_selection: bool,
@@ -370,8 +383,12 @@ pub struct Settings {
     pub guides_keep_aspect: bool,
     /// User-saved project formats, applied from the inspector's Presets section.
     pub project_templates: Vec<ProjectTemplate>,
-    /// UI look: "cozy" (rounded corners, soft button borders) or "sharp" (the old flat look).
+    /// UI look: "aero" (glossy gradients, clear outlines), "cozy" (rounded corners, soft button
+    /// borders) or "sharp" (the old flat look).
     pub ui_look: String,
+    /// ws:simplicity: "cozy" settings were moved to "aero" once (a missing field reads false).
+    #[serde(default)]
+    pub aero_migrated: bool,
     /// Editor background image (empty = none), its tint (RGBA over the image) and load-time blur radius.
     pub bg_image: String,
     pub bg_tint: [u8; 4],
@@ -565,6 +582,10 @@ pub struct Settings {
     /// The pages in switcher order (Alt+1..6 = the first six): built-ins (`ui::layout::PAGES` names)
     /// and custom ones, any of them deletable. Missing in an older file = the six built-ins.
     pub pages: Vec<String>,
+    /// ws:simplicity (change 41): pages kept off the page bar (View ▸ Pages ticks them back on). Their
+    /// layouts and keys stay. Missing in an older file = Media, Plan and Animate, like a fresh install.
+    #[serde(default = "default_hidden_pages")]
+    pub hidden_pages: Vec<String>,
     /// The other pages' trees as JSON, by page name - the current page's own lives in `layout`.
     pub page_layouts: BTreeMap<String, String>,
     /// Window ▸ Layout ▸ Lock panels: a tab only clicks. Off (the default) a tab drags to re-dock;
@@ -944,6 +965,11 @@ impl Default for Settings {
             decoder: "auto".into(),
             preview_max_width: 1280,
             snap: true,
+            timeline_wheel_zoom: true,
+            inspector_auto: true,
+            status_bar: true,
+            radial_menu: true,
+            assistant_bubble: true,
             auto_close_gaps: false,
             show_library: true,
             show_inspector: true,
@@ -1010,7 +1036,8 @@ impl Default for Settings {
             visualizer_look: Default::default(), // ws:player-visualizer-look
             guide: None,
             project_templates: Vec::new(),
-            ui_look: "cozy".into(),
+            ui_look: "aero".into(),
+            aero_migrated: true,
             bg_image: String::new(),
             bg_tint: [0, 0, 0, 120],
             bg_blur: 0,
@@ -1119,6 +1146,7 @@ impl Default for Settings {
             page: String::new(),
             track_kinds: BTreeMap::new(),
             pages: crate::ui::layout::PAGES.iter().map(|p| p.to_string()).collect(),
+            hidden_pages: default_hidden_pages(),
             page_layouts: BTreeMap::new(),
             panels_locked: false,
             page_defaults: BTreeMap::new(),
@@ -1383,6 +1411,12 @@ impl Settings {
             Ok(mut s) => {
                 s.rename_cut_page();
                 s.migrate_export_defaults();
+                if !s.aero_migrated {
+                    if s.ui_look.is_empty() || s.ui_look == "cozy" {
+                        s.ui_look = "aero".into();
+                    }
+                    s.aero_migrated = true;
+                }
                 (s, None)
             }
             Err(e) => {
@@ -1498,6 +1532,12 @@ impl Settings {
 /// so it never reads or writes the real profile.
 #[cfg(test)]
 pub static TEST_DIR: std::sync::Mutex<Option<PathBuf>> = std::sync::Mutex::new(None);
+
+/// The pages a first start keeps off the page bar: four pages, each one clear task (Edit, Color, Audio,
+/// Export). See `Settings::hidden_pages`.
+fn default_hidden_pages() -> Vec<String> {
+    ["Media", "Plan", "Animate"].iter().map(|p| p.to_string()).collect()
+}
 
 #[cfg(test)]
 mod tests {
@@ -1646,7 +1686,8 @@ mod tests {
     #[test]
     fn look_and_background_round_trip() {
         let old: Settings = serde_json::from_str("{}").unwrap();
-        assert_eq!(old.ui_look, "cozy");
+        assert_eq!(old.ui_look, "aero");
+        assert!(!old.aero_migrated, "an old file is offered Aero once on load");
         assert!(old.bg_image.is_empty());
         assert_eq!(old.panel_opacity, 255);
         let mut s = Settings::default();

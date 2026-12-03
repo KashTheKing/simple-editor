@@ -90,6 +90,8 @@ actions! {
     ZoomIn => "zoom_in", "Zoom In", sc(CTRL, Key::Equals);
     ZoomOut => "zoom_out", "Zoom Out", sc(CTRL, Key::Minus);
     ZoomFit => "zoom_fit", "Zoom to Fit", sc(SHIFT, Key::Z);
+    // ws:simplicity: Z frames the selection (or In→Out); again goes back. The Zoom tool gave up Z.
+    ZoomToSelection => "zoom_selection", "Zoom to Selection", sc(NONE, Key::Z);
     LinkToggle => "link", "Link / Unlink", sc(CTRL, Key::L);
     ToggleEnabled => "toggle_enabled", "Enable / Disable Clip", sc(SHIFT, Key::D);
     NudgeLeft => "nudge_left", "Nudge Left 1 Frame", sc(NONE, Key::Comma);
@@ -126,6 +128,8 @@ actions! {
     // Bare M, per the user's explicit ask ("adding a marker should be able to be done by clicking m");
     // the Marker *tool* sits on Shift+M below. Safe because the tool poll matches modifiers exactly.
     AddMarker => "add_marker", "Add Marker at Playhead", sc(NONE, Key::M);
+    // ws:simplicity (change 222): M is always a timeline marker; a clip's own marker is this row
+    AddClipMarker => "add_clip_marker_action", "Add Marker on Clip", None;
     ToggleMarkers => "toggle_markers", "Show / Hide Markers", sc(CTRL, Key::Num8);
     ToggleNodes => "toggle_nodes", "Show / Hide Node Editor", sc(CTRL, Key::Num9);
     ToggleMixer => "toggle_mixer", "Show / Hide Mixer", sc(CTRL, Key::Num0);
@@ -139,7 +143,7 @@ actions! {
     ScreenSnapshot => "screen_snapshot", "Screen Snapshot", None; // parity-webcam
     Voiceover => "voiceover", "Record Voiceover", sc(CTRL_ALT, Key::R);
     ImportTimeline => "import_timeline", "Import Timeline (Premiere / Resolve XML, EDL)…", None;
-    MovieMode => "movie_mode", "Movie Mode (pre-render)", None;
+    MovieMode => "movie_mode", "Pre-render", None;
     // ws:preview-audio-only: unbound; Preview right-click, Playback menu, Ctrl+P, `preview.audio_only`
     AudioOnlyPreview => "audio_only_preview", "Audio Only", None;
     // ---- clip clipboard (Copy/Paste *Attributes* above is a different feature) ----
@@ -499,7 +503,7 @@ actions! {
     ToolSlide => "tool_slide", "Slide Tool", None;
     ToolPen => "tool_pen", "Pen Tool", sc(NONE, Key::P);
     ToolHand => "tool_hand", "Hand Tool", sc(NONE, Key::H);
-    ToolZoom => "tool_zoom", "Zoom Tool", sc(NONE, Key::Z);
+    ToolZoom => "tool_zoom", "Zoom Tool", None;
 }
 
 pub struct Hotkeys {
@@ -756,11 +760,11 @@ pub fn group(a: Action) -> &'static str {
         PlayPause | Stop | ShuttleBack | ShuttleFwd | PlayInOut | LoopInOut | PlayAround | PlayToOut | FastReview
         | StepBack | StepForward | StepBack10 | StepFwd10 | PrevCut | NextCut | GoStart | GoEnd | PrevKeyframe
         | NextKeyframe | Fullscreen | MovieMode | AudioOnlyPreview | ToggleProxies => "Playback",
-        MarkIn | MarkOut | MarkClip | ClearInOut | GoToIn | GoToOut | AddMarker => "Marking",
+        MarkIn | MarkOut | MarkClip | ClearInOut | GoToIn | GoToOut | AddMarker | AddClipMarker => "Marking",
         SelectEditPoint | CycleEditSide | TrimLeft1 | TrimRight1 | TrimLeft10 | TrimRight10 | ExtendEdit | TrimTop
         | TrimTail | SlipLeft | SlipRight | ToggleTrimView => "Trimming",
         LiftInOut | ExtractInOut | TrimToInOut | RippleDeleteInOut | CloseGapAtPlayhead | JoinThroughEdit
-        | SpliceInsert | OverwriteAtPlayhead | ZoomIn | ZoomOut | ZoomFit | ToggleSnap | ToggleOverview
+        | SpliceInsert | OverwriteAtPlayhead | ZoomIn | ZoomOut | ZoomFit | ZoomToSelection | ToggleSnap | ToggleOverview
         | WaveformsSimple | WaveformsDetailed
         | AddVideoTrack | AddAudioTrack | RenameTrack | ToggleTrackLock | ToggleTrackRipple | ToggleTrackMagnetic
         | OpenParentSequence | RenderSelection | BakeSelection | ShapesToHtml => "Timeline",

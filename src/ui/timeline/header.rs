@@ -53,7 +53,8 @@ pub(super) fn draw_header(
         bp.rect_filled(hr, 0, pal.accent.gamma_multiply(0.25));
     }
     // right to left: eye / speaker, lock, then solo
-    let bw = vec2(18.0, 16.0);
+    // ws:simplicity (change 21): 24 x 22 buttons, easier to hit; a short track squeezes them to fit
+    let bw = vec2(24.0, (hr.height() - 4.0).clamp(14.0, 22.0));
     let mb = Rect::from_center_size(pos2(hr.right() - 4.0 - bw.x * 0.5, hr.center().y), bw);
     let lb = mb.translate(vec2(-(bw.x + 3.0), 0.0));
     let sb = lb.translate(vec2(-(bw.x + 3.0), 0.0));
