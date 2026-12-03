@@ -1025,7 +1025,11 @@ fn paint_art(ui: &egui::Ui, rect: egui::Rect, art: Art, palette: &Palette) {
                 egui::Color32::WHITE,
             );
         }
-        Art::Icon(g) => draw_glyph(p, rect, g, palette.text_dim),
+        // ws:simplicity (change 213): a real-looking colour icon where there is one
+        Art::Icon(g) => match crate::ui::color_icons::Kind::for_glyph(g) {
+            Some(k) => crate::ui::color_icons::paint(p, rect.shrink(rect.height() * 0.12), k),
+            None => draw_glyph(p, rect, g, palette.text_dim),
+        },
         _ => {}
     }
 }
@@ -2400,7 +2404,10 @@ impl Tree<'_, '_> {
 
     fn folder_icon(&self, ui: &mut egui::Ui, g: Glyph) {
         let (rect, _) = ui.allocate_exact_size(egui::vec2(18.0, 14.0), egui::Sense::hover());
-        draw_glyph(ui.painter(), rect, g, self.palette.text_dim);
+        match crate::ui::color_icons::Kind::for_glyph(g) {
+            Some(k) => crate::ui::color_icons::paint(ui.painter(), rect, k),
+            None => draw_glyph(ui.painter(), rect, g, self.palette.text_dim),
+        }
     }
 
     /// Move what was dropped onto a folder row into that folder - the whole selection when the dragged
