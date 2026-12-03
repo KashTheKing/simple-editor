@@ -1257,7 +1257,11 @@ pub fn show(ui: &mut egui::Ui, state: &mut TimelineState, mut c: TimelineCtx<'_>
                     pal.text,
                 );
             }
-            if clip.kind == ClipKind::Audio {
+            // ws:simplicity (change 66): the volume line and the fade handles show on the clip under the
+            // pointer or in the selection (a changed volume always shows), so a resting timeline is calm
+            let near = c.selection.contains(&clip.id) || pointer.is_some_and(|p| vis.contains(p));
+            let vol_changed = clip.volume.is_animated() || (clip.volume.value - 1.0).abs() > 1e-6;
+            if clip.kind == ClipKind::Audio && (near || vol_changed) {
                 // volume line (dB mapped) + fade ramps/handles over the waveform
                 let vs = Stroke::new(1.0, pal.accent);
                 if clip.volume.is_animated() {
@@ -1289,8 +1293,10 @@ pub fn show(ui: &mut egui::Ui, state: &mut TimelineState, mut c: TimelineCtx<'_>
                 if clip.fade_out > 0.0 {
                     name_pc.line_segment([pos2(fo_x, rect.top()), pos2(rect.right(), rect.bottom())], fs);
                 }
-                for hx in [fi_x, fo_x] {
-                    lp.rect_filled(Rect::from_center_size(pos2(hx, rect.top() + 3.0), vec2(6.0, 6.0)), 0, pal.text);
+                if near {
+                    for hx in [fi_x, fo_x] {
+                        lp.rect_filled(Rect::from_center_size(pos2(hx, rect.top() + 3.0), vec2(6.0, 6.0)), 0, pal.text);
+                    }
                 }
             }
             // ws:animator: keyframes live in the Animator / curve editor, not on the clip. A clip that is animated
