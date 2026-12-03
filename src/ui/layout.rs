@@ -620,7 +620,7 @@ impl Layout {
     }
 
     /// The Color page: a big [Preview] beside [Inspector | Nodes | Gallery] on top, [Clips | Timeline] in one
-    /// panel across the middle, [Color Wheels] · [Curves] · [Scopes] along the bottom.
+    /// panel across the middle, [Color Wheels | Curves | Scopes] as one tabbed strip along the bottom.
     pub fn color_layout() -> Self {
         use egui_tiles::LinearDir::{Horizontal, Vertical};
         let mut tiles = egui_tiles::Tiles::default();
@@ -629,10 +629,8 @@ impl Layout {
         let side = Self::tabs(t, &[Pane::Inspector, Pane::Nodes, Pane::Presets], 0);
         let top = Self::linear(t, Horizontal, &[(preview, 0.68), (side, 0.32)]);
         let edit = Self::tabs(t, &[Pane::Clips, Pane::Timeline], 0);
-        let grade = t.insert_pane(Pane::Grade);
-        let curves = t.insert_pane(Pane::Curves);
-        let scopes = t.insert_pane(Pane::Scopes);
-        let bottom = Self::linear(t, Horizontal, &[(grade, 0.5), (curves, 0.25), (scopes, 0.25)]);
+        // ws:simplicity (change 42): Color Wheels | Curves | Scopes as tabs of one bottom strip, not three tiles
+        let bottom = Self::tabs(t, &[Pane::Grade, Pane::Curves, Pane::Scopes], 0);
         let root = Self::linear(t, Vertical, &[(top, 0.50), (edit, 0.19), (bottom, 0.31)]);
         Self::stack_unplaced(t, side);
         Self::new(egui_tiles::Tree::new("layout", root, tiles))
