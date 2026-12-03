@@ -169,6 +169,10 @@ pub(super) fn general(ui: &mut egui::Ui, state: &mut SettingsUi, s: &mut Setting
         .checkbox(&mut s.timeline_wheel_zoom, "Mouse wheel zooms the timeline")
         .on_hover_text("Off: the wheel scrolls tracks, Ctrl+wheel zooms. Shift+wheel always scrolls sideways, Alt+wheel sizes tracks.")
         .changed();
+    changed |= ui
+        .checkbox(&mut s.inspector_auto, "Quiet Inspector when nothing is selected")
+        .on_hover_text("The Inspector shows Project settings as a button instead of filling up with them")
+        .changed();
     let mut detailed = s.timeline_waveform == "detailed";
     if ui
         .checkbox(&mut detailed, "Detailed waveforms in the timeline")

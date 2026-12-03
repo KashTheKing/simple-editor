@@ -231,6 +231,9 @@ pub struct Settings {
     /// The plain mouse wheel over the timeline zooms around the pointer (Ctrl+wheel scrolls up and down,
     /// Shift+wheel sideways). Off = the old way: the wheel scrolls, Ctrl+wheel zooms.
     pub timeline_wheel_zoom: bool,
+    /// ws:simplicity (change 202): with nothing selected the Inspector shows a short empty state (and a
+    /// Project settings button) instead of the project's fields. Off: the project card, as before.
+    pub inspector_auto: bool,
     /// Linked Selection (the timeline toolbar's chain): a click selects the clip's whole link group (its
     /// audio with its video). Off, a click selects just that clip; Alt+click inverts either way.
     pub linked_selection: bool,
@@ -957,6 +960,7 @@ impl Default for Settings {
             preview_max_width: 1280,
             snap: true,
             timeline_wheel_zoom: true,
+            inspector_auto: true,
             auto_close_gaps: false,
             show_library: true,
             show_inspector: true,
