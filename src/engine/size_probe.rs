@@ -115,7 +115,7 @@ pub fn sample(
     let (mut bytes, mut secs) = (0u64, 0f64);
     let mut r = Ok(());
     for (i, (a, b)) in windows(span).into_iter().enumerate() {
-        crate::media::bg::pause_point(|| prog.is_cancelled());
+        crate::media::bg::yield_point(|| prog.is_cancelled()); // ws:auto-render-cache
         let out = dir.join(format!("s{i}.{ext}"));
         let o = ExportOptions {
             out_path: out.clone(),

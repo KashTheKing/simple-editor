@@ -233,7 +233,7 @@ fn worker(shared: Arc<(Mutex<Shared>, Condvar)>, ctx: egui::Context) {
             Job::Quit => return,
             Job::Clear => pool = None, // drop decoders → release file handles
             Job::Decode(key, path, t, h, backend, epoch) => {
-                super::bg::pause_point(|| false);
+                super::bg::yield_point(|| false); // ws:auto-render-cache: after the pre-render
                 let p = pool.get_or_insert_with(|| DecoderPool::new(backend));
                 p.set_backend(backend); // no-op when unchanged
                                         // ponytail: a decoder panic must not kill the only thumb worker - memoise it as a failed

@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### Heavy parts play smoothly
+- **Pre-render automatically** (Settings ▸ Performance, on by default): while playback is paused, the seconds too heavy to play live (deep nested sequences, stacked effects, HTML layers) render in the background, the ones near the playhead first, then those around your latest edit. Playback shows them from the cache. Nothing to press; it stops while you play and uses half the disk cache budget.
+- **An edit inside a nested sequence re-renders only what it changed**: a pre-rendered second now depends only on the part of each nested sequence it shows, so a change two minutes away inside the sequence keeps it.
+- Thumbnails and other background work wait while the pre-render runs.
+
 ### Visualizer Helper
 - **A new add-on that builds a music visualizer in five steps**, from the Plugins pane's **From the Library**: Analyse Song, Visualizer Templates, Lyrics Karaoke, Drop FX and Background Loop, one button each, one undo step each. Running a step again replaces only what it made.
 - **Analyse Song** separates the stems with the Stem Separation add-on when it is installed, then finds every hit with its strength and the bar's downbeats (a kick gate stops hats and claps popping the visualizer), the drops, the calm part, the screeches, the vocal envelope (held when sung, small when talked), its syllable onsets and vibrato. It runs in the background (Jobs shows it), is stored with the project and puts markers at the drops. No Python needed.

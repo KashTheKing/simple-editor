@@ -1040,3 +1040,31 @@ A button that opens a panel/pane/window (e.g. the top-right Performance button) 
 - Linux checks: the app's test binary can't run in the cloud container, so the engine modules were tested in a
   scratch crate that `#[path]`-includes them with a stub `model`, and the panel Luau in a scratch mlua harness.
 
+
+## 2026-12-03 Automatic pre-render of heavy seconds (perf/auto-render-cache)
+- `prerender::key_for` no longer hashes a whole nested sequence: `hash_tracks` hashes the clips / transitions /
+  assets (and node-graph assets) a timeline shows in a time range, and `hash_nested` maps the outer overlap through
+  `Clip::src_time` (sampled once per outer frame, ends included, so speed / reverse / freeze / time maps fold in),
+  pads one sequence frame, clamps like the compositor, hashes the sequence's id + format + the inner range and
+  recurses (depth cap `compose::MAX_DEPTH`). Track mute/solo per timeline (`track_on`), stacking order (`ti`).
+  `VERSION` 3. Renaming a sequence no longer invalidates (it changes no pixel).
+- `ui/app/auto_render.rs` plans: per-second cost = sum of `perf_ctl::clip_cost` (the Performance pane's estimate,
+  factored out) over the clips on active video tracks; heavy = over `1000 / fps` ms. Seconds with an HTML layer
+  still rendering wait (replanned every 5 s) so a page is never baked blank. Order: within 10 s of the playhead
+  (ahead before behind), within 10 s of the latest edit, then by distance. Truncated to what fits in
+  `auto_budget` = half `cache_disk_gb` (at least the old 8 GB cap if the budget allows; 8 GB when unlimited).
+  Edits are found by diffing the player's project Arc (`video_dirty_spans`), planned 300 ms after the last one.
+- `PreRender`: `set_auto` (ranked queue; dispatch picks by rank, then time), `set_hold` (playing: nothing handed
+  out, the second in flight aborts via the generation), `set_budget`, `ready()` + `rev()`. At most 16
+  already-on-disk seconds are keyed per tick.
+- Playback: `Player::set_baked(ready)` -> `Shared::baked`; the render thread (`playback::Baked`) checks each
+  second's key against the project it plays once per second per project, then reads frames with
+  `prerender::read_sec` instead of decoding (CPU: into `fcache`; GPU: a `LayerSet { baked }` the UI shows as
+  `pending_frame`). A file gone since falls back to decoding.
+- `bg::yield_point` = `pause_point` + wait while the auto pre-render is busy: thumbnails, template thumbs, style
+  learning, size probes. Not export, HTML renders (a heavy second may be waiting for one) or waveforms.
+- Limits: frames are raw RGBA (1080p30 = ~250 MB per second on disk and read at that rate while playing), so the
+  budget covers about a minute of 1080p at 30 GB. Compressed cache files are the next step.
+- Checked here: `cargo check --tests --target x86_64-pc-windows-msvc` (with
+  `--config 'target.x86_64-pc-windows-msvc.lua.rustc-link-lib=[]'` to skip Luau's C++ build). Tests can't run in the
+  cloud container (wine crashes); `key_for` / `order` / `auto_budget` were run in a scratch crate.

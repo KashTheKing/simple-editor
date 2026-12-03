@@ -571,7 +571,7 @@ pub fn describe_shots(path: &Path, m: &mut Measure, model: &str, max: usize, pro
             if prog.is_cancelled() {
                 return Err(export::CANCELLED.to_string());
             }
-            crate::media::bg::pause_point(|| prog.is_cancelled()); // playback first
+            crate::media::bg::yield_point(|| prog.is_cancelled()); // playback (and the auto pre-render) first
             prog.set(at.0 + (at.1 - at.0) * k as f32 / pick.len() as f32, format!("Describing shot {} of {}…", k + 1, pick.len()));
             let png = dir.join(format!("shot{i}.png"));
             shot_strip(path, &m.shots[i], &png)?;

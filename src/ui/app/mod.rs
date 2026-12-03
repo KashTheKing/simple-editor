@@ -177,6 +177,7 @@ mod speech_ctl; // ws:addon-voice
 mod whatsnew;
 mod batch_export; // ws:parity-editing: Library ▸ Export Each As
 mod perf_ctl; // ws:perf-window
+mod auto_render; // ws:auto-render-cache
 mod quick_export; // ws:quick-export
 mod animator_ctl; // ws:animator
 mod tools_animate_bulk; // ws:animator: animate.audit, keyblocks.convert_all, animate.spans_from_transitions
@@ -413,6 +414,8 @@ pub struct App {
     /// The project Movie Mode's pre-render was last made from: an edit re-renders only the seconds that
     /// differ from it (`playback::video_dirty_spans`), not the whole timeline. None = render everything.
     prerender_base: Option<Project>,
+    /// ws:auto-render-cache: the automatic pre-render planner's state.
+    auto_render: auto_render::State,
     /// Movie mode paused the clock because the frame under the playhead was not rendered yet.
     movie_stall: bool,
     /// True while playback is held because the player reported buffering (spinner shown).
@@ -1176,6 +1179,7 @@ impl App {
             source_pending: None,
             prerender: PreRender::new(),
             prerender_base: None,
+            auto_render: Default::default(),
             movie_stall: false,
             buffer_stall: false,
             play_gate: playgate::Gate::default(),
@@ -1699,6 +1703,11 @@ impl eframe::App for App {
             if let Some(layers) = self.player.take_layers() {
                 let (w, h) = self.canvas;
                 let t = self.player.time();
+                if let Some(f) = layers.baked.clone() {
+                    // ws:auto-render-cache: a pre-rendered second, already the finished picture
+                    self.gpu_tex = None;
+                    self.pending_frame = Some(f);
+                } else
                 // zero copy: render into a GL texture and let egui paint it directly. Only when nothing
                 // else needs the pixels on the CPU (movie mode reads from its own cache).
                 if let Some(tex) = self.gpu_preview_texture(&layers, t, w, h, _frame) {
@@ -1719,6 +1728,8 @@ impl eframe::App for App {
             #[cfg(debug_assertions)]
             eprintln!("first frame after {} ms", self.started.elapsed().as_millis());
         }
+        // ws:auto-render-cache: plan the heavy seconds, feed the worker, hand playback what is ready
+        auto_render::tick(self, ctx);
         // movie mode: keep rendering the requested range in small slices and show what is ready
         if self.settings.movie_mode {
             let t = self.playhead;

@@ -35,6 +35,7 @@ const SCALAR_WHITELIST: &[&str] = &[
     "start_maximized",
     "buffer_before_play", // ws:play-gate
     "cache_disk_gb",      // ws:cache-budget
+    "auto_render",        // ws:auto-render-cache: pre-render heavy seconds while paused
     // ---- ws:neutral-web ----
     "cache_folder", // get: the folder in use; set: a new one ("" = default), the old cache moves there
     "web_browser",  // an exe path, "" = the Windows default browser
@@ -68,6 +69,7 @@ fn get_scalar(s: &Settings, key: &str) -> Option<Value> {
         "start_maximized" => json!(s.start_maximized),
         "buffer_before_play" => json!(s.buffer_before_play),
         "cache_disk_gb" => json!(s.cache_disk_gb),
+        "auto_render" => json!(s.auto_render),
         "cache_folder" => json!(Settings::cache_dir().to_string_lossy()),
         "web_browser" => json!(s.web_browser),
         "export_guide" => json!(s.export_guide),
@@ -125,6 +127,7 @@ fn set_scalar(s: &mut Settings, key: &str, value: &str) -> Result<(), String> {
         "cache_disk_gb" => {
             s.cache_disk_gb = value.parse().map_err(|_| "cache_disk_gb: expected an integer".to_string())?
         }
+        "auto_render" => s.auto_render = parse_bool(value)?,
         // changing it moves files: `settings.set` routes it to `caches::change_folder` before this
         "cache_folder" => return Err("cache_folder: set through settings.set".into()),
         "web_browser" => {

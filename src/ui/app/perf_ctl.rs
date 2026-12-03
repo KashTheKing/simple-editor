@@ -210,6 +210,35 @@ fn nest(p: &Project, seq: Id, memo: &mut std::collections::HashMap<Id, (usize, u
     out
 }
 
+/// What one clip adds to the cost of a frame it is on, beyond decoding its source (estimated, ms).
+pub(super) struct ClipCost {
+    pub ms: f32,
+    pub fx: usize,
+    pub depth: usize,
+    pub tracks: usize,
+    pub html: bool,
+}
+
+/// `ClipCost` of `c`: its enabled effects (its own and its source's), a nested sequence's tracks times
+/// its depth, an HTML layer still rendering. `h` = the proxy height; `nests` memoises `nest`.
+/// Shared by the Project tab and the automatic pre-render (`auto_render`).
+pub(super) fn clip_cost(
+    p: &Project,
+    c: &Clip,
+    h: u32,
+    nests: &mut std::collections::HashMap<Id, (usize, usize)>,
+) -> ClipCost {
+    let asset = p.asset(c.asset);
+    let fx = c.effects.iter().chain(asset.into_iter().flat_map(|a| a.effects.iter())).filter(|e| e.enabled).count();
+    let (depth, tracks) =
+        if c.kind == ClipKind::Sequence { nest(p, c.sequence, nests, &mut Vec::new()) } else { (0, 0) };
+    let html = asset.is_some_and(|a| {
+        a.html.is_some() && crate::media::proxy::status(a, true, h) != crate::media::proxy::ProxyStatus::Ready
+    });
+    let ms = fx as f32 * 1.5 + tracks as f32 * 2.0 * depth as f32 + if html { 6.0 } else { 0.0 };
+    ClipCost { ms, fx, depth, tracks, html }
+}
+
 /// The Project tab: one row per video source on the timeline, one per costly clip, the top 8 by cost
 /// (the rest summed); plus the rows outside the donut (disk cache, background jobs).
 /// ponytail: clip and unmeasured-source costs are estimates from a few rules of thumb (marked "~");
@@ -255,12 +284,7 @@ pub(super) fn project_rows(app: &App) -> (Vec<Row>, Vec<Row>) {
     for t in p.tracks.iter().filter(|t| t.kind == TrackKind::Video) {
         for c in t.clips.iter().filter(|c| c.enabled) {
             let asset = p.asset(c.asset);
-            let fx =
-                c.effects.iter().chain(asset.into_iter().flat_map(|a| a.effects.iter())).filter(|e| e.enabled).count();
-            let (depth, tracks) = if c.kind == ClipKind::Sequence { nest(p, c.sequence, &mut nests, &mut Vec::new()) } else { (0, 0) };
-            let html = asset.is_some_and(|a| {
-                a.html.is_some() && crate::media::proxy::status(a, true, h) != crate::media::proxy::ProxyStatus::Ready
-            });
+            let ClipCost { ms, fx, depth, tracks, html } = clip_cost(p, c, h, &mut nests);
             let mid = c.start + c.duration / 2.0;
             let layers = p
                 .tracks
@@ -269,7 +293,6 @@ pub(super) fn project_rows(app: &App) -> (Vec<Row>, Vec<Row>) {
                 .flat_map(|t| &t.clips)
                 .filter(|o| o.enabled && o.start <= mid && mid < o.start + o.duration)
                 .count();
-            let ms = fx as f32 * 1.5 + tracks as f32 * 2.0 * depth as f32 + if html { 6.0 } else { 0.0 };
             if ms <= 0.0 {
                 continue;
             }

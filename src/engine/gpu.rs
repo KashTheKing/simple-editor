@@ -2549,6 +2549,10 @@ pub struct LayerSet {
     /// Cached background-removal mattes (`engine::bgremove::matte_frame`, grey: white = keep), by clip
     /// id. A clip with none draws unkeyed.
     pub mattes: Vec<(crate::model::Id, Arc<Frame>)>,
+    // ---- ws:auto-render-cache ----
+    /// The finished picture, read from the pre-render cache (`playback::Baked`): shown as it is, with no
+    /// layers to composite.
+    pub baked: Option<Arc<Frame>>,
 }
 
 /// ws:nested-gpu: one nested sequence clip's layers (`playback::layer_for`), drawn by the same

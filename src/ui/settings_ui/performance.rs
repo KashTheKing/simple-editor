@@ -141,6 +141,18 @@ pub(super) fn performance(ui: &mut egui::Ui, s: &mut Settings, gpu_name: &str, c
         });
         ui.end_row();
 
+        // ---- ws:auto-render-cache ----
+        ui.label("Smooth heavy parts");
+        changed |= ui
+            .checkbox(&mut s.auto_render, "Pre-render automatically")
+            .on_hover_text(
+                "While playback is paused, the parts of the timeline too heavy to play live (nested sequences, \
+                 stacked effects, HTML layers) are rendered in the background, nearest the playhead first. \
+                 Playback then shows them from the cache. Uses the disk cache budget.",
+            )
+            .changed();
+        ui.end_row();
+
         ui.label("Movie mode");
         ui.vertical(|ui| {
             changed |= ui.checkbox(&mut s.movie_mode, "Play back pre-rendered frames").changed();

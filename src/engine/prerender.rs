@@ -33,10 +33,11 @@ use std::time::Duration;
 
 const MAGIC: &[u8; 4] = b"SEPR";
 // 2: video clips apply fade in/out as opacity - old tiles rendered before that are stale
-const VERSION: u32 = 2;
+// 3: keys hash only the part of a nested sequence a second shows (old keys never match again)
+const VERSION: u32 = 3;
 const HEADER: u64 = 4 + 4 * 4;
 /// Stop growing the cache past this (raw RGBA is big); the oldest files go first.
-const CACHE_BUDGET: u64 = 8 << 30;
+pub const CACHE_BUDGET: u64 = 8 << 30;
 
 #[derive(Default)]
 pub struct PreRender {
@@ -54,6 +55,17 @@ pub struct PreRender {
     generation: Arc<AtomicU64>,
     /// Spawned on the first queued second, dropped when the queue drains.
     worker: Option<Worker>,
+    // ---- ws:auto-render-cache ----
+    /// Seconds the automatic planner wants (`set_auto`), most wanted first.
+    auto: Vec<i64>,
+    /// `auto`'s order by second: a queued second is handed out by it, the rest after, in time order.
+    rank: std::collections::HashMap<i64, usize>,
+    /// Hand out no new seconds (playback is running and must not compete); results are still collected.
+    hold: bool,
+    /// Disk budget for the folder (0 = `CACHE_BUDGET`).
+    budget: u64,
+    /// Bumped whenever the set of ready seconds may have changed (`ready`).
+    rev: u64,
 }
 
 /// Seconds handed over at once: one rendering plus one waiting, so the worker never idles between
@@ -247,11 +259,14 @@ impl PreRender {
                 self.dirty.push(s);
             }
             // a dirty second inside a requested range goes back on the queue
-            if self.ranges.iter().any(|(x, y)| (s as f64) < *y && (s + 1) as f64 > *x) && !self.queue.contains(&s) {
+            let wanted =
+                self.ranges.iter().any(|(x, y)| (s as f64) < *y && (s + 1) as f64 > *x) || self.rank.contains_key(&s);
+            if wanted && !self.queue.contains(&s) {
                 self.queue.push(s);
             }
         }
         self.queue.sort_unstable();
+        self.rev += 1;
     }
 
     /// Queue [a, b) for rendering.
@@ -280,11 +295,67 @@ impl PreRender {
             if path_for(key).exists() {
                 self.done.push((s, key));
                 self.dirty.retain(|d| *d != s);
+                self.rev += 1;
                 continue;
             }
             self.queue.push(s);
         }
         self.queue.sort_unstable();
+    }
+
+    // ---- ws:auto-render-cache ----
+    /// The automatic planner's seconds, most wanted first. Seconds it no longer wants leave the queue
+    /// (unless a requested range holds them); new ones join it without computing a key here - `tick`
+    /// keys each one as it is handed out, and one already on disk is ready at no cost.
+    pub fn set_auto(&mut self, order: Vec<i64>) {
+        if order == self.auto {
+            return;
+        }
+        let ranged = |s: i64, r: &[(f64, f64)]| r.iter().any(|(x, y)| (s as f64) < *y && (s + 1) as f64 > *x);
+        self.rank = order.iter().enumerate().map(|(i, s)| (*s, i)).collect();
+        let (rank, ranges, inflight) = (&self.rank, &self.ranges, &self.inflight);
+        self.queue.retain(|s| rank.contains_key(s) || ranged(*s, ranges) || inflight.iter().any(|(x, _)| x == s));
+        for &s in &order {
+            let ready = !self.dirty.contains(&s) && self.done.iter().any(|(x, _)| *x == s);
+            if s >= 0 && !ready && !self.queue.contains(&s) {
+                self.queue.push(s);
+            }
+        }
+        self.queue.sort_unstable();
+        self.auto = order;
+    }
+
+    /// Hold (true) while playback runs: no new second is handed out, and the one being rendered stops
+    /// at its next frame (it stays queued). Released, rendering carries on where it was.
+    pub fn set_hold(&mut self, on: bool) {
+        if on && !self.hold {
+            self.generation.fetch_add(1, Ordering::Relaxed);
+        }
+        self.hold = on;
+    }
+
+    /// Keep the folder under `bytes` (0 = the built-in cap); never above the built-in cap.
+    pub fn set_budget(&mut self, bytes: u64) {
+        self.budget = if bytes == 0 { CACHE_BUDGET } else { bytes.min(CACHE_BUDGET) };
+    }
+
+    pub fn budget(&self) -> u64 {
+        if self.budget == 0 {
+            CACHE_BUDGET
+        } else {
+            self.budget
+        }
+    }
+
+    /// Changes whenever `ready` may answer differently.
+    pub fn rev(&self) -> u64 {
+        self.rev
+    }
+
+    /// Seconds rendered and not invalidated since, with the key each was rendered under. Playback serves
+    /// a second from it only after checking that key against its own project (`read_sec`).
+    pub fn ready(&self) -> std::collections::HashMap<i64, u64> {
+        self.done.iter().filter(|(s, _)| !self.dirty.contains(s)).copied().collect()
     }
 
     /// Collect finished seconds and keep the worker fed (call once per frame). Returns true while work
@@ -302,7 +373,8 @@ impl PreRender {
         let n = fps.round().max(1.0) as u32;
         let generation = self.generation.clone();
         let worker = self.worker.take().unwrap_or_else(|| Worker::new(generation.clone()));
-        let PreRender { queue, done, dirty, inflight, .. } = self;
+        let budget = self.budget();
+        let PreRender { queue, done, dirty, inflight, rank, hold, rev, .. } = self;
         let mut landed = false;
         while let Ok((sec, key, r)) = worker.results.try_recv() {
             inflight.retain(|(s, _)| *s != sec);
@@ -317,30 +389,45 @@ impl PreRender {
                 Res::Done => {
                     queue.retain(|s| *s != sec);
                     dirty.retain(|d| *d != sec);
-                    if !done.contains(&(sec, key)) {
-                        done.push((sec, key));
-                    }
+                    done.retain(|(s, _)| *s != sec); // one key per second: the newest
+                    done.push((sec, key));
                     landed = true;
+                    *rev += 1;
                 }
             }
         }
         if landed {
             // an evicted second is no longer ready: drop it so the next request re-renders it
-            let evicted = prune(&dir(), CACHE_BUDGET);
+            let evicted = prune(&dir(), budget);
             done.retain(|(_, k)| !evicted.contains(k));
+        }
+        if *hold {
+            // ws:auto-render-cache: playback first - keep collecting, hand out nothing
+            if inflight.is_empty() {
+                self.worker = None;
+            } else {
+                self.worker = Some(worker);
+            }
+            return false;
         }
         // keep the worker fed, off a snapshot of the project as it is right now
         let g = generation.load(Ordering::Relaxed);
         let mut snap: Option<Arc<Project>> = None;
-        while inflight.len() < DEPTH {
-            let Some(sec) = queue.iter().copied().find(|s| !inflight.iter().any(|(x, _)| x == s)) else { break };
+        // seconds found already on disk this call: each costs a key, so a long run of them (an undo
+        // back to a rendered state) is spread over a few frames instead of one long one
+        let mut found = 0;
+        while inflight.len() < DEPTH && found < 16 {
+            // the planner's order first (`set_auto`), then time order
+            let free = queue.iter().copied().filter(|s| !inflight.iter().any(|(x, _)| x == s));
+            let Some(sec) = free.min_by_key(|s| (rank.get(s).copied().unwrap_or(usize::MAX), *s)) else { break };
             let key = key_for(project, sec);
             if path_for(key).exists() {
                 queue.retain(|s| *s != sec);
                 dirty.retain(|d| *d != sec);
-                if !done.contains(&(sec, key)) {
-                    done.push((sec, key));
-                }
+                done.retain(|(s, _)| *s != sec);
+                done.push((sec, key));
+                *rev += 1;
+                found += 1;
                 continue;
             }
             let p = snap.get_or_insert_with(|| Arc::new(project.clone())).clone();
@@ -375,7 +462,10 @@ impl PreRender {
 
     /// Fraction of the requested range that is ready.
     pub fn progress(&self) -> f32 {
-        let total: i64 = self.ranges.iter().map(|(a, b)| sec_range(*a, *b).count() as i64).sum();
+        let ranged = self.ranges.iter().map(|(a, b)| sec_range(*a, *b).count() as i64).sum::<i64>();
+        let auto =
+            self.auto.iter().filter(|s| !self.ranges.iter().any(|(a, b)| (**s as f64) < *b && (**s + 1) as f64 > *a));
+        let total = ranged + auto.count() as i64;
         if total <= 0 {
             return 1.0;
         }
@@ -392,8 +482,9 @@ impl PreRender {
     /// Drawn as the pre-render bar at the top of the timeline.
     pub fn segments(&self) -> Vec<(f64, f64, bool)> {
         let mut secs: Vec<(i64, bool)> = Vec::new();
-        for (a, b) in &self.ranges {
-            for s in sec_range(*a, *b) {
+        let auto = self.auto.iter().map(|s| *s..*s + 1); // ws:auto-render-cache
+        for r in self.ranges.iter().map(|(a, b)| sec_range(*a, *b)).chain(auto) {
+            for s in r {
                 let ready = !self.dirty.contains(&s) && self.done.iter().any(|(x, _)| *x == s);
                 match secs.iter_mut().find(|(x, _)| *x == s) {
                     Some(e) => e.1 |= ready,
@@ -453,7 +544,18 @@ impl PreRender {
         self.dirty.clear();
         self.inflight.clear();
         self.worker = None;
+        self.auto.clear();
+        self.rank.clear();
+        self.rev += 1;
     }
+}
+
+/// ws:auto-render-cache: the frame at `t` of second `sec`, rendered under `key`, from the cache file -
+/// playback's read of a ready second. None when the file is gone or foreign.
+pub fn read_sec(key: u64, sec: i64, fps: f64, t: f64) -> Option<Frame> {
+    let fps = if fps > 1.0 { fps } else { 30.0 };
+    let i = ((t - sec as f64) * fps + 1e-6).floor().max(0.0) as u32;
+    read_frame(&path_for(key), i, t)
 }
 
 /// Whole seconds covered by [a, b).
@@ -473,7 +575,10 @@ fn path_for(key: u64) -> PathBuf {
 }
 
 /// Hash of everything that changes the picture during second `sec`: format, and every clip (with its
-/// effects, graph, mask and asset) visible in that second on an active video track.
+/// effects, graph, mask and asset) visible in that second on an active video track. A nested sequence
+/// counts only for what it shows during that second: the second is mapped through the sequence clip's
+/// timing to a range of sequence time, and only the clips, transitions and assets there are hashed
+/// (`hash_tracks`), so an edit elsewhere in a long nested sequence leaves this second's render valid.
 pub fn key_for(project: &Project, sec: i64) -> u64 {
     let (a, b) = (sec as f64, sec as f64 + 1.0);
     let mut h = DefaultHasher::new();
@@ -483,34 +588,8 @@ pub fn key_for(project: &Project, sec: i64) -> u64 {
     project.fps.to_bits().hash(&mut h);
     project.scaler.hash(&mut h);
     sec.hash(&mut h);
-    let mut used_seqs = std::collections::BTreeSet::new();
-    for (ti, track) in project.tracks.iter().enumerate() {
-        if track.kind != TrackKind::Video || !project.active(ti) {
-            continue;
-        }
-        for tr in &track.transitions {
-            if let Some((l, r)) = track.transition_clips(tr) {
-                if let Some((cut, half)) = tr.cut_half(l, r) {
-                    if cut - half < b && cut + half > a {
-                        hash_json(&mut h, tr);
-                    }
-                }
-            }
-        }
-        for clip in &track.clips {
-            if clip.start >= b || clip.end() <= a || !clip.enabled {
-                continue;
-            }
-            hash_json(&mut h, clip);
-            if let Some(asset) = project.asset(clip.asset) {
-                hash_json(&mut h, asset);
-            }
-            if clip.kind == ClipKind::Sequence {
-                used_seqs.insert(clip.sequence);
-            }
-        }
-    }
-    hash_used_sequences(&mut h, project, used_seqs);
+    // (b itself is the next second's first frame)
+    hash_tracks(&mut h, project, &project.tracks, a, b - 1e-9, project.fps, 0);
     if project.show_subtitles {
         project.subtitle_margin.to_bits().hash(&mut h);
         hash_json(&mut h, &project.subtitle_style);
@@ -521,24 +600,112 @@ pub fn key_for(project: &Project, sec: i64) -> u64 {
     h.finish()
 }
 
-/// ws:cache-budget: hash only the sequences a span actually uses (and the ones they nest, and the assets
-/// their clips show), so editing one nested sequence invalidates just the spans that place it.
-fn hash_used_sequences(h: &mut DefaultHasher, project: &Project, mut todo: std::collections::BTreeSet<crate::model::Id>) {
-    let mut seen = std::collections::BTreeSet::new();
-    while let Some(id) = todo.pop_first() {
-        if !seen.insert(id) {
+/// Mute / solo of `tracks[ti]` among its own timeline's tracks (`compose::track_active`'s rule).
+fn track_on(tracks: &[crate::model::Track], ti: usize) -> bool {
+    let t = &tracks[ti];
+    if tracks.iter().any(|o| o.kind == t.kind && o.solo) {
+        t.solo
+    } else {
+        !t.muted
+    }
+}
+
+/// Hash what a timeline (`tracks`, the main one or a sequence's) shows during `[a, b]`: the enabled clips
+/// and transitions there on active video tracks, their assets, and - for a nested sequence clip - the
+/// part of that sequence it plays during the overlap, recursively. `fps` samples a clip's timing.
+fn hash_tracks(
+    h: &mut DefaultHasher,
+    project: &Project,
+    tracks: &[crate::model::Track],
+    a: f64,
+    b: f64,
+    fps: f64,
+    depth: usize,
+) {
+    for (ti, track) in tracks.iter().enumerate() {
+        if track.kind != TrackKind::Video || !track_on(tracks, ti) {
             continue;
         }
-        let Some(seq) = project.sequences.iter().find(|s| s.id == id) else { continue };
-        hash_json(h, seq);
-        for clip in seq.tracks.iter().flat_map(|t| &t.clips) {
-            if clip.kind == ClipKind::Sequence {
-                todo.insert(clip.sequence);
-            } else if let Some(asset) = project.asset(clip.asset) {
-                hash_json(h, asset);
+        let mut any = false;
+        for tr in &track.transitions {
+            if let Some((l, r)) = track.transition_clips(tr) {
+                if let Some((cut, half)) = tr.cut_half(l, r) {
+                    if cut - half <= b && cut + half > a {
+                        hash_json(h, tr);
+                        any = true;
+                    }
+                }
             }
         }
+        for clip in &track.clips {
+            if clip.start > b || clip.end() <= a || !clip.enabled {
+                continue;
+            }
+            any = true;
+            hash_json(h, clip);
+            if let Some(asset) = project.asset(clip.asset) {
+                hash_json(h, asset);
+            }
+            // assets a node graph samples draw into the clip too
+            for n in clip.graph.iter().flat_map(|g| g.nodes.iter()) {
+                if let crate::model::NodeKind::Asset(id) = n.kind {
+                    project.asset(id).inspect(|x| hash_json(h, *x));
+                }
+            }
+            if clip.kind == ClipKind::Sequence {
+                hash_nested(h, project, clip, a.max(clip.start), b.min(clip.end()), fps, depth + 1);
+            }
+        }
+        if any {
+            ti.hash(h); // stacking order: the same clips on other tracks composite differently
+        }
     }
+}
+
+/// The part of nested sequence `clip.sequence` that `clip` plays during outer time `[s, e]`: its format
+/// and the clips in the matching range of sequence time. The range comes from `Clip::src_time` sampled
+/// across the overlap (once per outer frame, ends included), so speed, reverse, freeze and a time map
+/// that turns back on itself all land inside it; it is padded by one sequence frame and clamped the way
+/// the renderer clamps it.
+fn hash_nested(
+    h: &mut DefaultHasher,
+    project: &Project,
+    clip: &crate::model::Clip,
+    s: f64,
+    e: f64,
+    fps: f64,
+    depth: usize,
+) {
+    if depth > crate::engine::compose::MAX_DEPTH {
+        return;
+    }
+    let id = clip.sequence;
+    let (tracks, w, hh, qfps) = if project.editing == Some(id) {
+        (project.tracks.as_slice(), project.width, project.height, project.fps)
+    } else {
+        match project.sequence(id) {
+            Some(q) => (q.tracks.as_slice(), q.width, q.height, q.fps),
+            None => return,
+        }
+    };
+    (id, w, hh, qfps.to_bits()).hash(h);
+    let n = (((e - s).max(0.0) * fps.max(1.0)).ceil() as usize).clamp(1, 480);
+    let (mut lo, mut hi) = (f64::INFINITY, f64::NEG_INFINITY);
+    for k in 0..=n {
+        let st = clip.src_time(s + (e - s) * k as f64 / n as f64);
+        if st.is_finite() {
+            (lo, hi) = (lo.min(st), hi.max(st));
+        }
+    }
+    if !(hi >= lo) {
+        return;
+    }
+    let dur = project.sequence_duration(id);
+    let pad = 1.0 / if qfps > 1.0 { qfps } else { 30.0 };
+    let last = (dur - 1e-6).max(0.0);
+    let (lo, hi) = ((lo - pad).clamp(0.0, last), (hi + pad).clamp(0.0, last));
+    (lo.to_bits(), hi.to_bits()).hash(h);
+    hash_tracks(h, project, tracks, lo, hi, qfps, depth);
 }
 
 fn hash_json<T: serde::Serialize>(h: &mut DefaultHasher, v: &T) {
@@ -702,10 +869,58 @@ mod tests {
         }
         let (ka, kb) = (key_for(&p, 10), key_for(&p, 20));
         let plain = key_for(&p, 0);
-        p.sequences[1].name = "edited".into();
+        p.sequences[1].width = 64; // its format changes the picture its clips make
         assert_eq!(ka, key_for(&p, 10), "the other sequence's span is untouched");
         assert_eq!(plain, key_for(&p, 0), "a span without sequences is untouched");
         assert_ne!(kb, key_for(&p, 20), "the edited sequence's span is invalidated");
+    }
+
+    /// A second that shows a nested sequence keys on what that second shows of it, not on all of it:
+    /// an edit far away inside the sequence keeps the render, one at the shown time drops it.
+    #[test]
+    fn key_hashes_only_the_shown_part_of_a_nested_sequence() {
+        use crate::model::Sequence;
+        let mut p = project_with_clip();
+        let sid = p.new_id();
+        let mut v1 = Track::new(p.new_id(), TrackKind::Video, "V1");
+        for (start, name) in [(4.0, "early"), (100.0, "late")] {
+            let mut c = Clip::new(p.new_id(), ClipKind::Text, name, start, 3.0);
+            c.text = Some(crate::model::TextStyle::default());
+            v1.clips.push(c);
+        }
+        p.sequences = vec![Sequence {
+            id: sid,
+            name: "s".into(),
+            width: 32,
+            height: 16,
+            fps: 10.0,
+            tracks: vec![v1],
+            max_duration: None,
+        }];
+        let v = p.tracks.iter().position(|t| t.kind == TrackKind::Video).unwrap();
+        // outer 50..60 s plays the sequence from inner 0 s: outer second 55 shows inner 5..6 s
+        let mut nest = Clip::new(p.new_id(), ClipKind::Sequence, "n", 50.0, 10.0);
+        nest.sequence = sid;
+        p.tracks[v].clips.push(nest);
+        let k = key_for(&p, 55);
+        fn at(p: &mut Project, i: usize) -> &mut Clip {
+            &mut p.sequences[0].tracks[0].clips[i]
+        }
+        at(&mut p, 1).x = crate::model::Animated::new(7.0); // inner 100 s
+        assert_eq!(k, key_for(&p, 55), "an edit at inner 100 s keeps the second that shows inner 5 s");
+        at(&mut p, 0).x = crate::model::Animated::new(7.0); // inner 4..7 s
+        assert_ne!(k, key_for(&p, 55), "an edit at inner 5 s drops it");
+        // retimed: at 2x the same outer second shows inner 10..12 s, past the early clip
+        let k = key_for(&p, 55);
+        let nest = p.tracks[v].clips.iter_mut().find(|c| c.kind == ClipKind::Sequence).unwrap();
+        nest.speed = 2.0;
+        let k2 = key_for(&p, 55);
+        assert_ne!(k, k2, "the sequence clip's own timing is part of the key");
+        at(&mut p, 0).y = crate::model::Animated::new(3.0);
+        assert_eq!(k2, key_for(&p, 55), "inner 4..7 s is no longer on screen at 2x");
+        // a hidden inner track takes its clips out of the picture
+        p.sequences[0].tracks[0].muted = true;
+        assert_ne!(k2, key_for(&p, 55));
     }
 
     #[test]
@@ -770,6 +985,34 @@ mod tests {
         assert!(pr.dirty.contains(&5));
         assert!(!pr.queue.contains(&5), "outside every request -> just dropped");
         assert!(pr.done.iter().all(|(s, _)| *s != 0 && *s != 5), "invalidated seconds are not ready");
+    }
+
+    /// ws:auto-render-cache: the planner's seconds queue in its order, leave when it drops them, and
+    /// come back by themselves after an edit; held (playing), nothing is handed out.
+    #[test]
+    fn auto_seconds_queue_in_order_and_hold_while_playing() {
+        let mut p = project_with_clip();
+        (p.width, p.height) = (35, 19); // a cache key of its own (see `tick_hands_seconds_to_the_worker`)
+        let mut pr = PreRender::new();
+        pr.set_auto(vec![3, 1, 2]);
+        assert_eq!(pr.queue, vec![1, 2, 3]);
+        assert_eq!((pr.rank[&3], pr.rank[&1]), (0, 1), "handed out in the planner's order");
+        assert!(pr.segments().iter().all(|s| !s.2) && pr.segments().len() == 1, "drawn on the bar");
+        pr.set_auto(vec![3]);
+        assert_eq!(pr.queue, vec![3], "seconds no longer wanted leave the queue");
+        pr.set_hold(true);
+        assert!(!pr.tick(&p, 4.0, None), "held: nothing is handed out");
+        assert!(pr.inflight.is_empty());
+        // a ready second is served to playback until an edit drops it, then queued again
+        pr.queue.clear();
+        pr.done.push((3, key_for(&p, 3)));
+        assert_eq!(pr.ready().get(&3), Some(&key_for(&p, 3)));
+        let rev = pr.rev();
+        pr.invalidate(3.0, 3.5);
+        assert!(pr.ready().is_empty() && pr.rev() != rev);
+        assert_eq!(pr.queue, vec![3], "an invalidated auto second re-queues by itself");
+        pr.set_auto(Vec::new());
+        assert!(pr.queue.is_empty() && pr.segments().is_empty());
     }
 
     #[test]

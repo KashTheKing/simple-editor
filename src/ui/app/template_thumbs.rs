@@ -253,7 +253,7 @@ pub(super) fn poll(app: &mut App, ctx: &egui::Context) {
         std::thread::spawn(move || {
             crate::media::bg::lower_thread();
             for (k, t) in todo {
-                crate::media::bg::pause_point(|| false);
+                crate::media::bg::yield_point(|| false); // ws:auto-render-cache
                 let f = std::panic::catch_unwind(|| picture(&t, &dir)).ok().flatten().map(|(f, _)| f);
                 if tx.send((k, f)).is_err() {
                     return;

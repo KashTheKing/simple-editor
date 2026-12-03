@@ -142,7 +142,12 @@ pub(super) fn draw(app: &mut App, ui: &mut egui::Ui) {
         } = app;
         let tool = tools.tool;
         let prerender_bar =
-            if settings.movie_mode { guarded(|| prerender.segments()).unwrap_or_default() } else { vec![] };
+            // ws:auto-render-cache: the automatic pre-render's seconds show on the same bar
+            if settings.movie_mode || settings.auto_render {
+                guarded(|| prerender.segments()).unwrap_or_default()
+            } else {
+                vec![]
+            };
         // ws:pro-timeline: realtime-safety segments for paint_realtime_bar (already merged by
         // export-deliver's segments_with_heavy -- no re-derivation of Clip::has_effects spans here)
         let realtime_bar = if settings.movie_mode {

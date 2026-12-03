@@ -83,6 +83,24 @@ pub fn pause_point(cancelled: impl Fn() -> bool) {
     }
 }
 
+// ---- ws:auto-render-cache ----
+static RENDERING: AtomicBool = AtomicBool::new(false);
+/// The automatic pre-render is working on the heavy seconds: lesser background work (thumbnails, style
+/// learning, size probes) waits at its `yield_point` until it is done.
+pub fn set_rendering(on: bool) {
+    RENDERING.store(on, Ordering::Relaxed);
+}
+pub fn rendering() -> bool {
+    RENDERING.load(Ordering::Relaxed)
+}
+
+/// `pause_point`, and also wait while the automatic pre-render runs (it goes first).
+pub fn yield_point(cancelled: impl Fn() -> bool) {
+    while (playing() || rendering()) && !cancelled() {
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
 /// `ffpipe::command` for a background child: below-normal priority class.
 pub fn command(exe: &std::path::Path) -> Command {
     use std::os::windows::process::CommandExt;

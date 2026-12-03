@@ -728,6 +728,10 @@ pub struct Settings {
     /// One disk budget (GB) for the html, prerender, proxy and peaks caches; least recently used files go
     /// first. 0 = unlimited. Models and the library are not counted.
     pub cache_disk_gb: u32,
+    // ---- ws:auto-render-cache ----
+    /// While paused, pre-render the seconds whose estimated cost is over the frame budget into the
+    /// pre-render cache, nearest the playhead first; playback then shows them from the cache.
+    pub auto_render: bool,
     // ---- ws:neutral-web ----
     /// Where the caches live (Settings ▸ General ▸ Cache folder); empty = `default_cache_dir()`.
     /// Applied with `set_cache_folder`, read through `cache_dir()`.
@@ -1200,6 +1204,8 @@ impl Default for Settings {
             social_active: BTreeMap::new(),
             // ---- ws:cache-budget ----
             cache_disk_gb: 30,
+            // ---- ws:auto-render-cache ----
+            auto_render: true,
             // ---- ws:neutral-web ----
             cache_folder: String::new(),
             cache_move_from: String::new(),

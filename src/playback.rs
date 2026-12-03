@@ -321,6 +321,11 @@ struct Shared {
     /// Bytes held by the render thread's frame + layer caches, and their budget.
     cache_bytes: AtomicU64,
     cache_budget: AtomicU64,
+    // ---- ws:auto-render-cache ----
+    /// Seconds of the pre-render cache that are ready, with the key each was rendered under (`Player::
+    /// set_baked`). The render thread reads such a second's frames from the cache instead of decoding,
+    /// once it has checked that key against the project it plays (`Baked`).
+    baked: Mutex<Arc<HashMap<i64, u64>>>,
 }
 
 /// What the render thread has cached from a paused playhead: whole frames `lo..=hi` (grid indices),
@@ -477,6 +482,7 @@ impl Player {
             win_gap: AtomicU64::new(0),
             cache_bytes: AtomicU64::new(0),
             cache_budget: AtomicU64::new(0),
+            baked: Mutex::new(Arc::new(HashMap::new())),
         });
         let (render, rx) = mpsc::channel();
         let (s, c) = (shared.clone(), ctx.clone());
@@ -526,6 +532,11 @@ impl Player {
         *lock(&self.shared.project) = Arc::new(crate::engine::zones::drawn(project));
         lock(&self.shared.clock).duration = project.duration();
         self.both(Cmd::SetProject);
+    }
+    // ---- ws:auto-render-cache ----
+    /// The pre-render cache's ready seconds (`PreRender::ready`): playback shows them from the cache.
+    pub fn set_baked(&self, ready: HashMap<i64, u64>) {
+        *lock(&self.shared.baked) = Arc::new(ready);
     }
     /// The project this player draws (`set_project`'s, with `browser::render_view` applied): what a
     /// compositor of its layers must be given.
@@ -896,6 +907,8 @@ fn render_thread(
     let mut project = played_view(&full);
     // ws:nested-gpu: nested sequences as projects of their own, made once per project
     let mut nest = Nest::default();
+    // ws:auto-render-cache: which ready pre-rendered seconds hold this project's picture
+    let mut baked = Baked::default();
     let mut dirty = false;
     let mut pending: Option<Cmd> = None;
     // GPU mode state + recycled layer buffers
@@ -1030,6 +1043,7 @@ fn render_thread(
                     }
                     project = new;
                     nest.views.clear(); // (cached sets still hold the views they were made with)
+                    baked.checked.clear(); // keys are checked against the new project again
                 }
                 Cmd::Seek => {
                     dirty = true;
@@ -1241,7 +1255,29 @@ fn render_thread(
                 let hits = shared.cache_hits.load(Ordering::Relaxed);
                 let began_at = Instant::now();
                 pool.set_deadline(Some(began_at + $wait));
-                let out = if gpu {
+                let hit = if gpu { lcache.contains($i) } else { fcache.contains($i) };
+                let pre = if hit {
+                    None
+                } else {
+                    baked.frame(&shared, &project, $i, fps, if gpu { None } else { Some(&mut fcache) })
+                };
+                let out = if let Some(f) = pre {
+                    // ws:auto-render-cache: a pre-rendered second - read, not decoded
+                    match f {
+                        Ok(f) => (None, Some(f), true),
+                        Err(f) => {
+                            let set = Arc::new(LayerSet {
+                                t: Some($i as f64 / fps),
+                                baked: Some(f.clone()),
+                                ..Default::default()
+                            });
+                            for old in lcache.insert($i, f.bytes(), set.clone()) {
+                                recycle(Some(old), &mut spare_layers);
+                            }
+                            (Some(set), None, true)
+                        }
+                    }
+                } else if gpu {
                     let (set, ok) = gpu_cached(
                         &mut lcache,
                         &mut spare_layers,
@@ -1768,6 +1804,58 @@ fn reclaim(old: Arc<Frame>, fpool: &mut Vec<Frame>) {
     }
 }
 
+// ---- ws:auto-render-cache ----
+/// The render thread's view of the pre-render cache's ready seconds: `Shared::baked` as last seen, and
+/// for each second looked at since, whether its key matches the project being played (checked once per
+/// second per project - the key hashes only what that second shows, so this is cheap next to a decode).
+#[derive(Default)]
+struct Baked {
+    from: Option<Arc<HashMap<i64, u64>>>,
+    checked: HashMap<i64, Option<u64>>,
+}
+
+impl Baked {
+    /// Grid index `idx` from a ready pre-rendered second, when there is one: `Ok` = a frame for the CPU
+    /// path (put in `fcache`), `Err` = the same frame for the GPU path (the caller wraps it in a set).
+    /// None = not pre-rendered (or its file is gone): decode as usual. A cached index is left alone.
+    fn frame(
+        &mut self,
+        shared: &Shared,
+        project: &Project,
+        idx: i64,
+        fps: f64,
+        fcache: Option<&mut Cache<Frame>>,
+    ) -> Option<Result<Arc<Frame>, Arc<Frame>>> {
+        let ready = lock(&shared.baked).clone();
+        if ready.is_empty() {
+            return None;
+        }
+        if !self.from.as_ref().is_some_and(|f| Arc::ptr_eq(f, &ready)) {
+            (self.from, self.checked) = (Some(ready.clone()), HashMap::new());
+        }
+        let t = idx as f64 / fps;
+        let sec = (t + 1e-9).floor() as i64;
+        let key = *self.checked.entry(sec).or_insert_with(|| {
+            let k = *ready.get(&sec)?;
+            (crate::engine::prerender::key_for(project, sec) == k).then_some(k)
+        });
+        let key = key?;
+        let Some(mut f) = crate::engine::prerender::read_sec(key, sec, project.fps, t) else {
+            self.checked.insert(sec, None); // pruned since: decode this second
+            return None;
+        };
+        f.pts = t;
+        let f = Arc::new(f);
+        Some(match fcache {
+            Some(c) => {
+                let _ = c.insert(idx, f.rgba.capacity(), f.clone()); // (evicted buffers: just dropped)
+                Ok(f)
+            }
+            None => Err(f),
+        })
+    }
+}
+
 /// Composited frame for grid index `idx` - from the cache when possible, else rendered and cached.
 /// `false` = the render panicked (nothing was cached; the returned frame is stale/blank).
 #[allow(clippy::too_many_arguments)]
@@ -1848,6 +1936,7 @@ fn gpu_cached(
                 + set.motion.iter().map(|(id, _, f)| own(*id, f)).sum::<usize>()
                 + set.nested.iter().map(|n| bytes(&n.set, own)).sum::<usize>()
                 + set.mattes.iter().map(|(_, f)| f.bytes()).sum::<usize>() // ws:addon-bg-removal
+                + set.baked.as_ref().map_or(0, |f| f.bytes()) // ws:auto-render-cache
         }
         let bytes = bytes(&set, &own);
         for old in cache.insert(idx, bytes, set.clone()) {

@@ -211,6 +211,10 @@ on the [keyboard shortcuts](shortcuts.md) page.
   **Processing mode** is **8-bit** (the fastest, the default), **16-bit float** (no rounding between effects,
   and HEVC / AV1 / HDR exports written with 10 bits) or **16-bit float, linear** (layers, opacity and
   crossfades mix in linear light, so fades look natural). It needs the GPU preview on.
+  **Pre-render automatically** (on by default) renders the parts of the timeline that are too heavy to play
+  live (deep nested sequences, stacked effects, HTML layers) in the background while playback is paused,
+  nearest the playhead first, and playback then shows them from the cache. An edit re-renders only the
+  seconds it changed. The bar over the timeline shows what is ready.
 - **Capture**: screen recording and voiceover inputs.
 - **Export**: default encoder, quality and speed preset.
 - **Hotkeys**: rebind any command. Click **Rebind**, press the keys (<kbd>Esc</kbd> cancels,
