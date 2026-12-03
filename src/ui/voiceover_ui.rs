@@ -12,7 +12,6 @@ use crate::settings::Settings;
 use crate::theme::Palette;
 use crate::ui::capture_ui::{self, CaptureUi};
 use crate::ui::combo;
-use crate::ui::tools::{glyph_label, glyph_text_button, Glyph};
 use eframe::egui;
 use std::path::Path;
 
@@ -94,44 +93,98 @@ pub fn show(
     palette: &Palette,
 ) -> VoResponse {
     let mut r = VoResponse::default();
-    ui.add_enabled_ui(!recording, |ui| {
-        egui::Grid::new("vo_opts").num_columns(2).spacing([12.0, 6.0]).show(ui, |ui| {
-            ui.label("Input");
-            let opts: Vec<(&str, &str)> = devices.iter().map(|(n, _)| (n.as_str(), n.as_str())).collect();
-            combo(ui, "vo_dev", &mut settings.voice_device, &opts, Some(190.0));
-            ui.end_row();
-            ui.label("Channels");
-            ui.horizontal(|ui| {
-                ui.selectable_value(&mut settings.voice_channels, 1, "Mono");
-                ui.selectable_value(&mut settings.voice_channels, 2, "Stereo");
-            });
-            ui.end_row();
-        });
-        ui.checkbox(&mut st.from_playhead, "Punch in at the playhead")
-            .on_hover_text("Playback rolls from the playhead while you record, and the take lands where you started");
-    });
-    capture_ui::meter(ui, if recording { st.level } else { 0.0 }, palette);
-    ui.horizontal(|ui| {
-        if recording {
-            glyph_label(ui, Glyph::Record, ui.visuals().error_fg_color);
-            ui.colored_label(ui.visuals().error_fg_color, "REC");
-            ui.label(capture_ui::clock(st.elapsed));
-            if ui.button("Stop").clicked() {
-                r.stop = true;
-            }
+    // ---- ws:simplicity (changes 122, 195, 199): one big Record button; the input options fold away;
+    // after a take a short "Keep / Again" card replaces the old always-there Retake button ----
+    let now = ui.input(|i| i.time);
+    let was_id = ui.id().with("vo_was_recording");
+    let card_id = ui.id().with("vo_take_card");
+    let was = ui.data(|d| d.get_temp::<bool>(was_id)).unwrap_or(false);
+    if was && !recording {
+        ui.data_mut(|d| d.insert_temp(card_id, now));
+    }
+    ui.data_mut(|d| d.insert_temp(was_id, recording));
+    let can = !settings.voice_device.is_empty();
+    ui.add_space(8.0);
+    ui.vertical_centered(|ui| {
+        let (rect, resp) = ui.allocate_exact_size(egui::vec2(56.0, 56.0), egui::Sense::click());
+        let p = ui.painter();
+        let red = egui::Color32::from_rgb(220, 50, 50);
+        let base = if can || recording { red } else { red.gamma_multiply(0.4) };
+        if crate::theme::aero() {
+            crate::theme::gloss(p, rect, 28.0, base, resp.is_pointer_button_down_on());
         } else {
-            let can = !settings.voice_device.is_empty();
-            let rec = ui.add_enabled_ui(can, |ui| glyph_text_button(ui, Glyph::Mic, "Record")).inner;
-            if rec.on_disabled_hover_text("Pick an input").clicked() {
+            p.circle_filled(rect.center(), 28.0, base);
+        }
+        if recording {
+            p.rect_filled(egui::Rect::from_center_size(rect.center(), egui::vec2(18.0, 18.0)), 3.0, egui::Color32::WHITE);
+        } else {
+            p.circle_filled(rect.center(), 10.0, egui::Color32::WHITE);
+        }
+        let tip = match (recording, can) {
+            (true, _) => "Stop recording",
+            (false, true) => "Record a voiceover from the playhead",
+            (false, false) => "Pick an input under Options first",
+        };
+        if resp.on_hover_text(tip).clicked() {
+            if recording {
+                r.stop = true;
+            } else if can {
                 r.start = Some(capture_ui::voice_options(settings));
                 settings.save();
+                ui.data_mut(|d| d.remove::<f64>(card_id));
             }
-            if st.last_take.is_some() && ui.add_enabled(can, egui::Button::new("Retake")).clicked() {
-                r.retake = true;
-                r.start = Some(capture_ui::voice_options(settings));
-            }
-            ui.weak(format!("at {}", crate::ui::duration_text(playhead)));
         }
+        ui.add_space(4.0);
+        if recording {
+            ui.colored_label(ui.visuals().error_fg_color, format!("Recording  {}", capture_ui::clock(st.elapsed)));
+        } else {
+            ui.weak(format!("Starts at {}", crate::ui::duration_text(playhead)));
+        }
+    });
+    capture_ui::meter(ui, if recording { st.level } else { 0.0 }, palette);
+    // the take card: 4 seconds, then gone (doing nothing keeps the take)
+    if let Some(at) = ui.data(|d| d.get_temp::<f64>(card_id)).filter(|_| !recording && st.last_take.is_some()) {
+        let left = 4.0 - (now - at);
+        if left > 0.0 {
+            let n = takes.len().max(1);
+            let len = takes.last().map(|t| crate::ui::duration_text(t.duration)).unwrap_or_default();
+            egui::Frame::group(ui.style()).show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.label(egui::RichText::new(format!("Take {n} · {len}")).strong());
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if ui.add_enabled(can, egui::Button::new("Again")).on_hover_text("Record this take over").clicked() {
+                            r.retake = true;
+                            r.start = Some(capture_ui::voice_options(settings));
+                            ui.data_mut(|d| d.remove::<f64>(card_id));
+                        }
+                        if ui.button("Keep").clicked() {
+                            ui.data_mut(|d| d.remove::<f64>(card_id));
+                        }
+                    });
+                });
+            });
+            ui.ctx().request_repaint_after(std::time::Duration::from_secs_f64(left));
+        } else {
+            ui.data_mut(|d| d.remove::<f64>(card_id));
+        }
+    }
+    ui.add_enabled_ui(!recording, |ui| {
+        egui::CollapsingHeader::new("Options").id_salt("vo_opts_fold").default_open(!can).show(ui, |ui| {
+            egui::Grid::new("vo_opts").num_columns(2).spacing([12.0, 6.0]).show(ui, |ui| {
+                ui.label("Input");
+                let opts: Vec<(&str, &str)> = devices.iter().map(|(n, _)| (n.as_str(), n.as_str())).collect();
+                combo(ui, "vo_dev", &mut settings.voice_device, &opts, Some(190.0));
+                ui.end_row();
+                ui.label("Channels");
+                ui.horizontal(|ui| {
+                    ui.selectable_value(&mut settings.voice_channels, 1, "Mono");
+                    ui.selectable_value(&mut settings.voice_channels, 2, "Stereo");
+                });
+                ui.end_row();
+            });
+            ui.checkbox(&mut st.from_playhead, "Play along while recording")
+                .on_hover_text("Playback rolls from the playhead while you record, and the take lands where you started");
+        });
     });
     ui.separator();
     if takes.is_empty() {
