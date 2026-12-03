@@ -440,7 +440,7 @@ impl App {
         if menu::check(ui, self.settings.use_proxies, "Proxies", &menu::shortcut(ToggleProxies)).clicked() {
             out.push(ToggleProxies);
         }
-        if menu::check(ui, self.settings.movie_mode, "Movie Mode (pre-render)", &menu::shortcut(MovieMode)).clicked() {
+        if menu::check(ui, self.settings.movie_mode, "Pre-render", &menu::shortcut(MovieMode)).on_hover_text("Renders the timeline ahead in the background so heavy effects play smoothly").clicked() {
             out.push(MovieMode);
         }
         // ws:preview-audio-only

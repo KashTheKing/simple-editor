@@ -143,7 +143,7 @@ actions! {
     ScreenSnapshot => "screen_snapshot", "Screen Snapshot", None; // parity-webcam
     Voiceover => "voiceover", "Record Voiceover", sc(CTRL_ALT, Key::R);
     ImportTimeline => "import_timeline", "Import Timeline (Premiere / Resolve XML, EDL)…", None;
-    MovieMode => "movie_mode", "Movie Mode (pre-render)", None;
+    MovieMode => "movie_mode", "Pre-render", None;
     // ws:preview-audio-only: unbound; Preview right-click, Playback menu, Ctrl+P, `preview.audio_only`
     AudioOnlyPreview => "audio_only_preview", "Audio Only", None;
     // ---- clip clipboard (Copy/Paste *Attributes* above is a different feature) ----

@@ -357,6 +357,17 @@ impl Pane {
         if name.eq_ignore_ascii_case("Device Emulator") {
             return Some(Pane::Emulator);
         }
+        // ws:simplicity (change 35): the names before the plain-labels sweep still find their panes
+        for (old, p) in [
+            ("Platform Emulator", Pane::Emulator),
+            ("Rendering", Pane::Rendering),
+            ("Project Context", Pane::Context),
+            ("Find a Reference", Pane::References),
+        ] {
+            if name.eq_ignore_ascii_case(old) {
+                return Some(p);
+            }
+        }
         Pane::ALL.iter().copied().find(|p| p.title().eq_ignore_ascii_case(name))
     }
     pub fn title(self) -> &'static str {
@@ -390,13 +401,13 @@ impl Pane {
             Pane::Animator => "Animator",
             Pane::Voiceover => "Voiceover",
             Pane::Transcript => "Transcript",
-            Pane::Rendering => "Rendering",
+            Pane::Rendering => "Export Progress",
             Pane::BeatAligner => "Beat Aligner",
             Pane::Playlists => "Playlists",
-            Pane::Emulator => "Platform Emulator",
+            Pane::Emulator => "Device Preview",
             Pane::ScreenRecording => "Screen Recording",
-            Pane::Context => "Project Context", // feat/styles-context
-            Pane::References => "Find a Reference", // feat/reference-clips
+            Pane::Context => "Project Notes", // feat/styles-context
+            Pane::References => "References", // feat/reference-clips
             Pane::ScriptEditor => "Script Editor",
             Pane::Plugins => "Plugins",
             Pane::Plugin(n) => crate::engine::plugins::panel::slot_title(n),
