@@ -1807,9 +1807,18 @@ impl egui_tiles::Behavior<Pane> for Behaviour<'_> {
         ui: &mut egui::Ui,
         tile_id: egui_tiles::TileId,
         _tabs: &egui_tiles::Tabs,
-        _scroll_offset: &mut f32,
+        scroll_offset: &mut f32,
     ) {
         self.tab_bars.push(ui.max_rect()); // ws:ui-kit: the whole bar - see `grab_cursor_fix`
+        // the mouse wheel over a tab bar slides its tabs (wheel down = later tabs), so a crowded bar never
+        // needs its little arrows; sideways scrolling the tab strip already takes itself, and egui_tiles
+        // clamps the offset to the tabs' width
+        if ui.rect_contains_pointer(ui.max_rect()) {
+            let step = ui.input(|i| i.smooth_scroll_delta.y);
+            if step != 0.0 {
+                *scroll_offset = (*scroll_offset - step).max(0.0);
+            }
+        }
         if self.maximized.is_some() {
             return; // the maximised tree is a stand-in: a pane added to it would vanish on restore
         }
