@@ -46,7 +46,7 @@ use crate::settings::{RecentAsset, Settings};
 use crate::theme::Palette;
 use crate::ui::confirm::{self, ConfirmAction};
 use crate::ui::menu;
-use crate::ui::tools::{draw_glyph, glyph_text_button, icon_button, Glyph};
+use crate::ui::tools::{draw_glyph, icon_button, Glyph};
 use crate::ui::{duration_text, label_color, DragPayload};
 use eframe::egui::{self, RichText};
 use std::collections::HashSet;
@@ -1750,7 +1750,8 @@ fn header(
                 } else {
                     format!("Import media files ({key})")
                 };
-                if glyph_text_button(ui, Glyph::Letter('+'), "Import").on_hover_text(tip).clicked() {
+                // ws:simplicity (change 84): Import is the pane's one big main button
+                if crate::ui::tools::primary_button(ui, palette, Glyph::ImportArrow, "Import").on_hover_text(tip).clicked() {
                     resp.import = true;
                 }
                 let tip = "Import a folder as a bin: its sub-folders become nested bins";

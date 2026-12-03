@@ -1358,12 +1358,38 @@ pub(crate) fn glyph_text_button_w(ui: &mut egui::Ui, icon: Glyph, text: &str, wi
     );
     let (rect, r) = ui.allocate_exact_size(size, Sense::click());
     let v = ui.style().interact(&r);
-    ui.painter().rect(rect, v.corner_radius, v.weak_bg_fill, v.bg_stroke, StrokeKind::Inside);
+    if crate::theme::aero() {
+        // ws:simplicity: a glossy gel, like every Aero button
+        crate::theme::gloss(ui.painter(), rect, v.corner_radius.nw as f32, v.weak_bg_fill, r.is_pointer_button_down_on());
+    } else {
+        ui.painter().rect(rect, v.corner_radius, v.weak_bg_fill, v.bg_stroke, StrokeKind::Inside);
+    }
     let icon_x = if text.is_empty() { rect.center().x - icon_w / 2.0 } else { rect.left() + pad.x };
     let icon_rect = egui::Rect::from_min_size(egui::pos2(icon_x, rect.top()), egui::vec2(icon_w, rect.height()));
     draw_glyph(ui.painter(), icon_rect, icon, v.text_color());
     let tp = egui::pos2(icon_rect.right() + gap, rect.center().y - galley.size().y / 2.0);
     ui.painter().galley(tp, galley, v.text_color());
+    r
+}
+
+/// ws:simplicity: the one main button of a pane (Import, Record, Export): icon and words on the accent,
+/// at least 28 pt tall, glossy in Aero - big enough to find and hit.
+pub(crate) fn primary_button(ui: &mut egui::Ui, palette: &Palette, icon: Glyph, text: &str) -> egui::Response {
+    let font = egui::FontId::proportional(14.0);
+    let galley = ui.painter().layout_no_wrap(text.to_owned(), font, Color32::PLACEHOLDER);
+    let size = egui::vec2(8.0 + 16.0 + 4.0 + galley.size().x + 10.0, 28.0);
+    let (rect, r) = ui.allocate_exact_size(size, Sense::click());
+    let base = if r.hovered() { crate::theme::lighten_pub(palette.accent, 0.12) } else { palette.accent };
+    if crate::theme::aero() {
+        crate::theme::gloss(ui.painter(), rect, 7.0, base, r.is_pointer_button_down_on());
+    } else {
+        ui.painter().rect_filled(rect, CornerRadius::same(palette.rounding as u8), base);
+    }
+    let fg = on_accent(palette.accent);
+    let icon_rect = egui::Rect::from_min_size(egui::pos2(rect.left() + 8.0, rect.top()), egui::vec2(16.0, rect.height()));
+    draw_glyph(ui.painter(), icon_rect, icon, fg);
+    let tp = egui::pos2(icon_rect.right() + 4.0, rect.center().y - galley.size().y / 2.0);
+    ui.painter().galley(tp, galley, fg);
     r
 }
 
