@@ -181,6 +181,10 @@ pub(super) fn general(ui: &mut egui::Ui, state: &mut SettingsUi, s: &mut Setting
         .checkbox(&mut s.radial_menu, "Hold Alt for the radial menu")
         .on_hover_text("Hold Alt on its own: a ring of Select, Playback, Media, Effects, Edit and Panels opens at the pointer. Let go over an item to run it.")
         .changed();
+    changed |= ui
+        .checkbox(&mut s.assistant_bubble, "Assistant bubble over the Preview")
+        .on_hover_text("With clips selected, a small box on the Preview to ask the assistant about them")
+        .changed();
     let mut detailed = s.timeline_waveform == "detailed";
     if ui
         .checkbox(&mut detailed, "Detailed waveforms in the timeline")

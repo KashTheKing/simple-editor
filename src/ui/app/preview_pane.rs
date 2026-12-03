@@ -228,6 +228,71 @@ pub(super) fn draw(app: &mut App, ui: &mut egui::Ui) {
         crate::ui::hud::draw(ui, &app.hud, app.player.dropped_frames()); // ws:perf-baseline
     }
     super::health_ctl::chip(app, ui); // ws:forum-preview
+    assistant_bubble(app, ui);
+}
+
+/// ---- ws:simplicity (changes 136-139): the assistant bubble ----
+/// With clips selected (and not playing), a small glass bubble sits at the bottom of the Preview: a line
+/// to type a request about the selection and a few one-tap suggestions. Sending goes to the Assistant
+/// with the selection as its context; the reply lands in the Assistant pane. Settings > General turns
+/// it off. Nothing selected or playing: nothing drawn, nothing repainted.
+fn assistant_bubble(app: &mut App, ui: &mut egui::Ui) {
+    if !app.settings.assistant_bubble || app.fullscreen || app.selection.is_empty() || app.player.is_playing() {
+        return;
+    }
+    let area = ui.max_rect();
+    if area.width() < 260.0 || area.height() < 160.0 {
+        return;
+    }
+    let n = app.selection.len();
+    let what = if n == 1 { "this clip".to_string() } else { format!("these {n} clips") };
+    let id = egui::Id::new("assistant_bubble_text");
+    let mut text: String = ui.data(|d| d.get_temp(id)).unwrap_or_default();
+    let w = (area.width() - 32.0).min(460.0);
+    let rect = egui::Rect::from_min_size(egui::pos2(area.center().x - w / 2.0, area.bottom() - 92.0), egui::vec2(w, 0.0));
+    let mut send: Option<String> = None;
+    let pal = app.palette;
+    egui::Area::new(egui::Id::new("assistant_bubble"))
+        .order(egui::Order::Foreground)
+        .fixed_pos(rect.min)
+        .show(ui.ctx(), |ui| {
+            let fill = if ui.visuals().dark_mode {
+                egui::Color32::from_rgba_unmultiplied(20, 30, 46, 225)
+            } else {
+                egui::Color32::from_rgba_unmultiplied(248, 252, 255, 230)
+            };
+            egui::Frame::new()
+                .fill(fill)
+                .stroke(egui::Stroke::new(1.0, pal.border))
+                .corner_radius(14u8)
+                .inner_margin(egui::Margin::symmetric(10, 8))
+                .shadow(egui::epaint::Shadow { offset: [0, 4], blur: 16, spread: 0, color: egui::Color32::from_black_alpha(60) })
+                .show(ui, |ui| {
+                    ui.set_width(w - 20.0);
+                    ui.horizontal(|ui| {
+                        let hint = format!("Ask about {what}…");
+                        let te = ui.add(egui::TextEdit::singleline(&mut text).hint_text(hint).desired_width(w - 110.0));
+                        let enter = te.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                        let go = crate::ui::tools::primary_button(ui, &pal, crate::ui::tools::Glyph::Assistant, "Ask");
+                        if (enter || go.clicked()) && !text.trim().is_empty() {
+                            send = Some(std::mem::take(&mut text));
+                        }
+                    });
+                    ui.horizontal_wrapped(|ui| {
+                        for s in ["Cut the silences", "Match the colours", "Add captions", "Make it punchier"] {
+                            if ui.small_button(s).clicked() {
+                                send = Some(format!("{s} for {what}"));
+                            }
+                        }
+                    });
+                });
+        });
+    ui.data_mut(|d| d.insert_temp(id, text));
+    if let Some(req) = send {
+        if let Err(e) = super::assistant_ctl::ask(app, &req) {
+            app.toast(format!("The assistant couldn't take that: {e}"));
+        }
+    }
 }
 
 /// The bar's speed menu, Reverse and Loop (`ui::media_bar`). A speed plays at it, keeping the direction;
