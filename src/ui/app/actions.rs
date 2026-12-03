@@ -402,7 +402,8 @@ impl App {
                     self.markers.selected = vec![id];
                 }
                 // the marker shows where it landed; no panel jumps open for it
-                self.toast(format!("Marker added at {}", crate::ui::timecode(t, self.project.fps)));
+                let msg = format!("Marker added at {}", crate::ui::timecode(t, self.project.fps));
+                self.push_toast(super::feedback::Toast::new(msg).undo(Undo));
                 self.after_edit();
             }
             AddShape => {

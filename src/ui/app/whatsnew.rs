@@ -17,7 +17,9 @@ pub(super) fn tick(app: &mut App, ctx: &egui::Context) {
     if app.settings.last_seen_version != current && !crate::winpos::quiet() {
         app.settings.last_seen_version = current.to_string();
         app.settings.save();
-        app.whatsnew_open = true;
+        // ws:simplicity (change 99): a toast with a button, not a window over the work
+        let t = super::feedback::Toast::new(format!("Updated to {current}")).action("What's new", Action::WhatsNew);
+        app.push_toast(t);
     }
     if let Some(at) = crate::winpos::tick(ctx, &mut app.settings, &mut app.winpos_pending) {
         app.animate_until(ctx, at);
