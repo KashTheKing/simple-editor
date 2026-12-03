@@ -68,7 +68,7 @@ timeline toolbar, the viewer's tool rail and transport, and a `+` on every tab b
 
 ---
 
-## A. Timeline controls (changes 1-20)
+## A. Timeline controls (changes 1-22)
 
 ### Zoom that takes care of itself
 
@@ -106,7 +106,7 @@ vertical scrollbar appears. A track a user sizes by hand keeps its height.
 **5. Zoom to selection (`Z`) and zoom to playhead.** `Z` frames the selected clips, or the In→Out range
 when nothing is selected, with a 10 % margin. Pressing `Z` again returns to the previous view (a one-step view stack).
 - Why simpler: "look at this bit" becomes one key, not slider plus scroll.
-- Files: `src/hotkeys.rs` (new `ZoomToSelection` row in its group; check `reserved_chords_are_free`), `src/ui/app/actions.rs`, `src/ui/timeline/mod.rs`, a `ToolDef` row in `src/ui/app/tools_timeline.rs`.
+- Files: `src/hotkeys.rs` (new `ZoomToSelection` row takes `Z` from `ToolZoom`; check `reserved_chords_are_free`), `src/ui/app/actions.rs`, `src/ui/timeline/mod.rs`, a `ToolDef` row in `src/ui/app/tools_timeline.rs`.
 - Size: **S**
 
 **6. Replace the zoom slider with a zoom readout plus Fit.** The toolbar's right end becomes `[Fit] 0:00–1:24`:
@@ -146,7 +146,7 @@ gap = Close Gap (already there).
 
 **11. Box-select from anywhere on empty space, across tracks, with a live count.** The rubber band already
 exists (Round 3). Start it from gaps *between* clips too, not only true empty lanes. Show "3 clips" next to
-the band while dragging. Ctrl subtracts as well as Shift adding.
+the band while dragging. Shift still adds to the selection.
 - Why simpler: what you will select is visible before you let go.
 - Files: `src/ui/timeline/mod.rs` (rubber band), `src/ui/timeline/gestures.rs`.
 - Size: **S**
@@ -159,8 +159,8 @@ that track.
 - Files: `src/ui/timeline/menus.rs`, `src/ui/timeline/mod.rs`, `src/ui/timeline/arm.rs` (Lane Alt row).
 - Size: **S**
 
-**13. Range on the lanes, too.** Dragging on empty lane space with `R` held (or with the range toggle
-from change 19) sets In/Out instead of box-selecting, and the range shades across every track.
+**13. Range on the lanes, too.** Ctrl+drag on empty lane space (a free row in `arm.rs`'s Lane zone today)
+sets In/Out instead of box-selecting, and the range shades across every track.
 - Why simpler: you can mark a range right where you are looking, not only on the thin ruler.
 - Files: `src/ui/timeline/mod.rs`, `src/ui/timeline/arm.rs`. Size: **M**
 
@@ -205,16 +205,17 @@ reads as "Close gaps on every track". Ripple (Sync) stays under the header right
 ### Clearer snapping
 
 **19. Name what you snapped to.** The accent guide line already paints before release. Add a small tag at its
-top, "Playhead", "Clip edge", "Marker" or "In", from the `SnapKind` the engine already returns. Hold `Ctrl` (Cmd-style
-"no snap" hold, already common) to suspend snapping for this drag only.
+top, "Playhead", "Clip edge", "Marker" or "In", from the `SnapKind` the engine already returns. Holding the snap key (`S`) during
+a drag suspends snapping for that drag only (Ctrl, Alt and Shift are taken by the modifier table), and
+a tap still toggles it.
 - Why simpler: snapping stops feeling random, which is goals.md's #1 thing to avoid.
 - Files: `src/ui/timeline/snap.rs` (return the kind to gestures), `src/ui/timeline/gestures.rs`, `src/ui/timeline/mod.rs` (guide paint 1933-1941).
 - Size: **S**
 
 **20. Fewer modes and tools on the toolbar.** The timeline toolbar keeps **Select, Razor** and a **Snap**
-toggle. Ripple/Rolling, Slip/Slide and Hand/Zoom move into one "More tools ▾" button (the same groups,
-the same keys `B`/`N`/`Y`/`U`/`H`/`Z` as today's actions; `Z` becomes Zoom to selection per change 5, the
-Zoom tool keeps its Action unbound). Linked Selection moves to the toolbar right-click and the Timeline
+toggle. Ripple/Rolling, Slip/Slide and Hand/Zoom move into one "More tools ▾" button (the same groups and
+the same keys as today: Rolling `N`, Slip `Y`, Hand `H`; `Z` moves from the Zoom tool to Zoom to selection
+per change 5, and the Zoom tool keeps its Action, unbound). Linked Selection moves to the toolbar right-click and the Timeline
 menu. Assistant Follow moves to the Assistant pane's own header. Every tool tip keeps its "what dragging
 does" second line (`panel_tool_does`).
 - Why simpler: two tools cover 95 % of cutting. The other six are modifier gestures on Select anyway
@@ -614,4 +615,4 @@ Owner: `status`. Gate: `assert_no_idle_repaint_status_bar`, the perf gate with t
 
 ## Change count
 
-60 numbered changes (A: 1-22, B: 23-38, C: 39-44, D: 45-50, E: 51-60). Sizes: 40 S, 19 M, 1 L.
+60 numbered changes (A: 1-22, B: 23-38, C: 39-44, D: 45-50, E: 51-60). Sizes: 43 S, 16 M, 1 L.
