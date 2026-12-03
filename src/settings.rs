@@ -234,6 +234,8 @@ pub struct Settings {
     /// ws:simplicity (change 202): with nothing selected the Inspector shows a short empty state (and a
     /// Project settings button) instead of the project's fields. Off: the project card, as before.
     pub inspector_auto: bool,
+    /// ws:simplicity (change 51): the status line along the bottom of the window.
+    pub status_bar: bool,
     /// Linked Selection (the timeline toolbar's chain): a click selects the clip's whole link group (its
     /// audio with its video). Off, a click selects just that clip; Alt+click inverts either way.
     pub linked_selection: bool,
@@ -961,6 +963,7 @@ impl Default for Settings {
             snap: true,
             timeline_wheel_zoom: true,
             inspector_auto: true,
+            status_bar: true,
             auto_close_gaps: false,
             show_library: true,
             show_inspector: true,

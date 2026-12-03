@@ -1882,6 +1882,26 @@ impl eframe::App for App {
                     actions.extend(self.menu_bar(ui));
                 });
             });
+            // ---- ws:simplicity (change 51): the status line along the bottom ----
+            if self.settings.status_bar {
+                let sb = egui::Frame::side_top_panel(&ctx.style()).inner_margin(egui::Margin::symmetric(8, 0));
+                egui::TopBottomPanel::bottom("status_bar").frame(sb).exact_height(crate::ui::status_bar::HEIGHT).show(ctx, |ui| {
+                    let info = crate::ui::status_bar::Info {
+                        project: &self.project,
+                        selection: &self.selection,
+                        transitions: self.sel_transitions.len(),
+                        gap: self.timeline.gap_sel,
+                        tool: self.tools.tool,
+                        snap: self.settings.snap,
+                        playing: self.player.is_playing(),
+                    };
+                    let (acts, to_select) = crate::ui::status_bar::show(ui, &info);
+                    actions.extend(acts);
+                    if to_select {
+                        actions.push(Action::ToolSelect);
+                    }
+                });
+            }
             self.ensure_bg_texture(ctx);
             let tab_bar = (self.bg_tex.is_some() && self.settings.panel_opacity < 255).then_some(self.palette.header);
             egui::CentralPanel::default().show(ctx, |ui| {

@@ -96,6 +96,7 @@ pub mod script_intel;
 pub mod html_ui;
 // ---- ws:thread-viewers ----
 pub mod template_ui; // ws:animator-templates
+pub mod status_bar; // ws:simplicity: the bottom status line
 pub mod list_rows; // the shared table rows (thread viewers and the browser layer's tab rows)
 pub mod thread_ui;
 pub mod timecode_links; // ws:zones-markers: timecodes in text as playhead links
