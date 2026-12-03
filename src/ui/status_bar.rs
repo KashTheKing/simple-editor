@@ -10,7 +10,7 @@ use crate::ui::tools::Tool;
 use eframe::egui;
 
 /// Height of the row, in points.
-pub const HEIGHT: f32 = 22.0;
+pub const HEIGHT: f32 = 26.0;
 
 /// What the row shows (gathered by the app each frame).
 pub struct Info<'a> {
@@ -89,6 +89,9 @@ pub fn show(ui: &mut egui::Ui, i: &Info) -> (Vec<Action>, bool) {
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             let play = if i.playing { "▶ Playing" } else { "Paused" };
             ui.label(egui::RichText::new(play).small().weak());
+            ui.separator();
+            ui.label(egui::RichText::new("Hold Alt: Navigator").small().weak())
+                .on_hover_text("Hold Alt on its own to see every page, panel and everyday job at once, with a search box");
             ui.separator();
             let snap = if i.snap { "Snap on" } else { "Snap off" };
             if ui.small_button(snap).on_hover_text("Clips stick to edges, markers and the playhead. Click to switch.").clicked() {

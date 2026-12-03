@@ -178,8 +178,8 @@ pub(super) fn general(ui: &mut egui::Ui, state: &mut SettingsUi, s: &mut Setting
         .on_hover_text("A row along the bottom: what is selected, the tool, snapping and playback")
         .changed();
     changed |= ui
-        .checkbox(&mut s.radial_menu, "Hold Alt for the radial menu")
-        .on_hover_text("Hold Alt on its own: a ring of Select, Playback, Media, Effects, Edit and Panels opens at the pointer. Let go over an item to run it.")
+        .checkbox(&mut s.radial_menu, "Hold Alt to open the Navigator")
+        .on_hover_text("Hold Alt on its own: the editor frosts over and a card of pages, panels and everyday jobs floats up, with a search box over every command. Let go of Alt over a tile to run it, or click one.")
         .changed();
     changed |= ui
         .checkbox(&mut s.assistant_bubble, "Assistant bubble over the Preview")

@@ -1862,7 +1862,8 @@ impl eframe::App for App {
             actions.push(Action::Redo);
         }
         // ---- ws:simplicity (change 111): hold Alt alone for the radial menu ----
-        if let Some(a) = crate::ui::radial::tick(ctx, &mut self.radial, &self.palette, self.settings.radial_menu) {
+        let nav = crate::ui::radial::Info { pal: &self.palette, pages: &self.settings.pages, page: &self.settings.page };
+        if let Some(a) = crate::ui::radial::tick(ctx, &mut self.radial, &nav, self.settings.radial_menu) {
             actions.push(a);
         }
         if self.fullscreen && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
@@ -1883,7 +1884,11 @@ impl eframe::App for App {
                 .frame(egui::Frame::NONE.fill(egui::Color32::BLACK))
                 .show(ctx, |ui| self.draw_pane(ui, Pane::Preview));
         } else {
-            let frame = egui::Frame::side_top_panel(&ctx.style()).inner_margin(egui::Margin { left: 8, ..Default::default() });
+            // ---- ws:simplicity: the Aero desktop behind every panel ----
+            crate::theme::aero_wallpaper(ctx);
+            let aero = crate::theme::aero();
+            let bar = |f: egui::Frame| if aero { f.fill(crate::theme::AERO_BAR) } else { f };
+            let frame = bar(egui::Frame::side_top_panel(&ctx.style()).inner_margin(egui::Margin { left: 8, ..Default::default() }));
             egui::TopBottomPanel::top("menu").frame(frame).exact_height(crate::ui::titlebar::BUTTON.y).show(ctx, |ui| {
                 ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
                     actions.extend(self.menu_bar(ui));
@@ -1891,7 +1896,7 @@ impl eframe::App for App {
             });
             // ---- ws:simplicity (change 51): the status line along the bottom ----
             if self.settings.status_bar {
-                let sb = egui::Frame::side_top_panel(&ctx.style()).inner_margin(egui::Margin::symmetric(8, 0));
+                let sb = bar(egui::Frame::side_top_panel(&ctx.style()).inner_margin(egui::Margin::symmetric(8, 0)));
                 egui::TopBottomPanel::bottom("status_bar").frame(sb).exact_height(crate::ui::status_bar::HEIGHT).show(ctx, |ui| {
                     let info = crate::ui::status_bar::Info {
                         project: &self.project,
@@ -1911,7 +1916,9 @@ impl eframe::App for App {
             }
             self.ensure_bg_texture(ctx);
             let tab_bar = (self.bg_tex.is_some() && self.settings.panel_opacity < 255).then_some(self.palette.header);
-            egui::CentralPanel::default().show(ctx, |ui| {
+            // in Aero the panes float on the wallpaper: no panel fill between them
+            let central = if aero { egui::CentralPanel::default().frame(egui::Frame::central_panel(&ctx.style()).fill(egui::Color32::TRANSPARENT)) } else { egui::CentralPanel::default() };
+            central.show(ctx, |ui| {
                 if let Some((_, _, tex)) = &self.bg_tex {
                     let r = ui.max_rect();
                     ui.painter().image(
@@ -2047,6 +2054,8 @@ impl eframe::App for App {
 
         // toasts: drawn by feedback::draw, a WINDOW_DRAWER (ws:forgiveness) - this used to be an inline
         // block here; see windows() -> WINDOW_DRAWERS.
+        // ---- ws:simplicity: Aero's finishing pass - every button becomes gel, every bar glass ----
+        crate::theme::aero_post_paint(ctx);
         let hits = self.player.cache_hits(); // ws:perf-baseline
         crate::perf::frame_trace_end(perf_t0, &self.settings.page); // ws:page-switch-freeze
         self.hud.end_frame(perf_t0, self.gpu.as_mut(), hits);

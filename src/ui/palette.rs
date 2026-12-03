@@ -211,7 +211,7 @@ pub fn keywords(a: Action) -> &'static str {
 
 /// `fuzzy_score` over an action's label, falling back to its search words (a word starting with the
 /// query, or the query starting with a word) at a lower score than a label hit.
-fn action_score(query: &str, a: Action) -> Option<u32> {
+pub(crate) fn action_score(query: &str, a: Action) -> Option<u32> {
     if let Some(s) = fuzzy_score(query, a.label()) {
         return Some(s);
     }

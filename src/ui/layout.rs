@@ -1788,6 +1788,9 @@ impl egui_tiles::Behavior<Pane> for Behaviour<'_> {
         button_response
     }
     fn tab_bar_color(&self, visuals: &egui::Visuals) -> egui::Color32 {
+        if crate::theme::aero() {
+            return crate::theme::AERO_BAR; // swapped for the glossy bar by `theme::aero_post_paint`
+        }
         self.chrome.tab_bar.unwrap_or_else(|| {
             if visuals.dark_mode {
                 visuals.extreme_bg_color
