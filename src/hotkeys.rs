@@ -128,6 +128,8 @@ actions! {
     // Bare M, per the user's explicit ask ("adding a marker should be able to be done by clicking m");
     // the Marker *tool* sits on Shift+M below. Safe because the tool poll matches modifiers exactly.
     AddMarker => "add_marker", "Add Marker at Playhead", sc(NONE, Key::M);
+    // ws:simplicity (change 222): M is always a timeline marker; a clip's own marker is this row
+    AddClipMarker => "add_clip_marker_action", "Add Marker on Clip", None;
     ToggleMarkers => "toggle_markers", "Show / Hide Markers", sc(CTRL, Key::Num8);
     ToggleNodes => "toggle_nodes", "Show / Hide Node Editor", sc(CTRL, Key::Num9);
     ToggleMixer => "toggle_mixer", "Show / Hide Mixer", sc(CTRL, Key::Num0);
@@ -758,7 +760,7 @@ pub fn group(a: Action) -> &'static str {
         PlayPause | Stop | ShuttleBack | ShuttleFwd | PlayInOut | LoopInOut | PlayAround | PlayToOut | FastReview
         | StepBack | StepForward | StepBack10 | StepFwd10 | PrevCut | NextCut | GoStart | GoEnd | PrevKeyframe
         | NextKeyframe | Fullscreen | MovieMode | AudioOnlyPreview | ToggleProxies => "Playback",
-        MarkIn | MarkOut | MarkClip | ClearInOut | GoToIn | GoToOut | AddMarker => "Marking",
+        MarkIn | MarkOut | MarkClip | ClearInOut | GoToIn | GoToOut | AddMarker | AddClipMarker => "Marking",
         SelectEditPoint | CycleEditSide | TrimLeft1 | TrimRight1 | TrimLeft10 | TrimRight10 | ExtendEdit | TrimTop
         | TrimTail | SlipLeft | SlipRight | ToggleTrimView => "Trimming",
         LiftInOut | ExtractInOut | TrimToInOut | RippleDeleteInOut | CloseGapAtPlayhead | JoinThroughEdit

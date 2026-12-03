@@ -379,13 +379,15 @@ impl App {
                     },
                 }
             }
-            AddMarker => {
+            AddMarker | AddClipMarker => {
                 let t = self.playhead;
-                // per the ask, the hotkey attaches the marker to the selected clip when the playhead
-                // is over one - otherwise it stays a plain timeline marker (same as the panel buttons)
+                // ws:simplicity (change 222): M is one result every time, a marker on the ruler at the
+                // playhead. Add Marker on Clip (the clip's right-click) attaches it to the selected clip
+                // under the playhead instead.
                 let on_clip = self
                     .selection
                     .iter()
+                    .filter(|_| a == AddClipMarker)
                     .find_map(|&id| self.project.clip(id).filter(|c| t >= c.start && t <= c.end()).map(|c| c.id));
                 self.push_undo();
                 let name = format!("Marker at {}", crate::ui::timecode(t, self.project.fps));
@@ -399,8 +401,8 @@ impl App {
                 if let Some(id) = id {
                     self.markers.selected = vec![id];
                 }
-                self.layout.reveal(Pane::Markers);
-                self.layout_dirty = true;
+                // the marker shows where it landed; no panel jumps open for it
+                self.toast(format!("Marker added at {}", crate::ui::timecode(t, self.project.fps)));
                 self.after_edit();
             }
             AddShape => {
