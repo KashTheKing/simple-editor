@@ -1027,6 +1027,14 @@ pub fn show(ui: &mut egui::Ui, state: &mut TimelineState, mut c: TimelineCtx<'_>
             }
         }
 
+        // ws:simplicity (change 54): a locked track reads at a glance - its lane is lightly hatched
+        if track.locked {
+            let lr = Rect::from_x_y_ranges(lanes.x_range(), row.y_range()).intersect(lanes);
+            if lr.is_positive() {
+                hatch(&lp.with_clip_rect(lr), lr, pal.text.gamma_multiply(0.07));
+            }
+        }
+
         // clips
         for clip in &track.clips {
             let (x0, x1) = (state.x_at(clip.start), state.x_at(clip.end()));
