@@ -1038,6 +1038,387 @@ inherit the budget, so the clutter doesn't creep back.
 
 ---
 
+---
+
+# Part 3: the assistant in the edit, the project laid bare, and a friendlier look (changes 136-192)
+
+_Added 2026-12-03 from Kash's notes: the chat pane is fine for chatting but wrong for editing; edits should start
+from what is selected, in a small bubble over the Preview. Context should go in as text, not screenshots, with
+clips, areas and drawn annotations. Requests should be able to go to the Claude desktop app over MCP, so its sessions
+do the work with the editor's tools. Training data should be easy to make and valid. There should be one place to see
+the project's technical data and history. Jobs, Rendering and Performance should be one panel. Buttons should be
+bigger, with less text and icons that look like real things, and the default look should be Frutiger Aero, with
+gradients and glass blur._
+
+### What exists today (so this builds on it, not beside it)
+
+| Piece | Today | Where |
+|---|---|---|
+| Assistant pane | a full chat app: chats sidebar, message column, composer with attachments, capture menu (current frame, a panel, an area of the window, the timeline range), dictation, model / effort pickers, Tasks and Skills in ⋯ | `src/ui/assistant_ui.rs`, `src/ui/app/assistant_ctl.rs`, `src/ui/assistant_data.rs` |
+| Backends | a CLI agent child process with the editor's MCP server, two other CLI agents, a custom command, and **"external"**: the request is queued for any MCP client that calls `assistant.wait` | `src/engine/agent.rs:1-16, 44`, `assistant_ctl.rs:391-398` |
+| Assistant MCP tools | `assistant.send`, `.status`, `.stop`, `.add_selection`, `.capture`, `.attachments`, `.attachment`, `.wait` | `assistant_ctl.rs:1515-1640`, `tools_context.rs:663` |
+| Context | `editor.context`, pinned chips (`AssistantAddSelection`), Project Context, comments as markers | `assistant_ctl.rs` `compose_context`, `model::context` |
+| Missing | no tool for an external session to **reply into the editor**, no inline bubble, no point-at-it-as-text capture, no annotations, no training-data export, no one-click desktop connection |  |
+| Jobs / Rendering / Performance | three panes (`Pane::Jobs`, `Pane::Rendering`, `Pane::Performance`) plus a top-bar indicator and a top-bar button | `src/ui/app/jobs_pane.rs`, `render_pane.rs`, `perf_ctl.rs`, `src/ui/perf_ui.rs` |
+| Graphics | eframe with the `glow` (OpenGL) backend; 25 themes; Cozy / Sharp corners; icon overrides | `Cargo.toml:14`, `src/theme.rs`, `src/ui/settings_ui/appearance.rs` |
+
+This part's constraint on vendor names: **no vendor names in assistant-facing text** (prompts, tool descriptions, skill
+text). Settings labels the user reads may name the desktop app they connect to, because that's the thing they're picking.
+
+## O. The assistant bubble: edit from the selection (changes 136-146)
+
+```
+ ┌──────────────────────────── PREVIEW ─────────────────────────────┐
+ │                                                                  │
+ │                    (the frame)                                   │
+ │                                                                  │
+ │      ╭───────────────────────────────────────────────────────╮   │
+ │      │ ▣ 3 clips · V1 0:12–0:41   ✎ 1 note   ⬚ 1 area    ✕   │   │
+ │      │ [ make these punchier, cut the pauses…              ]  │   │
+ │      │  /tighten   /captions   /zoom-in   /match-color   ➤    │   │
+ │      ╰───────────────────────────────────────────────────────╯   │
+ │ 00:00:12:04        ⏮  ▶  ⏭                    Fit ▾   ⛶          │
+ └──────────────────────────────────────────────────────────────────┘
+     after Send:  ╭ ✓ Done · cut 4 pauses, 3 steps   [Undo] [Open chat] ╮
+```
+
+**136. A bubble over the Preview when you select something.** With the assistant on, selecting clips (or a range, a
+marker, keyframes, a preview area) shows a small floating bubble at the Preview's lower edge: the context as chips, a
+one-line prompt, up to four skill chips, and Send. It doesn't appear while playing, never takes keyboard focus until
+clicked (Space, JKL and every key keep working), and fades to a small orb after 4 s untouched. The orb
+expands it again; Esc closes it for this selection.
+- Why simpler: "do this to these" starts where the user already is, with the context filled in.
+- Files: new `src/ui/assistant_bubble.rs` (an `egui::Area` anchored to the Preview rect, drawn only when visible), `src/ui/app/preview_pane.rs`, `src/ui/app/assistant_ctl.rs` (reuse `compose_context`, `resolve_skill`, `enqueue`), an `assert_no_idle_repaint_assistant_bubble` test.
+- Size: **M**
+
+**137. On and off in one place.** Settings ▸ Assistant ▸ "Show the assistant bubble on selection" (on when an assistant
+backend is set up, off otherwise), and the existing assistant toggle in the top bar hides the bubble too. The full
+Assistant pane stays exactly as it is, for long chats.
+- Files: `src/settings.rs` (`assistant_bubble: bool`, `#[serde(default)]`), `src/ui/settings_ui/assistant.rs`. Size: **S**
+
+**138. Skill chips that fit the selection.** The bubble shows the four skills whose declared scope matches what is
+selected (clips, audio, text, keyframes, a range), from the existing skills catalogue (`engine::skills`). Typing `/`
+lists all of them with search. A chip runs immediately with the selection as its input, with no typing needed.
+- Files: `src/engine/skills.rs` (a `scope` field in the skill header, default "any"), `src/ui/assistant_bubble.rs`. Size: **S**
+
+**139. Results land in the bubble, one Undo for the whole thing.** A reply streams as one line ("Cutting pauses… 2 of 4"),
+ends as "✓ Done · what changed · Undo · Open chat". The assistant's edits for one request are already grouped (`mcp-context`'s
+undo groups). The Undo button undoes the group, and the chat keeps the full log.
+- Files: `src/ui/assistant_bubble.rs`, `src/ui/app/assistant_ctl.rs`. Size: **S**
+
+**140. Show what will change before big edits.** When a request touches more than 10 clips or deletes media from the timeline,
+the bubble shows "Review: 14 clips, 2 deleted · Apply · Discard" with the affected clips outlined on the timeline (the
+same paint as change 53) before anything is committed. The existing guard / permissions decide when it asks.
+- Files: `src/ui/assistant_bubble.rs`, `src/ui/app/assistant_ctl.rs`, `src/mcp/perms.rs`, `src/ui/timeline/paint.rs`. Size: **M**
+
+**141. Drag anything into the bubble.** Files from Explorer become attachments (exists for the pane; reuse it). Clips dragged
+from the timeline, items from the Media pane, Gallery cards and markers become **context chips** (text, change 147). An image
+on the clipboard pastes with Ctrl+V.
+- Files: `src/ui/assistant_bubble.rs`, `src/ui/app/drops.rs`, `src/ui/DragPayload` handling in `src/ui/mod.rs`. Size: **S**
+
+**142. A context tray, visible before sending.** One row of chips above the prompt (bubble and pane both): each chip says what it
+is ("3 clips", "Area on frame 0:12", "Note: 'too dark'", "Keyframes · Scale · 4"), hovering shows the exact text the assistant
+will get, ✕ removes it, and a small size estimate shows on the right. Nothing hidden rides along.
+- Why simpler: you know exactly what the assistant knows.
+- Files: `src/ui/assistant_ui.rs` (composer), `src/ui/assistant_bubble.rs`, `src/ui/app/assistant_ctl.rs`. Size: **S**
+
+**143. "Ask about this" on every right-click.** The clip, gap, ruler, marker, keyframe and Media-item menus get one first-level
+row, "Ask the assistant…", that opens the bubble with that thing as context. It shows only while the assistant is on.
+- Files: `src/ui/timeline/menus.rs`, `src/ui/library.rs`, `src/ui/timeline/mod.rs`, `src/hotkeys.rs` (`AssistantAddSelection` exists; add `AskAssistant`). Size: **S**
+
+**144. The radial menu's centre opens the assistant.** The rings stay at 8 items, so the assistant takes the centre: hold Alt,
+click the centre, and the bubble opens with the selection. Releasing in the centre without a click still cancels.
+- Files: `src/ui/radial.rs`. Size: **S**
+
+**145. Voice in the bubble.** The microphone button from the pane (dictation, Push to Talk) sits in the bubble too, so "tighten
+these up" can be said with clips selected.
+- Files: `src/ui/assistant_bubble.rs`, `src/ui/app/voice_ctl.rs`. Size: **S**
+
+**146. The bubble remembers the last three requests per kind of selection** (an up-arrow in the prompt recalls them), so
+repeated edits ("same for these") are one key.
+- Files: `src/ui/assistant_data.rs`. Size: **S**
+
+## P. Point at it: context as text, not screenshots (changes 147-156)
+
+**147. Every chip is text the assistant can act on.** A clip chip carries id, name, track, start / end, source in / out,
+speed, effects with their parameters, keyframes and linked clips, in the same compact form as `editor.context`. An area chip
+carries the frame time, the rectangle or polygon in canvas pixels and as 0-1 fractions, and the layers under it with their ids
+and bounds. Screenshots are an optional extra, never the only thing.
+- Why simpler: the assistant can address exactly what you meant by id, so the edit is right the first time.
+- Files: `src/model/context.rs`, `src/ui/app/assistant_ctl.rs` (`compose_context`), `src/ui/app/tools_context.rs`. Size: **M**
+
+**148. A Point tool for the timeline: box or polygon.** A new tool (`Tool::Point`, from the bubble's ⬚ button and the radial Select ring; no default key, because `.` and `,` nudge clips, but it is rebindable) draws a
+box with a drag, or a polygon with clicks (double-click closes it), over the lanes. Whatever it encloses, clips, parts of clips
+(as time ranges), keyframes, markers, transitions, becomes one context chip. It does not change the edit selection, so pointing
+never breaks what you had selected.
+- Files: `src/ui/tools.rs` (Tool variant, frozen-enum note in the PR), `src/ui/timeline/mod.rs`, `src/ui/timeline/arm.rs` (a `LegacyTool` row; test), `src/hotkeys.rs` (`ToolPoint`, unbound), a `ToolDef` row.
+- Size: **M**
+
+**149. The same tool on the Preview: areas of the frame.** On the Preview, Point draws a box, a polygon or a freehand lasso. The chip
+says what is there as text (change 147). Holding Shift adds a cropped picture of the area as an attachment too, for things only
+pixels can show (a face, a colour cast).
+- Files: `src/ui/preview.rs`, `src/ui/app/preview_pane.rs`, `src/ui/app/assistant_ctl.rs` (`assistant.capture` gets a `region` arg). Size: **M**
+
+**150. Annotate the frame, then send the annotation.** An Annotate mode on the Preview (the bubble's ✎ button or the radial Effects ring; unbound by default):
+arrows, circles, boxes, freehand and short text notes in a bright overlay that is not part of the project. "Add to chat" sends
+it as text (each mark: kind, points, its note, the time, the layers under it) plus one picture of the frame with the marks drawn.
+"Keep as note" saves it as a marker with the drawing, so it shows again at that time (comments already are markers).
+- Why simpler: "make this bigger, move that here" becomes a drawing, which is how people already brief editors.
+- Files: new `src/ui/annotate.rs`, `src/ui/preview.rs`, `src/model` (marker `drawing: Vec<Mark>`, `#[serde(default)]`), `src/ui/app/assistant_ctl.rs`. Size: **L**
+
+**151. Draw a motion path for animation.** In Annotate, a "Path" mark drawn over the frame (with optional speed: drawn faster = moves
+faster) attaches as a point list with times. "Move the title along this path" then has exact numbers. The Animator's existing path
+and keyframe-block tools are the target, so the result is editable keys, never a baked render (goals.md's co-pilot rule).
+- Files: `src/ui/annotate.rs`, `src/ui/animator.rs` (read side), `src/model/context.rs`. Size: **M**
+
+**152. Point at keyframes and curves.** In the Animator and the Inspector, a box or Shift+click over keyframes makes a "Keyframes"
+chip: property, times, values, easing, and the clip. "Smooth these out", "make it overshoot" then acts on exactly those keys.
+- Files: `src/ui/animator.rs`, `src/ui/mod.rs` (keyframe widget), `src/model/context.rs`. Size: **S**
+
+**153. A range is one drag.** The ruler drag from change 9 offers "Ask about this range" on release (a small chip under the
+ruler) while the assistant is on.
+- Files: `src/ui/timeline/mod.rs`, `src/ui/assistant_bubble.rs`. Size: **S**
+
+**154. Words from the transcript.** Selecting words in the Captions ▸ Words tab adds a chip with the words, their times and their
+clip ("cut from 'so basically' to 'anyway'").
+- Files: `src/ui/transcript_ui.rs`, `src/model/context.rs`. Size: **S**
+
+**155. Chips survive in the chat.** Sent context chips stay in the message as clickable chips: clicking one re-selects those clips or
+jumps to that time and frame. So the chat history stays tied to the edit.
+- Files: `src/ui/assistant_ui.rs`, `src/ui/assistant_data.rs` (store chip refs, not just text). Size: **S**
+
+**156. MCP tools for all of it.** `assistant.context_add {kind, ids|range|region|marks}`, `assistant.context_list`,
+`assistant.context_clear` and `preview.annotations`, so an external session can read exactly what the user pointed at, and a
+script can build context too. Each gets a `ToolDef` row (parity tests).
+- Files: `src/ui/app/assistant_ctl.rs`, `src/ui/app/tools_context.rs`. Size: **S**
+
+## Q. Send it to the Claude desktop app over MCP (changes 157-163)
+
+```
+  Simple Editor                                   Claude desktop app
+  ┌─────────────────────┐   local MCP server     ┌───────────────────────────┐
+  │ bubble / chat  ──►  │  assistant.wait  ◄──── │ session A (looping wait)  │
+  │ queue (+context)    │  assistant.reply ────► │   uses timeline.*, clip.* │
+  │ shows replies  ◄──  │  every editor tool ◄── │ session B …               │
+  └─────────────────────┘                        └───────────────────────────┘
+```
+
+**157. "Send to: Desktop app" is a first-class choice.** Settings ▸ Assistant ▸ Send requests to: Built-in agent / Desktop app /
+Custom command. "Desktop app" is today's "external" backend under a plain name. The bubble and the pane show where a request
+went ("Sent to Desktop · session A").
+- Files: `src/ui/settings_ui/assistant.rs`, `src/ui/app/assistant_ctl.rs`, `src/engine/agent.rs` (labels only). Size: **S**
+
+**158. Connect in one click.** A "Connect the desktop app" button adds the editor's MCP server to the desktop app's MCP config. It shows
+the exact entry first and backs up the file before writing. The entry runs `simple-editor.exe --mcp-stdio`, a tiny stdio-to-HTTP
+bridge to the running editor's local MCP server (std I/O plus a localhost `TcpStream`, no new crate), so desktop apps that only
+start stdio servers work too. A "Disconnect" button removes the entry. It never touches any other server in that file.
+- Files: `src/main.rs` (`--mcp-stdio` flag), new `src/mcp/stdio_bridge.rs`, `src/ui/settings_ui/assistant.rs`, `src/mcp/mod.rs` (port discovery file in `%LOCALAPPDATA%`). Size: **M**
+
+**159. Replies come back into the editor.** A new tool, `assistant.reply {text, progress?, done?}`, posts a session's answer and progress
+into the bubble and the chat. `assistant.ask {question, options[]}` puts buttons in the bubble and returns the user's pick. Today a desktop
+session can read requests (`assistant.wait`) but has no way to answer inside the editor.
+- Files: `src/ui/app/assistant_ctl.rs` (two `ToolDef`s, `ToolKind::Ui` / `Job`), `src/ui/assistant_bubble.rs`, `src/ui/assistant_ui.rs`. Size: **S**
+
+**160. A ready-made "link" prompt for the desktop side.** The MCP server offers one prompt (`prompts/list`): "Work with Simple Editor",
+which tells the session to loop `assistant.wait`, act with the editor's tools, and answer with `assistant.reply`. In the desktop app
+it's one pick from the prompt menu; no copying instructions. The prompt text carries no vendor names.
+- Files: `src/mcp/mod.rs` (`prompts/list`, `prompts/get`), `src/mcp/tools.rs`. Size: **S**
+
+**161. Several sessions, one per job.** Each `assistant.wait` call may carry a `session` name ("color", "captions"). The bubble's Send
+button gets a small ▾ listing the sessions that are listening right now, so a request can go to the one already working on that part.
+Unaddressed requests go to the longest-waiting session.
+- Files: `src/ui/app/tools_context.rs` (`assistant.wait` arg), `src/ui/app/assistant_ctl.rs` (a per-session queue), `src/ui/assistant_bubble.rs`. Size: **M**
+
+**162. You can see the link.** The status line (change 51) shows "Desktop · 2 listening" when sessions are waiting, "Desktop · not
+listening" when none, which is a button that opens the connect help. If nothing picks a request up within 10 s, the bubble offers
+"Copy request" (the prompt and its context as text) as a fallback.
+- Files: `src/ui/status_bar.rs`, `src/ui/assistant_bubble.rs`. Size: **S**
+
+**163. Permissions stay where they are.** Requests sent through the desktop app still pass the editor's MCP permission guard
+(`src/mcp/perms.rs`); the bubble's "An agent asks for access" prompt is reused, inline, instead of a separate window.
+- Files: `src/mcp/perms.rs`, `src/ui/assistant_bubble.rs`. Size: **S**
+
+## R. Training data that is easy and valid (changes 164-167)
+
+**164. Rate a result in one click.** Every finished request (bubble and pane) has 👍 / 👎. 👎 asks one optional line ("what was wrong")
+and offers "Show me": do the edit yourself, then press Done.
+- Files: `src/ui/assistant_bubble.rs`, `src/ui/assistant_ui.rs`, `src/ui/assistant_data.rs`. Size: **S**
+
+**165. Teach by doing.** "Show me" (and a Record button in the bubble's ⋯) records the user's own edit as the tool calls that would
+make it. Every Action already maps to a `ToolDef` row (`every_edit_op_has_a_tool`), so a manual edit can be written as tool calls,
+paired with the request text and the context chips.
+- Files: new `src/ui/app/teach.rs` (hooks the Action dispatch and the edit ops' undo labels), `src/ui/app/actions.rs`, `src/ui/app/tools_registry_tests.rs`. Size: **L**
+
+**166. Only valid examples are saved.** Before an example is stored, the app replays its tool calls on a headless copy of the "before"
+project and checks the result matches the "after" project (the same model code, no UI). Examples that don't replay are kept aside as
+"needs fixing", never mixed in.
+- Files: `src/ui/app/teach.rs`, `src/model` (project diff helper), `src/selftest.rs` (headless runner pattern). Size: **M**
+
+**167. Export, locally, on purpose.** Settings ▸ Assistant ▸ Training data: on / off (off by default), the count of examples, Export
+JSONL (request, context text, tool calls, before / after summary, rating, note), and "Leave out file paths" (on by default). Nothing is
+sent anywhere; the file is written where the user picks.
+- Files: `src/ui/settings_ui/assistant.rs`, `src/ui/app/teach.rs`, `src/settings.rs`. Size: **S**
+
+## S. Project Data: see what the project relies on (changes 168-173)
+
+**168. One "Project Data" panel with tabs: Overview, Media, History, Files, System.** It's an advanced panel (radial Panels ring,
+View ▸ Panels ▸ More, and the status line's project name opens it). Each tab is a set of aligned rows (`ui::list_rows`) with a Jump,
+Reveal or Fix button where there is one.
+- Files: new `src/ui/project_data_ui.rs`, `src/ui/app/project_data_pane.rs`, `src/ui/layout.rs` (`Pane::ProjectData`, `ALL`, title), `src/ui/app/panes.rs`, an idle-repaint test, a `ToolDef` row.
+- Size: **M**
+
+**169. Overview: the project as a map.** Sequences, then tracks, then clips, then the media each uses, drawn as a small read-only node
+map (the node editor's drawing code, `ui/nodes.rs`), with counts and total length. Clicking a node selects that thing in the edit.
+- Files: `src/ui/project_data_ui.rs`, `src/ui/nodes.rs` (reuse the painter). Size: **M**
+
+**170. Media: every file the project depends on.** One row per source: name, where it is, size, codec / resolution / frame rate, online
+or offline, proxy state (queued / building N % / ready, exists), cache use, and "used in N clips". Offline files have Relink right there
+(exists in the Library).
+- Files: `src/ui/project_data_ui.rs`, `src/media/footage.rs` (read only), `src/ui/library.rs` (relink entry point). Size: **S**
+
+**171. History: what happened and when.** The undo stack (exists, `history_ui.rs`) on a time strip together with saves, autosaves,
+crash recoveries, imports, exports and assistant requests (each with its undo group). Restore works from any point, as today.
+- Files: `src/ui/project_data_ui.rs`, `src/ui/history_ui.rs` (reuse rows), `src/ui/app/autosave.rs`, `src/ui/app/recovery.rs`. Size: **M**
+
+**172. Files: everything else it needs.** Fonts, LUTs, shaders, Lottie / HTML layers, scripts, plugins, library items and templates
+the project uses, each with "found" / "missing" and where it comes from. Before sharing a project, this is the checklist.
+- Files: `src/ui/project_data_ui.rs`, `src/model` (a `dependencies()` walk), `src/engine/library.rs`, `src/engine/plugins`. Size: **M**
+
+**173. System, and an export.** ffmpeg version and path, decoder in use (hardware / software), GPU, cache size and location, proxies
+folder, and the settings the project depends on. "Copy report" puts all five tabs into Markdown on the clipboard; the assistant can read
+the same report through `project.report` (new `ToolDef`).
+- Files: `src/ui/project_data_ui.rs`, `src/ui/app/tools_project.rs`. Size: **S**
+
+## T. One Activity panel: Jobs + Rendering + Performance (changes 174-176)
+
+_This supersedes the popover-only plan in changes 28 and 47: the popover stays as a quick summary, and its "Show all" opens this one
+panel._
+
+**174. Merge the three panes into "Activity".** Top: whatever is running now (an export, proxies, a transcription) with a big
+progress bar, ETA, Cancel. Middle: the queue (aligned rows, drag handles to reorder, exists in Jobs). Bottom: finished items with Open
+and Show in folder (from Rendering, change 103). A slim playback strip (dropped frames, cache, UI frame time) sits at the very bottom
+and expands into today's donut and tiles. `Pane::Jobs`, `Pane::Rendering` and `Pane::Performance` stay as serde names and all open
+Activity (the way the Gallery absorbed Effects and Transitions).
+- Why simpler: "is it done, is it smooth" has one answer in one place.
+- Files: `src/ui/app/jobs_pane.rs`, `src/ui/app/render_pane.rs`, `src/ui/app/perf_ctl.rs`, `src/ui/perf_ui.rs`, `src/ui/layout.rs` (`#[serde(alias)]`, `drop_retired`), `src/ui/app/panes.rs`. Size: **M**
+
+**175. One top-bar button for it.** The Jobs indicator and the Performance button become the single Activity toggle from change 28
+(highlighted while open, a ring around it while something runs, a dot when something finished unseen).
+- Files: `src/ui/app/menus.rs`, `src/ui/app/jobs_pane.rs`, `src/ui/app/perf_ctl.rs`. Size: **S**
+
+**176. The Export page uses Activity.** The Export page's right column becomes Activity, so starting an export and watching it are
+side by side.
+- Files: `src/ui/layout.rs` (`export_layout`). Size: **S**
+
+## U. Bigger, clearer, fewer words (changes 177-184)
+
+**177. A size setting, Large by default for new users.** Settings ▸ Appearance ▸ Size: Normal / Large / Extra large (egui
+`pixels_per_point` × 1.0 / 1.15 / 1.3, on top of Windows scaling). Existing users keep Normal.
+- Files: `src/settings.rs` (`ui_size`), `src/ui/settings_ui/appearance.rs`, `src/ui/app/boot.rs`. Size: **S**
+
+**178. Minimum hit targets: 28 pt for any button, 36 pt for transport, 44 pt for Play and Record.** Raise the size scale from change
+110 to these numbers. A test walks each pane's core view (the counter from change 135) and fails on any clickable smaller than 28 × 28.
+- Files: `src/theme.rs` (`Sizes`), `src/ui/tools.rs` (`icon_button`), `src/ui/media_bar.rs`, `src/ui/voiceover_ui.rs`, `src/ui/app/tests.rs`. Size: **M**
+
+**179. Icon buttons that look like real things.** Common buttons get icons drawn as small objects, not line glyphs: a red record dot
+with a highlight, a film strip, a pair of scissors, a speaker, a magnet, a folder, a gear, a play triangle on a glossy disc. They are
+drawn by the painter on a gradient tile with a top highlight and a soft shadow (0 bytes of image data, works with every theme's colours).
+The plain icon font stays for dense places (menus, list rows).
+- Files: `src/ui/tools.rs` (Glyph drawing: a `glossy_tile` painter around `draw_glyph`), `src/theme.rs`. Size: **M**
+
+**180. Optional full-colour icon set.** A 40-icon colour set at 2× as one PNG atlas, offered as a library download (like the whisper
+models), so it costs nothing in the exe; installing it fills the existing icon-override slots (Settings ▸ Appearance ▸ Icons). If it
+should ship inside the exe instead, that is about 120-180 KB: a size decision for the maintainer.
+- Files: `library/` (the atlas and a manifest), `src/ui/settings_ui/appearance.rs`, `src/ui/layout.rs` (`pane_icon` overrides). Size: **M**
+
+**181. Icons first, words in tooltips, on toolbars only.** Toolbars (timeline, viewer rail, transport, Media header) show icons with
+the name in the tooltip. Menus, panel titles and settings keep their plain-name labels (the existing label rule). Where an icon is
+ambiguous, a 2-3 letter caption sits under it at Large size.
+- Files: `src/ui/app/timeline_pane.rs`, `src/ui/media_bar.rs`, `src/ui/library.rs`, `src/ui/tools.rs`. Size: **S**
+
+**182. Cut secondary text.** Rows drop their second grey line unless it is the thing you came for (a duration, a status). Counts move into
+chips. Explanatory sentences inside panes become a tooltip on an ⓘ. A grep-based test lists panes whose core view draws more than 40 words.
+- Files: the panes touched in section N, `src/ui/app/tests.rs`. Size: **M**
+
+**183. Bigger timeline by default.** Track height 64 pt for video and 48 pt for audio in new projects (thumbnails and waveforms you can read),
+the 28 pt ruler from change 22, 10 pt trim handles from change 15.
+- Files: `src/model` (default `Track.height`), `src/ui/timeline/mod.rs`. Size: **S**
+
+**184. Clear states everywhere.** Every toggle shows on/off with fill colour and its icon changes (magnet on / off), not only an outline;
+disabled controls show why in their tooltip (`on_disabled_hover_text`, used in a few places today, everywhere after).
+- Files: `src/ui/tools.rs` (`icon_button`), `src/ui/titlebar.rs` (`toggle_fill`), the call sites without a disabled tooltip. Size: **S**
+
+## V. Frutiger Aero by default, with glass (changes 185-192)
+
+```
+ ╭──────────────────────────────────────────────────────────────────────────╮  ← window: OS acrylic behind the title bar
+ │ ◉ File Edit Clip View Help      ( Edit )  Color  Audio  Export     ◌ ⇪   │
+ │ ╭──────────────╮ ╭──────────────────────────────────╮ ╭──────────────╮   │  ← frosted panels over a soft
+ │ │ Media   ░░░░ │ │                                  │ │ Inspector ░░ │   │    sky-to-aqua gradient wallpaper
+ │ │ ◍ Interview  │ │            PREVIEW               │ │ ▾ Transform  │   │
+ │ │ ◍ B-roll     │ │                                  │ │   ◖ glossy ◗ │   │  ← glossy pill buttons with a
+ │ ╰──────────────╯ ╰──────────────────────────────────╯ ╰──────────────╯   │    top highlight
+ │ ╭──────────────────────────────────────────────────────────────────────╮ │
+ │ │ ▬▬▬ clips with rounded, softly lit bodies ▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬   │ │
+ │ ╰──────────────────────────────────────────────────────────────────────╯ │
+ ╰──────────────────────────────────────────────────────────────────────────╯
+```
+
+**185. A new built-in theme, "Aero", as the default for new users.** Sky blue to aqua gradients, white frosted panels, glossy pill
+buttons (vertical gradient, a bright top highlight, a soft inner shadow), 10 pt corners, soft drop shadows, green / aqua accents, a light
+nature-feel gradient wallpaper behind the panels. "Aero Night" is its dark twin. The 25 existing themes stay, and current users keep
+the theme they have.
+- Files: `src/theme.rs` (new fields with `#[serde(default)]`: gradient stops, gloss strength, shadow, glass amount, wallpaper), `src/theme_import.rs` (`.sedit-theme` round-trip), `src/settings.rs` (default for new installs only).
+- Size: **M**
+
+**186. Gradients and gloss through one painter helper.** `theme::fill_rect(painter, rect, role)` paints a flat fill for flat themes and a
+gradient + highlight for Aero, using egui meshes (vertex colours; egui 0.33 has no gradient brush, a 4-vertex mesh does it). Buttons, tabs,
+clips, the status line and the bubble all go through it, so every theme stays one switch.
+- Files: `src/theme.rs`, `src/ui/tools.rs`, `src/ui/titlebar.rs`, `src/ui/layout.rs` (tab paint), `src/ui/timeline/paint.rs`. Size: **M**
+
+**187. Glass for panels that cost nothing at playback.** Panel backgrounds are frosted by blurring the **wallpaper**, not the live UI: the
+wallpaper gradient is rendered once at low resolution, blurred once on the GPU (a small glow shader in a paint callback) and cached as a
+texture; panels sample it under a white tint. It's redone only on resize or theme change, so there is no per-frame cost and no repaint
+while idle.
+- Files: `src/ui/glass.rs` (new: glow paint callback, a two-pass box blur, the cached texture), `src/theme.rs`, `src/graphics.rs` (compatibility mode falls back to a flat tint). Size: **M**
+
+**188. Live glass only for floating things, and never while playing.** The bubble, the radial menu, popovers and toasts blur what is behind
+them (a framebuffer copy of their rect, downsampled 4× and blurred) while paused. During playback they fall back to the cached wallpaper glass
+plus a stronger tint, so the Preview never waits on a blur (playback must never stutter). The perf gate runs with a bubble open over the Preview.
+- Files: `src/ui/glass.rs`, `src/ui/assistant_bubble.rs`, `src/ui/radial.rs`, `src/ui/menu.rs` (popover), `scripts/perf-bench.ps1` (a bubble-open scenario). Size: **L**
+
+**189. The window itself uses the OS backdrop.** On Windows 11 the title bar area uses the system acrylic / Mica backdrop
+(`DwmSetWindowAttribute` with `DWMWA_SYSTEMBACKDROP_TYPE`, through the `windows` crate already in use); on Windows 10 it falls back to the
+gradient. 0 bytes, and it matches the desktop around it.
+- Files: `src/ui/titlebar.rs` (`frame_style`), `src/main.rs` (transparent clear colour only for the title bar region). Size: **M**
+
+**190. Readability guard.** A theme test checks every Aero text / background pair for at least 4.5:1 contrast (3:1 for large text), with
+the tint over the lightest wallpaper point. Glass never sits behind the timeline lanes or the Preview picture.
+- Files: `src/theme.rs` tests. Size: **S**
+
+**191. One switch to calm it down.** Settings ▸ Appearance ▸ Effects: Full (gradients, gloss, glass) / Light (gradients, no blur) / Flat.
+Compatibility graphics mode forces Flat. Low-power laptops on battery can opt into Light automatically.
+- Files: `src/settings.rs`, `src/ui/settings_ui/appearance.rs`, `src/ui/glass.rs`. Size: **S**
+
+**192. Motion that helps, briefly.** 120-160 ms ease-out on panels opening, the bubble appearing, the radial ring and tab switches (egui
+`animate_bool_with_time`), all requesting repaints only while they run, and off when Windows' "Show animations" is off.
+- Files: `src/ui/assistant_bubble.rs`, `src/ui/radial.rs`, `src/ui/layout.rs`, `src/ui/titlebar.rs`. Size: **S**
+
+### Before / after, part 3
+
+| | Before | After |
+|---|---|---|
+| Asking for an edit | open the Assistant pane, describe the clips in words, send | select, type in the bubble (or click a skill chip), send; context filled in as text |
+| Pointing at things | capture menu screenshots | Point tool (timeline, preview), annotations, keyframe and word chips, all as text |
+| Desktop app connection | external backend + `assistant.wait`, replies never come back | one-click Connect, a ready prompt, replies and questions in the bubble, several sessions |
+| Training data | none | 👍 / 👎, teach by doing, replay-validated JSONL export (opt-in, local) |
+| Seeing what the project relies on | Library badges, History pane, Performance ▸ Project | one Project Data panel: map, media, history, files, system, Copy report |
+| Jobs / Rendering / Performance | 3 panes + 2 top-bar controls | **1 Activity panel**, 1 button |
+| Smallest button | 22 pt and below in places | **28 pt** (36 transport, 44 Play / Record), Large size by default |
+| Default look | flat themes | **Aero**: gradients, gloss, frosted glass, OS backdrop; Light and Flat one click away |
+
+---
+
 ## Rollout in waves (quick wins first)
 
 Each wave is one or more PRs off `develop`, then brought onto `release/1.3.1` locally. Every PR: `cargo test`,
@@ -1099,6 +1480,25 @@ Owners: `timeline-ux` (61, 63, 71), `viewer` (75, 78, 104), `media` (86, 88, 108
 
 ---
 
+**Wave 10: Activity, size and the desktop link (S first)**
+174, 175, 176, 177, 157, 159, 160, 162, 163, 137, 142, 143, 183, 184, 181, 190, 191.
+Owners: `chrome` (174-177, 181-184), `assistant` (137, 142, 143, 157-163). Gate: Activity opens from all three old pane names;
+a desktop session (a scripted MCP client in a test) receives a request with `assistant.wait` and its `assistant.reply` shows in the chat.
+
+**Wave 11: the bubble and pointing as text**
+136, 138, 139, 141, 144, 145, 146, 147, 152, 153, 154, 155, 156, then 140, 148, 149, 158, 161.
+Owner: `assistant` (bubble, chips, tools) with `timeline-ux` for 148 and `viewer` for 149. Gate: `assert_no_idle_repaint_assistant_bubble`;
+keys typed with the bubble visible but unfocused still reach the timeline; the perf gate with the bubble open.
+
+**Wave 12: annotations, training data, Project Data**
+150, 151, 164, 165, 166, 167, 168, 169, 170, 171, 172, 173.
+Owners: `assistant` (150, 151, 164-167), `panels` (168-173). Gate: every recorded example replays to the same project in the headless check.
+
+**Wave 13: the Aero look**
+185, 186, then 178, 179, 180, 182, 187, 189, 192, and 188 last (the live-glass L).
+Owner: `look`. Gate: contrast test, screenshots of every page in Aero, Aero Night and Flat viewed by eye; the perf gate in Full effects with
+the bubble and radial menu open; compatibility mode renders Flat.
+
 ### Top 10 quick wins, part 2 and the radial menu
 
 1. Voiceover becomes one big Record button and a meter (122).
@@ -1111,6 +1511,19 @@ Owners: `timeline-ux` (61, 63, 71), `viewer` (75, 78, 104), `media` (86, 88, 108
 8. The Import Report opens only when something went wrong (83).
 9. Bracketed asides leave the labels, guarded by a test (107).
 10. Audio jobs each get one home, and the Audio page opens on the Mixer and Inspector (125).
+
+### Top 10 quick wins, part 3
+
+1. Jobs, Rendering and Performance become one Activity panel with one button (174, 175).
+2. Large size by default for new users (177).
+3. `assistant.reply` and `assistant.ask`, so desktop sessions answer inside the editor (159).
+4. "Desktop app" as a plain Send-to choice, plus the status-line link indicator (157, 162).
+5. A ready-made "Work with Simple Editor" prompt for the desktop side (160).
+6. The context tray: every chip visible, with the exact text on hover (142).
+7. "Ask the assistant…" on every right-click (143).
+8. Bigger default tracks (183) and clear on/off states (184).
+9. Effects: Full / Light / Flat switch, ready before Aero lands (191).
+10. Rate a result with 👍 / 👎 (164), the first step of training data.
 
 ## What NOT to do
 
@@ -1134,12 +1547,21 @@ Owners: `timeline-ux` (61, 63, 71), `viewer` (75, 78, 104), `media` (86, 88, 108
 - **Don't reorder menus, rings or panels by usage.** Slots stay put; the user pins what they want (118, 121).
 - **Don't make "More" a dumping ground with no way back.** Every control in a More fold keeps its Action, its palette row
   and its MCP tool, and can be pinned into the core view.
+- **Don't let the bubble steal keys or appear during playback.** It takes focus only when clicked.
+- **Don't send context the user can't see.** Every chip is in the tray, its exact text on hover.
+- **Don't record or export training data unless the user turned it on**, and never send it anywhere.
+- **Don't write the desktop app's config without showing the entry and backing up the file**, and never touch other servers in it.
+- **Don't put vendor names in prompts, tool descriptions or skill text**, even with the desktop connection.
+- **Don't blur anything per frame while playing**, and never put glass behind the Preview picture or the timeline lanes.
+- **Don't switch existing users to Aero or Large.** New installs only; everyone else gets a one-time "Try the new look" toast.
 - **Don't move a panel's data or behaviour while slimming its view.** Core views change what is drawn first, never what a
   setting does or what the project stores (the simplify rule: opening a panel never changes data).
 
 ## Change count
 
-**135 numbered changes.**
+**192 numbered changes.**
 - Part 1 (60): A Timeline 1-22, B UI 23-38, C Layout 39-44, D Panels 45-50, E What's going on 51-60. Sizes: 43 S, 16 M, 1 L.
 - Part 2 (50): F Timeline 61-72, G Viewer 73-80, H Media 81-88, I Inspector 89-95, J Windows 96-100, K Pages 101-106, L Words 107-110.
 - Part 2, added on request (25): M Alt radial menu 111-120, N Panels that show only what you need 121-135.
+- Part 3 (57): O Assistant bubble 136-146, P Context as text 147-156, Q Desktop app over MCP 157-163, R Training data 164-167,
+  S Project Data 168-173, T Activity 174-176, U Bigger and clearer 177-184, V Aero and glass 185-192.
