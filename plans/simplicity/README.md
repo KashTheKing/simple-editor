@@ -448,7 +448,7 @@ layout changes without locking anyone out.
 | 37 | Plugins | hidden | **Advanced** | Help ▸ Add-ons… |
 | 38 | Plugin(n) panels | per plugin | unchanged (the plugin decides) | Plugins |
 
-**45. Merge Media Browser into Media.** It already was the Library's "Browse" view (`layout.rs:138-140`).
+**45. Merge Media Browser into Media.** _(Superseded by change 210's Explorer tree; kept for the record.)_ It already was the Library's "Browse" view (`layout.rs:138-140`).
 Bring back the `Project | Browse` switch in the Media header and hide the separate pane.
 - Files: `src/ui/library.rs`, `src/ui/app/library_pane.rs`, `src/ui/layout.rs`. Size: **M**
 
@@ -1419,6 +1419,412 @@ Compatibility graphics mode forces Flat. Low-power laptops on battery can opt in
 
 ---
 
+---
+
+# Part 4: tools that come and go, a real file explorer, and lists that work (changes 193-262)
+
+_Added 2026-12-03 from Kash's notes: Retake never gets used, and neither do a lot of features, because they're hard
+to reach. A tool should be a button that shows up while you use it and goes away when you're done, with animation. The
+Inspector should open when something is selected and not otherwise, and project settings belong somewhere of their own.
+Tabs should be vertical on the right edge and slide in. The Library should feel like Windows Explorer, with less text,
+proper alignment, nothing overflowing, big buttons and real coloured icons (a folder looks like a manila folder), and the
+Media Browser merged in. Labels and markers are too hard and too inconsistent. The top bar and the right-click menus have
+too many buttons that do the same thing, and Ctrl+P search doesn't find things because names are inconsistent. Then:
+Tracking, Curves and the Inspector are very hard to use, and every list needs a rework: organised, with proper dropdowns,
+less text, and text and dropdowns you can click._
+
+### What the code shows
+
+| Thing | Today | Where |
+|---|---|---|
+| Retake | a button in the Voiceover pane after a take; it deletes the last take's clips and records again | `src/ui/voiceover_ui.rs:129`, `src/ui/app/jobs.rs:137, 554` |
+| Recording pill | exists: a small always-on-top pill with a stop hotkey, used for Hide on Record | `src/engine/rec_pill.rs` |
+| Inspector with nothing selected | shows the project settings form | `src/ui/inspector.rs:437` |
+| `M` (Add Marker) | a **clip marker** inside the clip when a selected clip is under the playhead, otherwise a ruler marker, so the same key does two different things | `src/ui/app/actions.rs:367-380` |
+| Marker fields | time, duration, name, note, label, icon, sequence, done, author, plus separate clip markers, effect zones and comments-as-markers | `src/model/marker.rs:9-31` |
+| Labels | a project-wide named colour list shared by clips, media, markers and Planner rows, edited in its own window | `src/model/marker.rs:62-67` |
+| Command palette | `Ctrl+P` (falls back to `Ctrl+K`); a subsequence match over the label only, with no synonyms, no menu path, no typo tolerance | `src/hotkeys.rs:185, 542-546`, `src/ui/palette.rs:134` |
+| Action labels with `…`, `(`, `/` or arrows | 82 | `src/hotkeys.rs` |
+| Files using the shared list rows (`ui::list_rows`) | **14**; not the Library, Markers, Inspector, Effects, Mixer, Captions, History, Jobs, Planner, Gallery or Settings ▸ Hotkeys | `src/ui/list_rows.rs` |
+| Curves | 2,189 lines: a property list with swatches and checkboxes on the left, a graph on the right, many key gestures (Ctrl+click, band, double-click to add, double-click a key for Set Value…) | `src/ui/curves.rs` |
+| Tracking | pick a clip (or right-click ▸ Use selected clip), place a box, choose point or area, 3 sliders, a path list | `src/ui/tracking_ui.rs` |
+
+## W. Tools that show up while you use them, then go (changes 193-201)
+
+**193. Flyouts: a tool opens from its button, stays while you work, then leaves.** A flyout is a panel that slides out from
+the button that opened it (150 ms), sits over the edge of the Preview or the timeline without moving any docked panel,
+closes itself when the task it opened for finishes (a take is kept, a track finishes, a speed is applied) or when you click
+elsewhere, and slides back. A pin keeps it open, and a second click on its button closes it (the toggle-highlight rule).
+Flyouts never stack: opening one closes the last.
+- Why simpler: features stop living in panels you have to open, arrange and close.
+- Files: new `src/ui/flyout.rs` (anchored `egui::Area`, open / closing animation, "done" signal), `src/ui/titlebar.rs` (toggle styling), an `assert_no_idle_repaint_flyout` test.
+- Size: **M**
+
+**194. One Record button for voice and screen.** A red record button sits in the transport. Click it to record voice from the
+playhead right away (input remembered). Click its small ▾ to choose Voice / Screen / Both. Recording shows the existing
+recording pill (`rec_pill`: time, level meter, Stop) and the flyout with the full options only if you open it. The
+Voiceover and Screen Recording panes stay for setup.
+- Files: `src/ui/media_bar.rs`, `src/ui/app/voice_ctl.rs`, `src/ui/app/recorder_pane.rs`, `src/engine/rec_pill.rs`, `src/hotkeys.rs` (`RecordVoice`, rebindable). Size: **M**
+
+**195. Takes instead of Retake.** Recording again over the same stretch doesn't need a Retake button: the new take goes on top as
+the active take, and the earlier ones stay with that clip as alternates. The clip shows a small "Take 3 of 3 ◀ ▶" badge on
+hover; ◀ ▶ swaps which take plays (one undo step), and right-click ▸ Takes ▸ lists them with a play button each. Unused takes
+live in a "Takes" smart bin, never deleted unless you delete them.
+- Why simpler: you just record again; nothing is thrown away by accident.
+- Files: `src/model` (`Clip.takes: Vec<Id>` of alternate assets, `#[serde(default)]`), `src/ui/app/jobs.rs` (place the new take over the old one), `src/ui/timeline/paint.rs` (badge), `src/ui/timeline/menus.rs`, `src/ui/library.rs` (Takes smart bin). Size: **L**
+
+**196. Restart a take while recording.** While recording, the pill has ↺ "Start over" (and a key, the Record key pressed again):
+it throws the take in progress away and starts again from the same point, with the same pre-roll. That covers "I fluffed the
+first line" without stopping.
+- Files: `src/engine/rec_pill.rs`, `src/ui/app/jobs.rs`, `src/engine/capture.rs`. Size: **M**
+
+**197. Count-in and pre-roll.** "3 · 2 · 1" on the pill before recording starts, and the timeline plays 2 s before the punch point
+so you hear your cue. Both are on by default and switch off in the Record ▾ menu.
+- Files: `src/engine/rec_pill.rs`, `src/ui/app/jobs.rs`, `src/playback.rs` (pre-roll seek only; no change to the audio path). Size: **S**
+
+**198. Screen takes trim themselves.** A screen recording's last half-second (the click on Stop) and first second (the click on
+Record) are trimmed off the placed clip, not the file, so you can extend the trim later. Screen takes stack like voice takes (195).
+- Files: `src/ui/app/recorder_pane.rs`, `src/ui/app/jobs.rs`. Size: **S**
+
+**199. After a take: a 4-second card, then gone.** "Take 2 · 0:14 · Keep · Again" appears where the pill was. Again = record over it
+(a new take, 195). Doing nothing keeps it. The card fades out.
+- Files: `src/ui/flyout.rs`, `src/ui/app/jobs.rs`. Size: **S**
+
+**200. The same pattern for other hard-to-reach tools.** Speed (from the clip's speed badge or `Ctrl+R`), Auto-cut ("Find silences"),
+Beat detection, Tracking (section AC), Remove Background and AI Upscale open as flyouts from the clip's right-click or the radial
+menu, show their result, and close. Their panes stay for the deep settings.
+- Files: `src/ui/retime.rs`, `src/ui/autocut_ui.rs`, `src/ui/beat_aligner.rs`, `src/ui/tracking_ui.rs`, `src/ui/flyout.rs`. Size: **M**
+
+**201. Motion that tells you where things went.** Flyouts slide from their button and back into it; a dismissed card shrinks toward the
+status line; a panel docking or closing animates its size. 120-180 ms, off when Windows animations are off (same rule as change 192).
+- Files: `src/ui/flyout.rs`, `src/ui/layout.rs`. Size: **S**
+
+## X. An Inspector that shows up for a selection, and project settings of their own (changes 202-208)
+
+**202. The Inspector opens when something is selected and gets out of the way when nothing is.** Settings ▸ General ▸ "Inspector":
+Auto (default) / Always / Manual. In Auto, selecting a clip, transition, marker or keyframes slides the Inspector in on the right
+as an overlay; clearing the selection slides it out, and the Preview keeps its size, so no docked panel ever moves (goals.md's
+"panels that jump" rule). Pinning it docks it as today.
+- Files: `src/ui/layout.rs` (an overlay mode for `Pane::Inspector`), `src/ui/app/mod.rs` (selection-changed hook; `selection_changed` already fires), `src/settings.rs`, `src/ui/inspector.rs`. Size: **M**
+
+**203. Project Settings becomes its own place.** File ▸ Project Settings… (and a click on the project name in the status line or title)
+opens a Project Settings flyout: Name, Format, Size, Frame rate, Background, Max length, with More for the rest. The Inspector stops
+showing it when nothing is selected (`inspector.rs:437`'s form moves, unchanged, into the flyout). Supersedes the project card in change 47.
+- Files: `src/ui/inspector.rs` (move the form out), new `src/ui/project_settings_ui.rs`, `src/ui/app/menus.rs`, `src/hotkeys.rs` (`ProjectSettings`, `Ctrl+Alt+P` if free). Size: **S**
+
+**204. A vertical tab rail on the right edge.** A slim rail of icon tabs with vertical names runs down the right side: Inspector,
+Gallery, Captions, Mixer, Assistant, Activity, Project Data, and any panel the user drags onto it. Clicking a tab slides that panel
+in over the right edge (the overlay from 202); clicking it again, or another tab, slides it away. The active tab is highlighted.
+- Why simpler: one fixed place on screen for every side panel, and the Preview gets the room back when none is open.
+- Files: new `src/ui/side_rail.rs`, `src/ui/layout.rs` (rail-hosted panes vs docked panes), `src/settings.rs` (`rail: Vec<Pane>`). Size: **L**
+
+**205. Rail tabs move like tabs.** Drag a rail tab to reorder it, drag it into the docked layout to dock it, drag a docked tab onto the
+rail to put it there. Right-click a rail tab: Pin open, Dock, Remove from rail.
+- Files: `src/ui/side_rail.rs`, `src/ui/layout.rs` (tab drag targets). Size: **M**
+
+**206. A left rail for the Media side, off by default.** The same rail on the left for Media, Gallery and Captions, for people who want
+the whole width for Preview and Timeline. Settings ▸ Appearance ▸ "Side panels": Docked / Rails.
+- Files: `src/ui/side_rail.rs`, `src/settings.rs`. Size: **S**
+
+**207. Selection glows the rail, it doesn't open other panels.** Following the selection highlights the right rail tab (the existing
+glow, `GLOW_SECS`) instead of opening it, except the Inspector in Auto mode (202).
+- Files: `src/ui/side_rail.rs`, `src/ui/layout.rs` (`Surfaced`). Size: **S**
+
+**208. The new Edit default with the rail.** The mock-up from change 39 keeps Media, Preview and Timeline docked; the Inspector moves
+to the rail in Auto mode, so with nothing selected the Preview runs to the rail.
+- Files: `src/ui/layout.rs` (`default_layout`). Size: **S**
+
+## Y. The Media pane as a Windows-style file explorer (changes 209-219)
+
+```
+ ┌ ◀  ▶  ▲ │ ▸ This project ▸ Footage ▸ Day 1                       [🔍 Search Footage ] ┐
+ ├──────────────────────┬──────────────────────────────────────────────────────────────┤
+ │ ★ Quick access       │  [＋ Import]  [📁 New folder]        [▦ Icons ▾]  [⇅ Sort ▾] │
+ │ 🎬 This project      │ ─────────────────────────────────────────────────────────────│
+ │   📁 Footage         │  Name                         Duration      Size    Date     │
+ │     📁 Day 1         │  🎞 Interview_A                  0:41     812 MB  12 Nov    │
+ │   📁 Music           │  🎞 Interview_B                  1:02    1.2 GB  12 Nov    │
+ │   ✨ Takes           │  🎵 Theme                        2:14     24 MB  10 Nov    │
+ │ 💻 This PC           │  🖼 Logo                            —    140 KB   9 Nov    │
+ │   🖥 Desktop         │                                                              │
+ │   ⬇ Downloads        │                                                              │
+ │   🎞 Videos          │                                                              │
+ ├──────────────────────┴──────────────────────────────────────────────────────────────┤
+ │ 4 items · 1 selected · 812 MB                                                       │
+ └─────────────────────────────────────────────────────────────────────────────────────┘
+```
+
+**209. Explorer layout: a folder tree on the left, contents on the right, an address bar on top.** Back, Forward and Up buttons, a
+clickable breadcrumb ("This project ▸ Footage ▸ Day 1"; click a part to go there, click the empty end to type a path), search on the
+right that searches the folder you're in. The tree collapses when the pane is narrow (a ▸ button brings it back).
+- Why simpler: it looks and behaves like the file manager Kash already uses every day.
+- Files: `src/ui/library.rs` (5,596 lines: split the view into `explorer_tree`, `explorer_view`, `address_bar`), `src/ui/app/library_pane.rs`. Size: **L**
+
+**210. One tree for the project and the disk: the Media Browser merges in.** The tree has Quick access (Recent, linked folders, pinned
+folders), This project (bins, sequences, smart bins) and This PC (Desktop, Downloads, Videos, drives). Browsing a disk folder shows
+its files with the same rows; dragging them into a project folder or the timeline imports them. `Pane::MediaBrowser` stays as a serde
+name and opens the Media pane at This PC. This replaces change 45's "Project | Browse" switch.
+- Files: `src/ui/library.rs`, `src/ui/layout.rs` (`#[serde(alias)]`, `drop_retired`), `src/engine/linked_bins.rs`, `src/engine/library.rs`. Size: **M**
+
+**211. Details view with real columns.** Name (left, truncates with "…", full name in the tooltip), then Duration, Size, Date and Type,
+**right-aligned**, at fixed widths; headers click to sort and drag to resize; columns that don't fit drop off from the right instead of
+overflowing. Built on `ui::list_rows` (section AB), so nothing ever crosses into the next pane.
+- Files: `src/ui/library.rs` (row and column drawing, `library_columns`), `src/ui/list_rows.rs`. Size: **M**
+
+**212. Icons view by default for new users.** Big thumbnails with the name under them (two lines, then "…"), the duration in a small pill
+on the thumbnail's corner, hover to scrub a video. Sizes: Medium / Large / Extra large, from View ▾ or Ctrl+wheel.
+- Files: `src/ui/library.rs` (grid view), `src/settings.rs` (default). Size: **S**
+
+**213. Colour icons that look like real things.** A manila folder, a film strip for video, a music note on a blue square for audio, a
+photo with a mountain for images, a stack of film frames for sequences, a title card for text and templates, a starred folder for smart
+bins, the same folder greyed with a red ✕ for offline media, a desktop, a download arrow, a drive. Drawn by the painter with gradients and a
+highlight (change 186's helper), so they cost no image data and scale to any size. The colour icon set from change 180 can replace them.
+- Files: new `src/ui/file_icons.rs`, `src/ui/library.rs`, `src/theme.rs`. Size: **M**
+
+**214. A toolbar of big buttons with icons and words.** [＋ Import] (a big coloured button; its ▾ has Files…, Folder…, From URL…, Record),
+[New folder], then on the right [View ▾] and [Sort ▾]. All 32 pt tall. Today's Filter ▾ joins the search box as a ▾ inside it, with the
+active filters as chips under it (exists).
+- Files: `src/ui/library.rs` (`header` 1705-1745). Size: **S**
+
+**215. Explorer keys and clicks.** Double-click a folder to open it, a file to show it in the Preview. Enter adds the selection to the
+timeline (change 64). F2 renames in place, Delete removes from the project (with Undo), Backspace or Alt+Up goes up, Ctrl+C / Ctrl+V copy
+items between folders, drag to move, Ctrl+drag to copy, Shift / Ctrl click to multi-select, and drag a box on empty space to select.
+- Files: `src/ui/library.rs`, `src/hotkeys.rs` (pane-scoped keys only while the Media pane has focus). Size: **M**
+
+**216. Right-click in Explorer's order.** File: Open, Add to Timeline, Show in Preview · Rename, Delete · Color ▸ · Show in folder · Properties.
+Folder: Open, New folder, Rename, Delete, Properties. Empty space: View ▸, Sort ▸, New folder, Import…, Paste. Everything else goes to More ▸.
+- Files: `src/ui/library.rs` (`asset_menu` 3147, `sequence_menu` 2876, `empty_menu` 1875). Size: **S**
+
+**217. Properties is a card, not text in the row.** Path, codec, resolution, frame rate, audio, proxy state, where it's used, description and
+tags show in a Properties flyout (Alt+Enter, as in Explorer). The rows carry only the name and the columns.
+- Files: `src/ui/library.rs`, `src/ui/flyout.rs`. Size: **S**
+
+**218. A status bar at the bottom of the pane.** "4 items · 1 selected · 812 MB", as in Explorer. Counts leave the header.
+- Files: `src/ui/library.rs`. Size: **S**
+
+**219. Badges are small icons, not words.** A green check = used on the timeline, a lightning bolt = proxy ready (a ring while building), a red
+✕ = offline, a link = linked folder. Tooltips say the words.
+- Files: `src/ui/library.rs`, `src/ui/file_icons.rs`. Size: **S**
+
+## Z. Colours and markers you'll actually use (changes 220-227)
+
+**220. "Labels" become "Colors": eight fixed colours, names optional.** Red, Orange, Yellow, Green, Blue, Purple, Pink, Grey, in that order
+everywhere, the same swatches for clips, media, markers and tracks. A name per colour stays possible ("Interview", "B-roll") in Project
+Settings, but nothing needs one. The data stays `label: u8` with `Project.labels`; only the UI and words change.
+- Why simpler: one row of eight swatches, never a label editor first.
+- Files: `src/model/marker.rs` (`default_labels` order and colours), `src/ui/timeline/menus.rs` (`label_menu`), `src/ui/library.rs` (`label_menu` 1070), `src/ui/markers_ui.rs`, `src/ui/planner.rs`. Size: **S**
+
+**221. Colour in one click.** Right-click ▸ a row of eight swatches as the menu's first line (no submenu), the radial Edit ring gets a Color
+item that opens the swatch ring, and the bubble understands "make these red". The clip's whole body is tinted with its colour, not just a stripe.
+- Files: `src/ui/menu.rs` (a `swatch_row` widget; `timeline/menus.rs:38` has one to reuse), `src/ui/radial.rs`, `src/ui/timeline/paint.rs`. Size: **S**
+
+**222. `M` always adds a marker on the ruler at the playhead.** No more turning into a clip marker when a selected clip is under the playhead
+(`actions.rs:367-380`). A clip marker is right-click a clip ▸ Add marker on clip. Pressing `M` again while playing drops one per press (as today).
+- Why simpler: one key, one result, every time.
+- Files: `src/ui/app/actions.rs` (`AddMarker`), `src/ui/timeline/menus.rs` (`AddClipMarker` row), `src/hotkeys.rs`. Size: **S**
+
+**223. A flag button to add a marker, and click-to-edit.** A flag icon at the left of the timeline toolbar adds a marker at the playhead.
+Right-click on the ruler ▸ Add Marker Here adds one at the pointer. Clicking a marker opens a small flyout: name (typed straight in),
+the eight colour swatches, a note, Delete. Drag the marker to move it, drag its right edge to make it a range.
+- Files: `src/ui/app/timeline_pane.rs`, `src/ui/timeline/mod.rs` (marker click → flyout), `src/ui/flyout.rs`. Size: **S**
+
+**224. Markers never vanish silently.** When markers are hidden (Show / Hide Markers, `Ctrl+8`), the status line says "Markers hidden" as a
+button that shows them again. Adding a marker while they're hidden shows them.
+- Files: `src/ui/status_bar.rs`, `src/ui/app/actions.rs`. Size: **S**
+
+**225. The rare marker fields go behind More.** Icon, done, author, duration as a number and sequence scope move to the flyout's More fold.
+Comments (markers with an author) look like speech bubbles on the ruler so they read as comments, not markers.
+- Files: `src/ui/flyout.rs`, `src/ui/timeline/mod.rs` (marker paint). Size: **S**
+
+**226. Markers list is a rail flyout, not a pane trip.** The Markers list (core view from change 130) opens from the rail or from the status
+line's "12 markers" count, as a flyout with search and the list; click a row to jump.
+- Files: `src/ui/markers_ui.rs`, `src/ui/side_rail.rs`. Size: **S**
+
+**227. Effect zones and range markers look different from markers.** A range marker is a soft coloured band on the ruler with its name in it;
+an effect zone is a hatched band in its track with an "fx" chip. Today both read as similar ranges.
+- Files: `src/ui/timeline/marker_range.rs`, `src/ui/timeline/zone_lane.rs`. Size: **S**
+
+## AA. Menus, the top bar and names you can search (changes 228-235)
+
+**228. Undo and Redo say what they'll undo.** Two big arrow buttons left of the page tabs, with tooltips "Undo Delete 2 clips" / "Redo Split".
+The undo labels already exist (`push_undo_labeled`). The other unlabeled top-bar icons get the same treatment: a tooltip naming what happens.
+- Files: `src/ui/app/menus.rs` (`menu_bar` 147-196), `src/ui/app/actions.rs` (read the top undo label). Size: **S**
+
+**229. No two rows that do the same thing.** Audit every right-click and menu bar menu: one row per outcome. Delete and close gap vs Delete and
+leave gap become one Delete (change 61) with Ripple Delete under More; Link and Group are one "Group" submenu (already partly); Copy / Paste
+Attributes leave the first level; Add Transition at start / at end / at cut become one "Add Transition" (it picks the nearest cut). A test
+fails when one menu builder pushes the same `Action` twice.
+- Files: `src/ui/timeline/menus.rs`, `src/ui/app/menus.rs`, `src/ui/library.rs`, `src/ui/menu.rs` (a debug-only duplicate check), a test in `src/ui/app/tests.rs`. Size: **M**
+
+**230. One naming rule for every action.** Verb first, then the thing: "Split Clip", "Add Marker", "Close Gap". No "Toggle": the menu's tick
+and the palette's "On / Off" show the state ("Snapping"). No "Selected" / "Selection" when the selection is the default target. "…" only when
+a window or flyout opens. No slashes, arrows or brackets (change 107). The same word for the same thing: Clip (not item), Media (not asset), Delete
+(from the timeline) vs Remove (from the project). A test lints every `Action` label against the rule.
+- Files: `src/hotkeys.rs` (labels only; ids stay, so rebinds and scripts keep working), `src/ui/cheatsheet.rs`, a lint test. Size: **M**
+
+**231. Search finds things by what people call them.** Each Action gets a few search words: Split ← cut, razor, blade, chop; Speed ← faster,
+slower, slow motion, retime; Volume ← louder, quieter, gain; Add Marker ← flag, bookmark; Delete ← remove, erase. The palette also matches the
+menu path ("Clip ▸ Speed"), forgives one typo, and ranks recently used rows first. Each row shows its shortcut and where it lives ("Clip ▸ Speed").
+- Files: `src/hotkeys.rs` (a `keywords` column in `actions!`), `src/ui/palette.rs` (`fuzzy_score` gains a one-edit fallback; rows carry a path), `src/ui/app/palette_ctl.rs`. Size: **M**
+
+**232. Settings in the same search.** Typing "snap" shows "Snapping: On" as a row you can toggle; "theme" shows Appearance ▸ Theme and opens it.
+Every setting gets a name and a place, so the palette and the Settings search (change 29) share one index.
+- Files: `src/ui/palette.rs`, `src/ui/settings_ui/mod.rs` (a static index of setting names → tab and field). Size: **M**
+
+**233. The palette with nothing typed is the radial's tree.** An empty palette shows Select, Playback, Media, Effects, Edit, Panels (the radial's six
+slices, same order and items, change 113) as an expandable list you can arrow through. One tree, two ways in: Alt for the mouse, Ctrl+P for the keyboard.
+- Files: `src/ui/palette.rs`, `src/ui/radial.rs` (share `RADIAL_DEFAULT`). Size: **S**
+
+**234. One palette key, everywhere.** `Ctrl+P` opens the palette (today's binding) and `Ctrl+K` does too unless the user bound it to something else
+(today it is only a fallback). Every hint, doc page and the welcome card say `Ctrl+P`, read from `hotkeys.text(a)`, never typed.
+- Files: `src/hotkeys.rs` (542-546), `src/ui/cheatsheet.rs`, `src/ui/onboarding.rs`, `website/docs`. Size: **S**
+
+**235. Menu rows get colour icons at Large size.** At Large (change 177), every first-level menu row shows a colour icon (213's painter), so the eye
+can find "scissors" before reading. Normal size keeps the plain icon font.
+- Files: `src/ui/menu.rs` (`row`), `src/ui/file_icons.rs`. Size: **S**
+
+## AB. One list system for the whole app (changes 236-245)
+
+**236. Every list uses `ui::list_rows`.** Today 14 files do and the rest draw their own rows. Move the Library, Markers, Inspector properties,
+Effects stack, Mixer filters, Captions cues, History, Jobs / Activity, Planner, Gallery list view, Settings ▸ Shortcuts and the Animator's property
+list onto it. The helper already gives fixed columns, truncation with "…", right-aligned value columns and drag handles.
+- Why simpler: every list looks and behaves the same, so learning one teaches all of them.
+- Files: `src/ui/list_rows.rs` (extend: sections, dropdown cells, inline edit), then one PR per list owner. Size: **L**
+
+**237. Rows are things you can click, not text to read.** In every row, the name is a click target (select or open), a value is a click target
+(edit it in place: a number drags, a choice opens its dropdown, a colour opens the swatches), and a row's ▸ opens its children. Clicking the text of
+a row never does nothing.
+- Files: `src/ui/list_rows.rs` (cell kinds: `Text`, `Number`, `Choice`, `Color`, `Toggle`), the lists in 236. Size: **M**
+
+**238. Proper dropdowns everywhere a value is a choice.** A choice shows as a pill with its current value and a ▾ (the whole pill is the click target),
+opening a list with icons and a search box past 8 options. Today several choices are menus of checkmarks or rows of radio buttons.
+- Files: new `src/ui/dropdown.rs` (one widget over `egui::Popup`), `src/ui/inspector.rs` (10 combo boxes), `src/ui/export_ui.rs`, `src/ui/mixer_ui.rs`, `src/ui/subtitles_ui.rs`, `src/ui/preview.rs` (quality, background). Size: **M**
+
+**239. Group long lists into sections with headers.** A list over 12 rows is split into named sections (Video / Audio / Effects in a property list;
+Today / Yesterday in History; Running / Queued / Done in Activity), each collapsible, with a count on the right.
+- Files: `src/ui/list_rows.rs` (`section` row kind), the lists in 236. Size: **S**
+
+**240. Icons in the first column.** Every list row starts with a 20 pt icon for its kind (the colour icons from 213), so a list is scanned by shape
+before words.
+- Files: `src/ui/list_rows.rs`, `src/ui/file_icons.rs`. Size: **S**
+
+**241. Row height and spacing from one place.** 28 pt rows at Normal, 32 at Large, 8 pt between sections, the same indent per nesting level.
+- Files: `src/theme.rs` (`Sizes`), `src/ui/list_rows.rs`. Size: **S**
+
+**242. Hover shows the row's actions, right-click shows the rest.** At most two icon buttons appear on the hovered row's right end (Delete, ⋯); every
+other verb is in the row's right-click. No row ever shows a strip of buttons at rest.
+- Files: `src/ui/list_rows.rs`. Size: **S**
+
+**243. Empty lists say what to do, with a button.** "No markers yet · [Add marker]", "No effects · [+ Add effect]". The same `empty(…)` helper everywhere.
+- Files: `src/ui/list_rows.rs`. Size: **S**
+
+**244. Keyboard in every list.** Up / Down move, Enter opens or edits, Space toggles, F2 renames, Delete deletes, Alt+Up / Down reorders (exists in the
+helper), type-ahead jumps to a row by its first letters.
+- Files: `src/ui/list_rows.rs`. Size: **S**
+
+**245. A list test.** For each list in 236, render it at 240 pt wide with long names and check nothing paints outside its rect and every value column
+lines up.
+- Files: `src/ui/list_rows.rs` tests, `src/ui/app/tests.rs`. Size: **S**
+
+## AC. Tracking, rebuilt around one button (changes 246-250)
+
+**246. Track from the Preview.** Select a clip, click "Track" (clip right-click, the radial Effects ring, or a target icon on the Preview's tool rail):
+a box appears around the middle of the picture. Drag it onto the thing to follow and press Enter or "Track ▶". The clip is the selected one, no
+picking step. Point vs area is decided by the box size (a small box tracks a point).
+- Why simpler: three decisions before anything happens become one drag.
+- Files: `src/ui/tracking_ui.rs`, `src/ui/preview.rs` (box handles; the old grab-the-centre bug fix stays), `src/ui/app/preview_pane.rs`. Size: **M**
+
+**247. Watch it track, fix it where it slips.** While tracking, the box follows the picture live and a progress bar sits under the Preview. When it's
+done the path shows as a dotted line over the frame with a dot per frame; drag a dot to fix a frame, and "Track from here" re-tracks onward from that
+frame.
+- Files: `src/ui/tracking_ui.rs`, `src/ui/preview.rs`, the tracking job glue. Size: **M**
+
+**248. Attach in one click.** When it's done the flyout shows "Attach: Title · Blur · Clip · Pin a shape". Title adds a text clip that follows the
+path; Blur adds a blur mask that follows it; Clip makes a chosen clip follow it. Each is one undo step.
+- Files: `src/ui/tracking_ui.rs`, `src/model` (path links exist), `src/ui/app/edit_ops.rs`. Size: **M**
+
+**249. Advanced settings stay, behind More.** The 3 sliders (search area, smoothing, confidence), the path list and "Use selected clip" pinning live in
+the flyout's More fold.
+- Files: `src/ui/tracking_ui.rs`. Size: **S**
+
+**250. A tracked path is visible on the timeline.** A clip that follows a path shows a small target badge; clicking it selects the path and shows it on
+the Preview.
+- Files: `src/ui/timeline/paint.rs`. Size: **S**
+
+## AD. Curves, rebuilt to be readable (changes 251-256)
+
+**251. One property at a time by default.** Curves opens on the property you last touched in the Inspector (or the first animated one), drawn large,
+with its name as a dropdown at the top (change 238) listing only animated properties first, then the rest under "Not animated". Showing several curves
+at once is a checkbox in ⋯.
+- Why simpler: today's left list of every property with swatches and checkboxes is the first thing you have to deal with.
+- Files: `src/ui/curves.rs` (2,189 lines: split into `property_picker`, `graph`, `key_toolbar`). Size: **M**
+
+**252. Easing presets as big buttons.** Select keys, then click one of six pictured buttons under the graph: Linear, Ease in, Ease out, Ease in-out,
+Bounce, Hold. Each button draws its curve shape. Today easing is in a right-click menu.
+- Files: `src/ui/curves.rs`, `src/model` (`Ease` exists). Size: **S**
+
+**253. Add, move and delete keys without memorising gestures.** A "+ Key at playhead" button, drag to move, Delete to delete; the graph shows a dot
+under the pointer where a double-click would add a key. Ctrl+click and band-select stay for experts; the cheat sheet lists them.
+- Files: `src/ui/curves.rs`, `src/ui/cheatsheet.rs`. Size: **S**
+
+**254. Values in units, with a readable grid.** The y axis reads in the property's own units (%, px, °, dB), the grid lines land on round numbers,
+the time axis matches the timeline's ruler, and the hovered key shows "0:12.04 · 120 %" in a small tag. "Set Value…" becomes typing into that tag.
+- Files: `src/ui/curves.rs`. Size: **S**
+
+**255. Fit the view automatically.** The graph frames the curve's keys with a margin when it opens and when keys change, like the timeline's auto-fit
+(change 3); `F` refits while the graph has focus (pane-scoped, so it doesn't clash with full screen, change 80); wheel zooms around the pointer (same as the timeline, change 1).
+- Files: `src/ui/curves.rs`. Size: **S**
+
+**256. Curves inside the Inspector.** Each animated property in the Inspector gets a small curve thumbnail on its row; clicking it expands an inline graph
+under the row (the same widget), so the Curves pane is only needed for big edits.
+- Files: `src/ui/inspector.rs`, `src/ui/curves.rs` (graph widget usable at any size). Size: **M**
+
+## AE. The Inspector, decluttered (changes 257-262)
+
+**257. Tabs for the big groups, sections inside.** The Inspector gets four icon tabs at the top, shown only when they apply: Video (Transform,
+Crop, Blend, Speed), Audio (Volume, Fades, Clean up), Color, Effects. Text, Shape, Mask and Path add their own tab when the clip has them.
+Inside a tab, sections as today. That replaces one long scroll of 20 section kinds.
+- Files: `src/ui/inspector.rs` (1170-1540), `src/ui/inspector_audio.rs`, `src/ui/inspector_text.rs`. Size: **M**
+
+**258. Every property is one aligned row.** [icon] [name] [value: drag or dropdown] [◆ keyframe] [↺ reset on hover]. Labels at one x, values at
+one x (the existing form rule), all on `ui::list_rows` (236). No row has more than one line.
+- Files: `src/ui/inspector.rs`, `src/ui/list_rows.rs`, `src/ui/mod.rs` (keyframe button). Size: **M**
+
+**259. Linked pairs become one row.** Scale X / Y, Position X / Y, Crop left / right / top / bottom and Fade in / out show as one row with two or four
+small fields and a 🔗 link; unlink to edit separately.
+- Files: `src/ui/inspector.rs`, `src/ui/inspector_audio.rs`. Size: **S**
+
+**260. The header says what you're editing, big.** A 48 pt header with the clip's colour icon, its name (click to rename), its colour swatch,
+enabled toggle, and one muted line "V1 · 0:12.04 · 0:41". With several clips: "3 clips" and the shared fields (change 95).
+- Files: `src/ui/inspector.rs`. Size: **S**
+
+**261. Only changed things stand out.** Values that differ from the default show in the accent colour with ↺ on hover; untouched sections show a
+faint "default" tag in their header, so a scan shows what was done to a clip.
+- Files: `src/ui/inspector.rs`. Size: **S**
+
+**262. "Add" is one button per tab.** Video tab: + Mask, + Crop. Effects tab: + Add effect (change 93). Audio tab: + Filter. Today add-buttons
+are scattered through sections.
+- Files: `src/ui/inspector.rs`, `src/ui/effects_ui.rs`, `src/ui/inspector_audio.rs`. Size: **S**
+
+### Before / after, part 4
+
+| | Before | After |
+|---|---|---|
+| Recording again | find Retake in the Voiceover pane; it deletes the last take | press Record again; takes stack; ◀ ▶ on the clip; ↺ restarts mid-take |
+| Opening a tool | open a pane, arrange it, close it | click its button; a flyout shows while you use it, then slides away |
+| Inspector with nothing selected | project settings form | hidden (Auto); Project Settings has its own flyout |
+| Side panels | docked tab groups | a vertical rail on the right, slide-in on click |
+| Library + Media Browser | two panes, small text buttons, left-aligned text that overflows | one Explorer: tree, address bar, right-aligned columns, big buttons, colour icons |
+| Colours on things | a label editor and named labels | 8 swatches in one click |
+| `M` | ruler marker or clip marker, depending on selection | always a ruler marker |
+| Palette search | subsequence over labels | keywords, menu path, one typo, settings, recent first; empty = the radial's tree |
+| Lists | 14 of them on the shared rows | all of them, clickable cells, real dropdowns, sections, icons |
+| Tracking | pick clip, place box, pick mode, tune sliders | select, drag the box, Track, Attach |
+| Curves | every property listed with checkboxes first | the property you were editing, big; easing as pictured buttons |
+| Inspector | one long scroll, 20 section kinds | 4 tabs, one aligned row per property |
+
+---
+
 ## Rollout in waves (quick wins first)
 
 Each wave is one or more PRs off `develop`, then brought onto `release/1.3.1` locally. Every PR: `cargo test`,
@@ -1499,6 +1905,26 @@ Owners: `assistant` (150, 151, 164-167), `panels` (168-173). Gate: every recorde
 Owner: `look`. Gate: contrast test, screenshots of every page in Aero, Aero Night and Flat viewed by eye; the perf gate in Full effects with
 the bubble and radial menu open; compatibility mode renders Flat.
 
+**Wave 14: part 4 quick wins (all S)**
+222, 224, 220, 221, 228, 234, 203, 197, 198, 199, 212, 214, 216, 217, 218, 219, 223, 225, 226, 227, 233, 235, 252, 253, 254, 259, 260, 261, 262,
+239, 240, 241, 242, 243, 244, 245, 249, 250, 206, 207, 208, 201.
+Owners: `timeline-ux` (222-227), `chrome` (203, 228, 233-235), `media` (212-219), `inspector` (252-262), `lists` (239-245).
+Change 222 (`M` always on the ruler) goes first: it is one function and removes the inconsistency Kash hit.
+
+**Wave 15: flyouts, takes and the rail**
+193 first (the helper), then 194, 196, 200, 202, 204, 205, and 195 (takes, the L) once 193 and 194 are in.
+Owners: `flyouts` (193, 200, 201), `record` (194-199), `chrome` (202-208). Gate: no docked panel's rect changes when the Inspector slides in or
+out (a layout test); a voice take, a restart and a second take over the same range leave exactly one active take and keep the others.
+
+**Wave 16: Explorer and lists**
+236 (helper first, then one PR per list), 237, 238, 209, 210, 211, 213, 215.
+Owners: `lists` (236-238), `media` (209-215). Gate: change 245's narrow-width test on every list; old layouts naming `MediaBrowser` open the Explorer.
+
+**Wave 17: search, menus, Tracking, Curves, Inspector**
+229, 230, 231, 232, 246, 247, 248, 251, 255, 256, 257, 258.
+Owners: `chrome` (229-232), `tracking` (246-248), `inspector` (251-258). Gate: the label lint and the duplicate-row test pass; scripts and keymaps
+that use old action ids still work (ids never change, only labels).
+
 ### Top 10 quick wins, part 2 and the radial menu
 
 1. Voiceover becomes one big Record button and a meter (122).
@@ -1524,6 +1950,19 @@ the bubble and radial menu open; compatibility mode renders Flat.
 8. Bigger default tracks (183) and clear on/off states (184).
 9. Effects: Full / Light / Flat switch, ready before Aero lands (191).
 10. Rate a result with 👍 / 👎 (164), the first step of training data.
+
+### Top 10 quick wins, part 4
+
+1. `M` always adds a marker on the ruler (222).
+2. Colours are one row of eight swatches on right-click (220, 221).
+3. Undo and Redo say what they'll undo (228).
+4. Project Settings gets its own flyout; the Inspector stops showing it (203).
+5. Count-in, pre-roll and the 4-second "Keep · Again" card after a take (197, 199).
+6. Media pane: Icons view, big Import / New folder buttons, Explorer right-click order, a status bar (212, 214, 216, 218).
+7. Badges become small icons with tooltips (219).
+8. Easing as six pictured buttons in Curves (252).
+9. Linked pairs as one Inspector row, and changed values highlighted (259, 261).
+10. Empty lists say what to do with a button, and hover shows at most two row actions (242, 243).
 
 ## What NOT to do
 
@@ -1554,14 +1993,21 @@ the bubble and radial menu open; compatibility mode renders Flat.
 - **Don't put vendor names in prompts, tool descriptions or skill text**, even with the desktop connection.
 - **Don't blur anything per frame while playing**, and never put glass behind the Preview picture or the timeline lanes.
 - **Don't switch existing users to Aero or Large.** New installs only; everyone else gets a one-time "Try the new look" toast.
+- **Don't throw a take away.** Recording again stacks a new take; deleting one is always the user's choice.
+- **Don't resize docked panels when the Inspector or a rail panel slides in.** They overlay; the layout stays put.
+- **Don't change action ids while renaming labels.** Rebinds, scripts, MCP `ui.action` calls and keymaps depend on them.
+- **Don't let a flyout trap the keyboard.** Esc closes it, and keys go back to the timeline as soon as it closes.
+- **Don't build a second list widget.** Extend `ui::list_rows`; every list goes through it.
 - **Don't move a panel's data or behaviour while slimming its view.** Core views change what is drawn first, never what a
   setting does or what the project stores (the simplify rule: opening a panel never changes data).
 
 ## Change count
 
-**192 numbered changes.**
+**262 numbered changes.**
 - Part 1 (60): A Timeline 1-22, B UI 23-38, C Layout 39-44, D Panels 45-50, E What's going on 51-60. Sizes: 43 S, 16 M, 1 L.
 - Part 2 (50): F Timeline 61-72, G Viewer 73-80, H Media 81-88, I Inspector 89-95, J Windows 96-100, K Pages 101-106, L Words 107-110.
 - Part 2, added on request (25): M Alt radial menu 111-120, N Panels that show only what you need 121-135.
 - Part 3 (57): O Assistant bubble 136-146, P Context as text 147-156, Q Desktop app over MCP 157-163, R Training data 164-167,
   S Project Data 168-173, T Activity 174-176, U Bigger and clearer 177-184, V Aero and glass 185-192.
+- Part 4 (70): W Flyouts and takes 193-201, X Inspector and rail 202-208, Y Explorer 209-219, Z Colours and markers 220-227,
+  AA Menus and search 228-235, AB Lists 236-245, AC Tracking 246-250, AD Curves 251-256, AE Inspector 257-262.
