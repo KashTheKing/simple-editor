@@ -222,6 +222,21 @@ impl App {
             ZoomIn => self.timeline.zoom_by(1.25, None),
             ZoomOut => self.timeline.zoom_by(0.8, None),
             ZoomFit => self.timeline.zoom_to_fit(self.project.view_len(), self.timeline.lanes_rect.width()),
+            ZoomToSelection => {
+                // the selected clips' span, else In→Out; with neither, the whole project
+                let span = self
+                    .project
+                    .all_clips()
+                    .filter(|(_, c)| self.selection.contains(&c.id))
+                    .fold(None, |acc: Option<(f64, f64)>, (_, c)| {
+                        Some(acc.map_or((c.start, c.end()), |(a, b)| (a.min(c.start), b.max(c.end()))))
+                    })
+                    .or_else(|| self.project.in_point.zip(self.project.out_point));
+                match span {
+                    Some((a, b)) => self.timeline.zoom_to_range(a, b),
+                    None => self.timeline.zoom_to_fit(self.project.view_len(), self.timeline.lanes_rect.width()),
+                }
+            }
             LinkToggle => {
                 if !self.selection.is_empty() {
                     self.push_undo();

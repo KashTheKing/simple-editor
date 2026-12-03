@@ -889,6 +889,10 @@ pub fn show(ui: &mut egui::Ui, state: &mut TimelineState, mut c: TimelineCtx<'_>
     // lanes background response first so clips (added later) win hit-testing
     let lanes_resp = ui.interact(lanes, id.with("lanes"), Sense::click_and_drag());
     let ruler_resp = ui.interact(ruler, id.with("ruler"), Sense::click_and_drag());
+    // ws:simplicity (change 8): double-click the ruler to fit the whole project
+    if ruler_resp.double_clicked() {
+        out.actions.push(crate::hotkeys::Action::ZoomFit);
+    }
     // playhead line: registered before the clips so egui's thin-widget tie-break lets the 6 px edge handles
     // beat the 8 px playhead, which still beats clip bodies
     let px = state.x_at(*c.playhead);

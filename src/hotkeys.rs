@@ -90,6 +90,8 @@ actions! {
     ZoomIn => "zoom_in", "Zoom In", sc(CTRL, Key::Equals);
     ZoomOut => "zoom_out", "Zoom Out", sc(CTRL, Key::Minus);
     ZoomFit => "zoom_fit", "Zoom to Fit", sc(SHIFT, Key::Z);
+    // ws:simplicity: Z frames the selection (or In→Out); again goes back. The Zoom tool gave up Z.
+    ZoomToSelection => "zoom_selection", "Zoom to Selection", sc(NONE, Key::Z);
     LinkToggle => "link", "Link / Unlink", sc(CTRL, Key::L);
     ToggleEnabled => "toggle_enabled", "Enable / Disable Clip", sc(SHIFT, Key::D);
     NudgeLeft => "nudge_left", "Nudge Left 1 Frame", sc(NONE, Key::Comma);
@@ -499,7 +501,7 @@ actions! {
     ToolSlide => "tool_slide", "Slide Tool", None;
     ToolPen => "tool_pen", "Pen Tool", sc(NONE, Key::P);
     ToolHand => "tool_hand", "Hand Tool", sc(NONE, Key::H);
-    ToolZoom => "tool_zoom", "Zoom Tool", sc(NONE, Key::Z);
+    ToolZoom => "tool_zoom", "Zoom Tool", None;
 }
 
 pub struct Hotkeys {
@@ -760,7 +762,7 @@ pub fn group(a: Action) -> &'static str {
         SelectEditPoint | CycleEditSide | TrimLeft1 | TrimRight1 | TrimLeft10 | TrimRight10 | ExtendEdit | TrimTop
         | TrimTail | SlipLeft | SlipRight | ToggleTrimView => "Trimming",
         LiftInOut | ExtractInOut | TrimToInOut | RippleDeleteInOut | CloseGapAtPlayhead | JoinThroughEdit
-        | SpliceInsert | OverwriteAtPlayhead | ZoomIn | ZoomOut | ZoomFit | ToggleSnap | ToggleOverview
+        | SpliceInsert | OverwriteAtPlayhead | ZoomIn | ZoomOut | ZoomFit | ZoomToSelection | ToggleSnap | ToggleOverview
         | WaveformsSimple | WaveformsDetailed
         | AddVideoTrack | AddAudioTrack | RenameTrack | ToggleTrackLock | ToggleTrackRipple | ToggleTrackMagnetic
         | OpenParentSequence | RenderSelection | BakeSelection | ShapesToHtml => "Timeline",

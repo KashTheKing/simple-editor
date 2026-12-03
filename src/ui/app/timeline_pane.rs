@@ -21,6 +21,7 @@ fn toolbar(
     pal: &crate::theme::Palette,
     snap: (bool, bool, bool, bool),
     zoom: &mut f32,
+    view: (f64, f64, f32),
     over: Option<f64>,
 ) -> Vec<Action> {
     let (snap, linked, gaps, follow) = snap;
@@ -59,16 +60,28 @@ fn toolbar(
             {
                 out.push(Action::ZoomFit);
             }
-            let zin = tip("Zoom In", Action::ZoomIn);
-            if icon_button(ui, pal, ui.id().with("tl_zin"), Glyph::Letter('+'), &zin, false).clicked() {
-                out.push(Action::ZoomIn);
-            }
-            ui.spacing_mut().slider_width = 110.0;
-            ui.add(egui::Slider::new(zoom, 0.5..=2000.0).logarithmic(true).show_value(false)).on_hover_text("Zoom");
-            let zout = tip("Zoom Out", Action::ZoomOut);
-            if icon_button(ui, pal, ui.id().with("tl_zout"), Glyph::Letter('−'), &zout, false).clicked() {
-                out.push(Action::ZoomOut);
-            }
+            // ---- ws:simplicity (change 6): what you are looking at, in plain time; click for spans.
+            // The slider and +/− went: the wheel zooms, Ctrl+= / Ctrl+- still do ----
+            let (a, b, lanes_w) = view;
+            let text = format!("{}–{}", crate::ui::duration_text(a), crate::ui::duration_text(b));
+            let mr = ui.menu_button(text, |ui| {
+                if menu::row(ui, None, "Fit", &menu::shortcut(Action::ZoomFit)).clicked() {
+                    out.push(Action::ZoomFit);
+                    ui.close();
+                }
+                if menu::row(ui, None, "Selection", &menu::shortcut(Action::ZoomToSelection)).clicked() {
+                    out.push(Action::ZoomToSelection);
+                    ui.close();
+                }
+                ui.separator();
+                for (label, secs) in [("5 seconds", 5.0f32), ("30 seconds", 30.0), ("2 minutes", 120.0), ("10 minutes", 600.0)] {
+                    if menu::row(ui, None, label, "").clicked() {
+                        *zoom = (lanes_w.max(100.0) / secs).clamp(0.5, 2000.0);
+                        ui.close();
+                    }
+                }
+            });
+            mr.response.on_hover_text("The time on screen. Click to show a set length; the mouse wheel zooms.");
             // ---- ws:max-duration: the content runs past the Max length ----
             if let Some(o) = over {
                 ui.add_space(6.0);
@@ -97,7 +110,9 @@ pub(super) fn draw(app: &mut App, ui: &mut egui::Ui) {
         let s = &app.settings;
         let over = app.project.over_by();
         let flags = (s.snap, s.linked_selection, s.auto_close_gaps, s.assistant_follow);
-        acts = toolbar(ui, &app.palette, flags, &mut zoom, over);
+        let (va, vb) = app.timeline.visible_span();
+        let view = (va, vb, app.timeline.lanes_rect.width());
+        acts = toolbar(ui, &app.palette, flags, &mut zoom, view, over);
     });
     app.pending_actions.extend(acts);
     if zoom != app.timeline.zoom {
@@ -349,7 +364,7 @@ mod tests {
                 ..Default::default()
             };
             let _ = ctx.run(input, |ctx| {
-                egui::CentralPanel::default().show(ctx, |ui| out = toolbar(ui, &pal, (true, true, false, true), &mut zoom, None));
+                egui::CentralPanel::default().show(ctx, |ui| out = toolbar(ui, &pal, (true, true, false, true), &mut zoom, (0.0, 20.0, 600.0), None));
             });
             out
         };

@@ -1057,18 +1057,18 @@ const fn pt(id: &'static str, name: &'static str, glyph: Glyph, tool: Option<Too
 /// still works from its key and its other home - Text / Draw / Shapes / Mask / Crop are the Preview's
 /// tool rail, Rate Stretch (R), Track Select, Marker (Shift+M), Spacer and Pen (P) keep their keys and
 /// `Action`s - and an id from older settings (`Settings.hidden_tools`) is simply never matched.
+///
+/// ws:simplicity (change 20): Select and Razor cover most cutting, so they are the two always shown;
+/// the six trim and view tools share one "more tools" slot (same keys as before: Rolling N, Slip Y,
+/// Hand H), which shows whichever of them was used last.
 pub(crate) const PANEL: &[&[PanelTool]] = &[
     &[pt("select", "Selection", Glyph::Cursor, Some(Tool::Select), Some(Action::ToolSelect))],
+    &[pt("razor", "Razor", Glyph::Razor, Some(Tool::Cut), Some(Action::ToolCut))],
     &[
         pt("ripple", "Ripple Edit", Glyph::Jump(Dir::Right), Some(Tool::Ripple), Some(Action::ToolRipple)),
         pt("rolling", "Rolling Edit", Glyph::RollCursor, Some(Tool::Rolling), Some(Action::ToolRolling)),
-    ],
-    &[
         pt("slip", "Slip", Glyph::SlipCursor, Some(Tool::Slip), Some(Action::ToolSlip)),
         pt("slide", "Slide", Glyph::Transition, Some(Tool::Slide), Some(Action::ToolSlide)),
-    ],
-    &[pt("razor", "Razor", Glyph::Razor, Some(Tool::Cut), Some(Action::ToolCut))],
-    &[
         pt("hand", "Hand", Glyph::Maximize, Some(Tool::Hand), Some(Action::ToolHand)),
         pt("zoom", "Zoom", Glyph::Zoom, Some(Tool::Zoom), Some(Action::ToolZoom)),
     ],
@@ -2154,7 +2154,7 @@ mod tests {
         let ids: Vec<Vec<&str>> = PANEL.iter().map(|g| g.iter().map(|t| t.id).collect()).collect();
         assert_eq!(
             ids,
-            vec![vec!["select"], vec!["ripple", "rolling"], vec!["slip", "slide"], vec!["razor"], vec!["hand", "zoom"]],
+            vec![vec!["select"], vec!["razor"], vec!["ripple", "rolling", "slip", "slide", "hand", "zoom"]],
         );
         for t in [Tool::Select, Tool::Ripple, Tool::Rolling, Tool::Slip, Tool::Slide, Tool::Cut, Tool::Hand, Tool::Zoom] {
             let hit = PANEL.iter().flat_map(|g| g.iter()).filter(|e| panel_active(e, t, false)).count();
@@ -2201,9 +2201,9 @@ mod tests {
         for gi in 0..PANEL.len() {
             h.slot(gi);
         }
-        let hand = h.slot(4);
-        h.click(hand);
-        assert_eq!(h.tool, Tool::Hand, "the Hand/Zoom slot shows Hand while Zoom is hidden");
+        let more = h.slot(2);
+        h.click(more);
+        assert_eq!(h.tool, Tool::Ripple, "the more-tools slot still works while Zoom is hidden");
         let (mut tool, mut crop) = (Tool::Pen, false);
         ensure_tool(&mut tool, &mut crop, &s.hidden_tools, false);
         assert_eq!(tool, Tool::Pen, "a hidden id with no slot never kicks its tool off");
@@ -2225,12 +2225,12 @@ mod tests {
 
         // live: pick Rolling from the ripple group's right-click flyout, then hide it from the same menu
         let mut h = PanelHarness::new(&[]);
-        let slot = h.slot(1);
+        let slot = h.slot(2);
         h.button(slot, egui::PointerButton::Secondary, 0.0);
         let row = h.text("Rolling Edit").expect("right-click opens the group");
         h.click(row);
         assert_eq!(h.tool, Tool::Rolling);
-        h.button(h.slot(1), egui::PointerButton::Secondary, 0.0);
+        h.button(h.slot(2), egui::PointerButton::Secondary, 0.0);
         let hide = h.text("Hide Rolling Edit").expect("the group menu offers Hide");
         h.click(hide);
         assert!(h.hidden.contains(&"rolling".to_string()));
@@ -2252,7 +2252,7 @@ mod tests {
     #[test]
     fn panel_click_and_long_press() {
         let mut h = PanelHarness::new(&[]);
-        h.click(h.slot(3));
+        h.click(h.slot(1));
         assert_eq!(h.tool, Tool::Cut, "Razor slot");
         let slot = h.slot(2);
         h.button(slot, egui::PointerButton::Primary, 0.6);
@@ -2263,11 +2263,12 @@ mod tests {
         h.frame(vec![]);
         assert!(h.text("Slide").is_none(), "the flyout closed");
         // a hidden group member leaves the flyout; hiding every member drops the slot
-        let mut h = PanelHarness::new(&["hand", "zoom"]);
-        assert!(h.ctx.read_response(egui::Id::new(("tools-panel", 4))).is_none(), "Hand/Zoom slot gone");
+        let all = ["ripple", "rolling", "slip", "slide", "hand", "zoom"];
+        let mut h = PanelHarness::new(&all);
+        assert!(h.ctx.read_response(egui::Id::new(("tools-panel", 2))).is_none(), "more-tools slot gone");
         h.hidden.clear();
         h.frame(vec![]);
-        assert!(h.ctx.read_response(egui::Id::new(("tools-panel", 4))).is_some(), "Reset brings it back");
+        assert!(h.ctx.read_response(egui::Id::new(("tools-panel", 2))).is_some(), "Reset brings it back");
     }
 
     /// Text on every accent fill reads at WCAG AA (4.5:1): the default accent and a few user ones, the
