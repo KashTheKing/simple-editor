@@ -46,6 +46,12 @@ fn toolbar(
         if icon_button(ui, pal, ui.id().with("tl_assistant"), Glyph::Assistant, &ftip, follow).clicked() {
             out.push(Action::ToggleAssistantFollow);
         }
+        // ws:simplicity (change 223): a flag adds a marker at the playhead, the same as M
+        ui.add_space(6.0);
+        let mtip = tip("Add Marker", Action::AddMarker);
+        if icon_button(ui, pal, ui.id().with("tl_marker"), Glyph::Flag, &mtip, false).clicked() {
+            out.push(Action::AddMarker);
+        }
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             ui.add_space(4.0);
             if icon_button(

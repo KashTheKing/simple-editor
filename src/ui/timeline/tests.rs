@@ -1637,7 +1637,7 @@ fn transform_menu_bulk_stretches_selection_with_one_undo() {
 fn headless_video_track_v_toggle_flips_muted() {
     let mut h = Harness::new();
     let lanes = h.state.lanes_rect;
-    // V1 header row: the eye is the right-most button (18 wide, 4 in)
+    // V1 header row: the eye is the right-most button (24 wide, 4 in)
     let vb = pos2(lanes.left() - 13.0, lanes.top() + h.project.tracks[0].height * 0.5);
     assert!(!h.project.tracks[0].muted);
     h.press(vb);
