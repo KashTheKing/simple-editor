@@ -236,6 +236,8 @@ pub struct Settings {
     pub inspector_auto: bool,
     /// ws:simplicity (change 51): the status line along the bottom of the window.
     pub status_bar: bool,
+    /// ws:simplicity (change 119): hold Alt alone to open the radial menu at the pointer.
+    pub radial_menu: bool,
     /// Linked Selection (the timeline toolbar's chain): a click selects the clip's whole link group (its
     /// audio with its video). Off, a click selects just that clip; Alt+click inverts either way.
     pub linked_selection: bool,
@@ -964,6 +966,7 @@ impl Default for Settings {
             timeline_wheel_zoom: true,
             inspector_auto: true,
             status_bar: true,
+            radial_menu: true,
             auto_close_gaps: false,
             show_library: true,
             show_inspector: true,

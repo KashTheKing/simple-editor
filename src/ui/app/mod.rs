@@ -449,6 +449,8 @@ pub struct App {
     /// winpos's window-rect debounce: (drag/move started at, the rect it saw) while unsettled, `None`
     /// once saved. Owned here so `whatsnew::tick` can thread it into `winpos::tick` every frame.
     pub(crate) winpos_pending: Option<(Instant, [i32; 4])>,
+    /// ws:simplicity: the hold-Alt radial menu
+    pub(crate) radial: crate::ui::radial::RadialState,
     // ---- ws:forgiveness ----
     // deviation: unlike Settings/Project, this struct had no pre-seeded per-workstream marker section
     // (only ws:registries-schema-hooks/ws:size-diet above) - adding one here, following the same
@@ -1189,6 +1191,7 @@ impl App {
             alt_render: monitor::AltRenderState::default(),
             whatsnew_open: false,
             winpos_pending: None,
+            radial: Default::default(),
             // ---- ws:forgiveness ----
             confirm_active: Vec::new(),
             pending_close: false,
@@ -1857,6 +1860,10 @@ impl eframe::App for App {
         let mut actions = self.hotkeys.poll(ctx);
         if !ctx.wants_keyboard_input() && ctx.input_mut(|i| i.consume_key(egui::Modifiers::CTRL, egui::Key::Y)) {
             actions.push(Action::Redo);
+        }
+        // ---- ws:simplicity (change 111): hold Alt alone for the radial menu ----
+        if let Some(a) = crate::ui::radial::tick(ctx, &mut self.radial, &self.palette, self.settings.radial_menu) {
+            actions.push(a);
         }
         if self.fullscreen && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
             actions.push(Action::Fullscreen);

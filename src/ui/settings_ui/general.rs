@@ -177,6 +177,10 @@ pub(super) fn general(ui: &mut egui::Ui, state: &mut SettingsUi, s: &mut Setting
         .checkbox(&mut s.status_bar, "Status line")
         .on_hover_text("A row along the bottom: what is selected, the tool, snapping and playback")
         .changed();
+    changed |= ui
+        .checkbox(&mut s.radial_menu, "Hold Alt for the radial menu")
+        .on_hover_text("Hold Alt on its own: a ring of Select, Playback, Media, Effects, Edit and Panels opens at the pointer. Let go over an item to run it.")
+        .changed();
     let mut detailed = s.timeline_waveform == "detailed";
     if ui
         .checkbox(&mut detailed, "Detailed waveforms in the timeline")

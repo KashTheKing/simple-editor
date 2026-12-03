@@ -98,6 +98,7 @@ pub mod html_ui;
 pub mod template_ui; // ws:animator-templates
 pub mod status_bar; // ws:simplicity: the bottom status line
 pub mod color_icons; // ws:simplicity: full-colour file icons
+pub mod radial; // ws:simplicity: hold Alt for the radial menu
 pub mod list_rows; // the shared table rows (thread viewers and the browser layer's tab rows)
 pub mod thread_ui;
 pub mod timecode_links; // ws:zones-markers: timecodes in text as playhead links
