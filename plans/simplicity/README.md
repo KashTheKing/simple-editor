@@ -167,8 +167,8 @@ sets In/Out instead of box-selecting, and the range shades across every track.
 ### Simpler trimming, moving and cutting
 
 **14. Remove click-to-split on a clip's bottom strip.** `Zone::BodyBottom => SplitAt` cuts a clip when you
-click its lower part, a classic "where did that cut come from?" accident. Cutting stays on `C`/Razor, `Ctrl+K`/`S`
-split at the playhead, and the right-click menu. Keep the row behind a setting (Settings ▸ Timeline ▸ "Click a
+click its lower part, a classic "where did that cut come from?" accident. Cutting stays on `C` (Razor), `Ctrl+B`
+(Split at Playhead), and the right-click menu. Keep the row behind a setting (Settings ▸ Timeline ▸ "Click a
 clip's bottom edge to split", off) instead of deleting it.
 - Why simpler: a click selects, always. Nothing destructive hides behind a hover zone.
 - Files: `src/ui/timeline/arm.rs` (BodyBottom row + test), `src/ui/timeline/mod.rs` (hairline paint), `src/settings.rs`.
@@ -553,6 +553,491 @@ a range is set, in the Timeline tab itself (sequence tabs already live there).
 
 ---
 
+---
+
+# Part 2: fifty more (changes 61-110)
+
+_Added 2026-12-03 after the first 60 were approved. Same rules, same grounding: every change names the code it
+touches as it stands on `develop`. Part 2 goes past the timeline and the panel count into the places a first-timer
+hits next: the viewer, the Library and import, the Inspector, the 44 floating windows, the Export, Color and Audio
+pages, and the words and first-run path._
+
+### More inventory, found while writing part 2
+
+| Thing | Count | Where |
+|---|---|---|
+| Floating windows (`egui::Window::new`) | **44** call sites, about 30 distinct titles (Speed / Retime, Paste Attributes, Find, Go to, Set Keyframe, Set Value, Set Text Style, Import Report, Import URL, Tone Generator, Compress, Convert To…, Burn to Disc, Template Builder, What's New, Welcome…) | `src/ui/**` |
+| Window drawers in the registry | 16 | `app/mod.rs:2462` `WINDOW_DRAWERS` |
+| Viewer transport (edit mode) | previous / next cut, back 10 s, frame steps, play, forward 10 s, loop, reverse, speed, full screen, Mark In, Mark Out, Add Marker, typed timecode, Zoom ▾ = **about 15 controls** | `ui/media_bar.rs`, `ui/preview.rs:560-700` |
+| Viewer right-click checks | 14 (Crop Handles, quality Auto/25/50/100 %, Proxies, Movie Mode (pre-render), Audio Only, Guides, grid sizes, safe zones, background, Snap to Canvas) | `ui/preview.rs:1170-1320` |
+| Library right-click rows | 64 menu rows across the asset, sequence, empty-area, filter and view menus | `ui/library.rs` |
+| Library header | search · Filter ▾ · View ▾ · Import-folder icon · + Import | `ui/library.rs:1705-1745` |
+| Inspector widgets | 27 buttons, 17 sliders / drag values, 10 combo boxes, 5 checkboxes in `inspector.rs` alone | `ui/inspector.rs` |
+| Export pane | 13 checkboxes, 6 sliders, platform tiles, an Advanced section | `ui/export_ui.rs` (2,163 lines) |
+| Settings ▸ General | 15 checkboxes, 26 buttons | `ui/settings_ui/general.rs` |
+| Labels with a bracketed aside | "Movie Mode (pre-render)", "Render Selection (pre-render)", "Render in Place (bake to new asset)", "Blur (censor)", "Mute (censor)", "Slow motion (every frame)", "Cut Tool (Razor)", "Mask Tool (repeat to cycle shape)", "Remove unused (N)" | `hotkeys.rs`, `timeline/menus.rs`, `preview.rs`, `library.rs` |
+| Delete keys | `Delete` = "Delete and Close Gap" (ripple), `Backspace` = "Delete and Leave Gap" | `hotkeys.rs:79-81` |
+
+---
+
+## F. Timeline, second pass (changes 61-72)
+
+**61. Delete follows the track's gap setting.** Today plain `Delete` ripples on every track (`RippleDelete`,
+"Delete and Close Gap") and `Backspace` leaves a gap. With change 18 in place, `Delete` closes the gap only on tracks
+set to close gaps automatically (V1 by default) and leaves it everywhere else. `Backspace` keeps "leave gap", and
+Ripple Delete stays in the menu and on `Shift+Delete`.
+- Why simpler: deleting a B-roll shot never slides the music under it, which is the CapCut desync goals.md names.
+- Files: `src/hotkeys.rs` (labels and the `Shift+Delete` row), `src/ui/app/edit_ops.rs`, `src/ui/app/trim_actions.rs`, `src/model/ops/tracks.rs`, `src/ui/cheatsheet.rs`.
+- Size: **M**
+
+**62. Trim to the playhead is on the toolbar's right-click and in the clip menu.** `Q` / `W` (Trim Start / End to
+Playhead) already exist and are the fastest way to trim, but nothing on screen mentions them. Add both to the clip
+right-click's first level (replacing Disable, which moves to More) and to the hints in change 34.
+- Files: `src/ui/timeline/menus.rs`, `src/ui/onboarding.rs`. Size: **S**
+
+**63. Drop from the Media pane lands where the ghost says, and the ghost says how.** While dragging a clip over the
+lanes, the ghost carries a word: "Insert" (pushes clips right), "Overwrite" or "New track". It reads `arm`'s Drop rows
+(`DropSplice` / `DropOverwrite` / `DropPlaceOnTop` / `DropDefault`). Default (no modifier) = Overwrite on the track under
+the cursor, or a new track past the last one, never a surprise insert.
+- Why simpler: the four drop rules become visible instead of memorised.
+- Files: `src/ui/timeline/mod.rs` (dnd ghost, about 2090-2200), `src/ui/timeline/arm.rs` (Drop rows' `describe()`), `src/ui/timeline/gallery_drop.rs`.
+- Size: **S**
+
+**64. "Add to timeline" from the Media pane without dragging.** `Enter` or a double-click on a library item appends it at
+the playhead on the first free track (`AppendAtEnd` and `OverwriteAtPlayhead` exist; pick one default and name it
+"Add to Timeline"). The item's right-click leads with it.
+- Why simpler: drag-and-drop is hard on a trackpad; one key is not.
+- Files: `src/ui/library.rs` (item menu `asset_menu` 3147, double-click 3066), `src/hotkeys.rs`, `src/ui/app/library_pane.rs`.
+- Size: **S**
+
+**65. One `+ Add track` row under the last track.** A thin row under the lanes with "+ Video" and "+ Audio". Today a
+track is added from a header right-click or by dragging past the last row (both stay).
+- Files: `src/ui/timeline/mod.rs`, `src/ui/timeline/header.rs`. Size: **S**
+
+**66. Volume lines and fade handles appear on hover or selection only.** Today every audio clip paints its volume line
+and fade handles all the time. Show them on the hovered clip and the selected clips; draw the rest flat.
+- Why simpler: less to look at, fewer things to grab by accident while moving a clip.
+- Files: `src/ui/timeline/paint.rs`, `src/ui/timeline/mod.rs` (1190-1200, 1410-1420). Size: **S**
+
+**67. Keyframe diamonds on the timeline only for the selected clip.** Same rule as 66. The inline keyframe graph
+(clip menu ▸ Inline Keyframe Graph) stays opt-in.
+- Files: `src/ui/timeline/paint.rs`. Size: **S**
+
+**68. Track height presets: Small, Medium, Large.** Right-click the header column's empty area for the three sizes for
+every track at once, plus "Fit tracks" (change 4). Alt+wheel per track stays.
+- Files: `src/ui/timeline/header.rs`, `src/ui/timeline/mod.rs`. Size: **S**
+
+**69. Clip names always readable.** Draw the name in a small pill at the clip's left edge, and keep it pinned to the
+view's left edge when the clip starts off-screen (a "sticky" label). Drop the name before the thumbnails when space is
+short, never the other way round.
+- Files: `src/ui/timeline/paint.rs` (974+ sub-pixel rules). Size: **S**
+
+**70. Markers you can hit.** Ruler markers get a 12 px wide hit area (they are hairlines today), the colour of their label,
+and their name on hover. `M` adds one (exists); double-click a marker to rename it in place instead of a menu.
+- Files: `src/ui/timeline/mod.rs` (marker paint and hit test), `src/ui/timeline/marker_range.rs`. Size: **S**
+
+**71. Transitions from the seam.** Hovering the cut between two touching clips shows a small `+` on the seam: click it to add
+the default transition (the `AddTransition` action), drag its edge to set the length. The Gallery stays for picking a type.
+- Why simpler: the most common transition (a short dissolve) takes one click where it happens.
+- Files: `src/ui/timeline/mod.rs` (Seam zone), `src/ui/timeline/paint.rs`, `src/ui/app/trim_actions.rs`. Size: **M**
+
+**72. View undo.** `Ctrl+Shift+Z` is redo, so give view changes their own small stack: the span readout from change 6
+gets "Previous view" (and `Z` toggles back, change 5). Zoom and scroll never go on the edit undo stack.
+- Files: `src/ui/timeline/mod.rs` (`TimelineState`: `view_back`), `src/ui/app/timeline_pane.rs`. Size: **S**
+
+## G. Viewer and playback (changes 73-80)
+
+**73. A shorter transport.** Keep: typed timecode, previous cut, play, next cut, Zoom ▾, full screen. Frame steps,
+back / forward 10 s, loop, reverse, speed, Mark In, Mark Out and Add Marker move to the transport's right-click (their keys
+stay: `←`/`→`, `I`, `O`, `M`, `J`/`K`/`L`). About 15 controls become 6.
+- Why simpler: the play button is the obvious thing; everything else is a key the hints teach.
+- Files: `src/ui/media_bar.rs` (`Bar.edit` extras), `src/ui/preview.rs` (transport tests 2373, 2978). Size: **S**
+
+**74. Preview quality says "Auto" and stays there.** The viewer's right-click has Auto, 25 %, 50 %, 100 % checks today. Keep
+them under a "Playback quality ▸" submenu, and when playback drops frames, the health chip (change 75) offers "Lower
+quality" instead of the user having to find it.
+- Files: `src/ui/preview.rs` (1195-1205), `src/ui/health_chip.rs`. Size: **S**
+
+**75. The health chip explains itself and offers one fix.** Today Amber reads "Choppy" and opens Performance. Make the chip
+say why in one or two words ("Choppy · 4K source") and offer the single best fix as a button: Use proxies, Lower quality,
+or Pre-render this part. The Performance pane stays behind "Details".
+- Why simpler: the user gets the fix, not a dashboard.
+- Files: `src/ui/health_chip.rs`, `src/ui/app/health_ctl.rs`, `src/ui/app/footage_ctl.rs` (`offer_proxies`). Size: **M**
+
+**76. Rename "Movie Mode (pre-render)" to "Pre-render"** with the explanation in its tooltip, and make it a plain check in the
+viewer's right-click and in the Playback menu. Same sweep in change 107.
+- Files: `src/ui/preview.rs:1209`, `src/hotkeys.rs` (`MovieMode` label). Size: **S**
+
+**77. Viewer right-click: 8 rows.** Over a clip: Fit, Fill, Reset transform, Crop. Always: Playback quality ▸, Proxies,
+Guides ▸ (grid, safe zones, social guides together), More ▸ (Audio Only, Background ▸, Snap to Canvas, Pre-render).
+- Files: `src/ui/preview.rs` (1170-1320). Size: **S**
+
+**78. Click the viewer to select what you clicked.** A click on the picture selects the top clip under the pointer and its
+handles show; a click on empty canvas deselects. Today the handles appear for the selected clip, but picking a clip still
+needs the timeline.
+- Why simpler: "move this title" starts on the title.
+- Files: `src/ui/preview.rs` (canvas hit test), `src/ui/app/preview_pane.rs`. Size: **M**
+
+**79. Space always plays the Program unless you clicked the Source.** One rule, shown by an accent outline around the monitor
+that owns Space/JKL. Today the focus owner is invisible (the simplify plan fixed the hidden-Source case; this makes it visible).
+- Files: `src/ui/app/preview_pane.rs`, `src/ui/app/source_pane.rs`, `src/ui/preview.rs`. Size: **S**
+
+**80. Full screen is one key and Esc.** `F` (or the transport button) enters full screen; Esc always leaves. The auto-hiding
+transport (`ui/autohide.rs`) stays.
+- Files: `src/hotkeys.rs`, `src/ui/app/preview_pane.rs`. Size: **S** (check `F` is free first: `reserved_chords_are_free`)
+
+## H. Media and import (changes 81-88)
+
+**81. Drop anywhere imports.** Files dropped on any pane (not just the Library or the lanes) import into the Media pane and, if
+the timeline is empty, onto the timeline too. A drop on the Preview of an empty project does the same.
+- Why simpler: the first action of every project works wherever the user lets go.
+- Files: `src/ui/app/drops.rs`, `src/ui/app/folder_import.rs`. Size: **S**
+
+**82. First import sets the project format, quietly.** When the timeline is empty and the first clip's size or frame rate
+differs from the project, match it and say so in a toast with Undo ("Project set to 1080p 30 fps to match Interview_A · Undo").
+Today "Resize Media?" is a window.
+- Files: `src/ui/app/drops.rs`, `src/ui/app/project_match.rs`, the "Resize Media?" window's caller. Size: **S**
+
+**83. The Import Report opens only when something went wrong.** A clean import shows a toast ("Imported 12 files"); a partial
+one shows a toast with "See report". The report window (`ui/import_ui.rs`) stays for problems.
+- Files: `src/ui/import_ui.rs`, `src/ui/app/io_ctl.rs`. Size: **S**
+
+**84. Media header: search · Import, and nothing else visible.** Filter ▾ and View ▾ fold into one "⋯" menu next to search
+(the filter chips stay, so a filtered list still says so). The separate Import-folder icon becomes a row in Import's arrow.
+- Files: `src/ui/library.rs` (`header` 1705-1745). Size: **S**
+
+**85. Library list by default, with three columns.** Name, Duration, Type. Grid stays one click away in ⋯. Today the default
+view and the column set depend on settings migrations; pin a sane default for new users.
+- Files: `src/ui/library.rs` (`view_menu`), `src/settings.rs`. Size: **S**
+
+**86. Automatic bins on first import: Video, Audio, Images.** Only when the user hasn't made a folder yet, and only as Smart
+Bins (filters, not moves), so nothing on disk or in the project tree changes. They vanish once the user makes a folder.
+- Files: `src/ui/library.rs` (Smart Bins exist), `src/ui/app/media_sync.rs`. Size: **M**
+
+**87. Library right-click: 8 rows first.** Item: Add to Timeline, Open in Preview, Rename, Reveal in Explorer, Replace, Label ▸,
+Delete, More ▸. Empty area: Import…, New Folder, New Sequence, More ▸. Today 64 rows spread over the menus.
+- Files: `src/ui/library.rs` (`asset_menu`, `sequence_menu`, `empty_menu`). Size: **S**
+
+**88. Proxies decide themselves.** "Auto" builds proxies only for media the machine can't play smoothly (the footage probe already
+knows camera, bit depth and size, `media::footage`), and says so once per project in a toast. The proxy badge stays in the
+Library row; the "make proxies?" prompt goes.
+- Files: `src/ui/app/footage_ctl.rs` (`offer_proxies`), `src/media/footage.rs` (read only), `src/settings.rs`. Size: **M**
+
+## I. Inspector and effects (changes 89-95)
+
+**89. Every number drags.** Every numeric field in the Inspector is a drag value (drag left/right to change, click to type,
+double-click to reset). Most are already `DragValue`; make the rest match and add the double-click reset.
+- Files: `src/ui/inspector.rs`, `src/ui/inspector_audio.rs`, `src/ui/inspector_text.rs`, `src/ui/mod.rs` (shared field helper). Size: **S**
+
+**90. Reset per section, not per field.** A small ↺ on each section header resets that section (one undo step). Changed fields
+show their value in the accent colour so you can see what differs from the default.
+- Files: `src/ui/inspector.rs` (`fold`, `section` 170+). Size: **S**
+
+**91. One keyframe control, one rule.** Each property has one ◆: click = add or remove a key at the playhead; the ◆ is filled
+when on a key, hollow when the property is animated but not on a key, absent when not animated. Arrows to jump between keys
+appear only on animated properties. The "Set Keyframe" and "Set Value" windows become the ◆'s right-click.
+- Files: `src/ui/mod.rs` (keyframe button), `src/ui/inspector.rs`, the Set Keyframe / Set Value windows' callers. Size: **M**
+
+**92. Speed lives in the Inspector.** The "Speed / Retime" window (`Ctrl+R`) becomes the Inspector's Speed section, opened and
+scrolled to when `Ctrl+R` is pressed: a percentage, a duration, Reverse, Keep Pitch, and More ▸ for ramps and frame blending.
+- Files: `src/ui/retime.rs`, `src/ui/inspector.rs`, `src/ui/app/actions.rs` (`Retime`). Size: **M**
+
+**93. Effects: add by search in the Inspector.** The Inspector's Effects section ends with "+ Add effect" that opens a search
+popup over the Gallery's effect list (same data, `gallery.rs`). Dragging from the Gallery stays.
+- Why simpler: adding an effect never needs another pane.
+- Files: `src/ui/inspector.rs`, `src/ui/effects_ui.rs`, `src/ui/gallery_filter.rs`. Size: **M**
+
+**94. An applied effect row is: on/off, name, drag handle.** Already the rule from simplify wave 1; audit every effect row and the
+Mixer's filter rows for leftover inline buttons and move them to right-click, using `ui::list_rows`.
+- Files: `src/ui/effects_ui.rs`, `src/ui/mixer_ui.rs`, `src/ui/list_rows.rs`. Size: **S**
+
+**95. Multi-select edits the shared fields.** With several clips selected, the Inspector shows the fields they share; a change
+applies to each, one undo step; fields that differ show "—". Today it focuses one clip.
+- Files: `src/ui/inspector.rs`, `src/ui/app/edit_ops.rs`. Size: **L**
+
+## J. Windows and dialogs (changes 96-100)
+
+**96. Fewer floating windows: small tasks become popovers next to the button.** Go to (timecode), Set Value, Set Keyframe,
+Set Text Style, Find, Paste Attributes and Import URL open as anchored popovers (an `egui::Area` under the control that
+opened them), close on Esc or a click outside, and never stack. 7 windows stop being windows.
+- Why simpler: no window juggling; the answer appears where you asked.
+- Files: `src/ui/find_ui.rs`, `src/ui/paste_ui.rs`, the Go to / Set Value / Set Keyframe / Set Text Style call sites, `src/ui/menu.rs` (a shared `popover` helper). Size: **M**
+
+**97. Tools that make a file become a page row, not a window.** Compress, Convert To…, Burn to Disc and Tone Generator move into
+the Export page as rows under "More outputs ▸", with their current bodies. Their Actions keep opening them (now on the Export page).
+- Files: the four windows' drawers, `src/ui/export_ui.rs`, `src/ui/app/layout_ctl.rs`. Size: **M**
+
+**98. One window at a time, centred on what opened it.** When a second non-modal window opens, the first one minimises to a chip in
+the status line (change 51) instead of staying on top. Click the chip to bring it back.
+- Files: `src/ui/app/windows.rs`, `src/ui/status_bar.rs`. Size: **M**
+
+**99. What's New is a toast, not a window.** On the first start of a new version: "Updated to 1.4.0 · What's new". The window
+(`app/whatsnew.rs`) opens only from the toast or Help.
+- Files: `src/ui/app/whatsnew.rs`. Size: **S**
+
+**100. Every window has the same footer.** Primary button on the right, Cancel left of it, Esc = Cancel, Enter = primary. Audit the
+44 call sites against one `ui::dialog_footer` helper.
+- Files: `src/ui/mod.rs` (new helper), every `egui::Window::new` call site. Size: **M**
+
+## K. Export, Color and Audio pages (changes 101-106)
+
+**101. Export page: one decision, then Export.** The top of the Export pane is a single row of destination tiles (YouTube, TikTok,
+Instagram, File, Audio only) and one big Export button with the file name and size estimate under it. Format, quality, range,
+audio tracks and the 13 checkboxes move under one "Settings" fold, closed by default, which remembers it was opened.
+- Why simpler: most exports are "same as last time" or "for this site".
+- Files: `src/ui/export_ui.rs` (2,163 lines; split the body so the tile row and the fold are separate fns), `src/ui/app/quick_export.rs`. Size: **M**
+
+**102. Export range follows what the user did.** With In/Out set, Export offers "In→Out" first; with clips selected, "Selection"; else
+the whole edit. The choice is a three-way switch beside the button, not a field deep in settings.
+- Files: `src/ui/export_ui.rs`. Size: **S**
+
+**103. After export: Open, Show in folder, Export again.** The finished state of Export Progress shows those three buttons and the
+file size and length. Today the last file is shown; make it the end of the flow.
+- Files: `src/ui/app/render_pane.rs`. Size: **S**
+
+**104. Color page: one wheel set, one click to compare.** The Color Wheels panel shows Lift / Gamma / Gain only (Offset and the
+Primaries bars under More), and a "Before / After" toggle on the Preview's corner uses the existing wipe compare. Auto colour and
+Colour match are buttons at the top of the Inspector's Color section.
+- Files: `src/ui/color_ui.rs`, `src/ui/app/color_page.rs`, `src/ui/preview.rs` (wipe). Size: **M**
+
+**105. Audio page: the four controls a beginner needs at the top of the Inspector.** Volume, Fade in, Fade out, and one "Clean up"
+button that runs the one-click repair chain (exists from audio-dsp). Normalize, Match Loudness, Auto Duck, buses and filters sit
+below it in a "More" fold.
+- Files: `src/ui/inspector_audio.rs`, `src/ui/app/audio_actions.rs`. Size: **S**
+
+**106. Mixer strips start minimal.** Name, fader, meter, mute, solo. Pan shows on hover; routing, mono and filters are on the strip's
+right-click (the simplify rule), and a project with no buses shows one Master strip and "+ Add bus".
+- Files: `src/ui/mixer_ui.rs`. Size: **S**
+
+## L. Words, first run and consistency (changes 107-110)
+
+**107. Bracket-aside sweep.** Labels lose their bracketed asides; the aside goes in the tooltip: "Pre-render" (was Movie Mode (pre-render)),
+"Render Selection", "Render in Place", "Blur", "Mute" (in a Censor ▸ submenu), "Slow Motion", "Cut Tool", "Mask Tool", "Remove Unused" (the
+count moves into the tooltip), "Split at Playhead" stays. A test fails on any `Action` label or `menu::row` literal containing "(" that
+isn't a shortcut hint.
+- Files: `src/hotkeys.rs`, `src/ui/timeline/menus.rs`, `src/ui/preview.rs`, `src/ui/library.rs`, a new test in `src/ui/menu.rs`. Size: **S**
+
+**108. A sample project on the Home page.** One "Try a sample" card (built from the `--selftest` demo media generator, made on demand,
+never shipped as files) so a first-timer can try cutting before importing anything.
+- Files: `src/ui/home_page.rs`, `src/ui/app/home_ctl.rs`, `src/selftest.rs` (reuse its media builder). Size: **M**
+
+**109. The welcome window shrinks to the format picker.** The first-run window today has three cards (ffmpeg status, twelve keys, a
+starting format and an Explorer entry). Keep the format picker and the opt-in Explorer check; the keys move to the one-time hints (34)
+and F1's Basics tab (38); ffmpeg status shows only when ffmpeg is missing, as a status-line warning with a "Fix" button.
+- Files: `src/ui/onboarding.rs`, `src/ui/app/layout_ctl.rs`, `src/ui/status_bar.rs`. Size: **S**
+
+**110. One size scale for every control.** Icon buttons 24 × 22, text buttons 22 tall, menu rows 24, list rows 24, the status line 22.
+Collect the scattered constants into `theme.rs` (`Sizes`) so new panes inherit them, and raise anything smaller. Cozy/Sharp themes
+keep their own corner radius.
+- Files: `src/theme.rs`, `src/ui/tools.rs` (`icon_button`), `src/ui/menu.rs`, `src/ui/list_rows.rs`, `src/ui/titlebar.rs`. Size: **M**
+
+### Before / after, part 2
+
+| | Before | After |
+|---|---|---|
+| Viewer transport controls | about 15 | **6** |
+| Viewer right-click rows | 14 checks plus rows | **8** first level |
+| Library header controls | 5 | **3** (search, ⋯, Import) |
+| Library right-click first level | 64 rows across the menus | **8 + More** (item), **4 + More** (empty) |
+| Floating windows a user meets in normal editing | about 30 titles | **about 15** (7 become popovers, 4 move to the Export page, Speed / Retime to the Inspector, What's New to a toast, Import Report only on problems) |
+| Export decisions before the button | format, quality, range, 13 checks | **1** (destination), Settings folded |
+| First-run windows | Welcome (3 cards) + What's New | Welcome (format only) |
+
+---
+
+## M. The Alt radial menu (changes 111-120)
+
+_Kash's idea, 2026-12-03: hold Alt and a circular menu opens at the pointer, organised as a tree (Selection,
+Playback, Library / assets, Effects, Editing, Panels), so the thing you need is a flick away instead of a hunt
+through menus and panels._
+
+```
+                         Select
+                    ┌──────────────┐
+           Panels  ╱   Select All   ╲  Playback
+                  ╱  To End · Gap    ╲
+                 │        ●          │      ← the pointer, where Alt was held
+           Edit   ╲  (release here   ╱  Media
+                   ╲   = cancel)    ╱
+                    └──────────────┘
+                         Effects
+
+   Flick toward "Edit" ──► a second ring opens around it:
+        Split · Ripple Delete · Delete, Leave Gap · Trim Start to Playhead ·
+        Trim End to Playhead · Duplicate · Add Marker · Mark In / Out
+```
+
+**111. Hold Alt alone to open the radial menu at the pointer.** It opens after Alt has been held for 200 ms
+with no other key and no mouse button. Releasing Alt over a slice runs it; releasing in the centre, or pressing
+Esc, cancels. Any key or click during the hold makes it an ordinary Alt chord and the ring never appears, so
+`Alt+1..6`, `Alt+X`, `Alt+S`, Alt+drag (slip / roll), Alt+click (single clip of a linked pair) and Alt+wheel all
+keep working. A quick Alt tap does nothing (the custom title bar has no native menu for it to activate).
+- Why simpler: one key reaches 48 common verbs and every panel, right where you are looking, no menu bar trip.
+- Files: new `src/ui/radial.rs` (an `egui::Area` on the foreground layer, drawn only while open, so idle
+  repaint stays at 0), `src/ui/app/mod.rs` (raw-input hook: track Alt press time and "something else happened"),
+  `src/hotkeys.rs` (a `ShowRadial` Action for the palette and rebinding), `src/ui/app/tools_ui.rs` (its `ToolDef` row),
+  an `assert_no_idle_repaint_radial` test.
+- Size: **M**
+
+**112. Six fixed slices: Select, Playback, Media, Effects, Edit, Panels.** Always in the same place (Select at the
+top, then clockwise), so the hand learns directions and an expert can flick without reading. Each slice shows a
+plain label and its icon; the tooltip and the shortcut text sit under the hovered item.
+- Files: `src/ui/radial.rs`. Size: **S**
+
+**113. A tree: each slice opens a second ring of up to 8 items.** Hovering (or flicking toward) a slice for 150 ms
+opens its ring around it; moving back toward the centre goes up a level. Default rings:
+- **Select:** Select All, Deselect, Select to End, Select to Start, Clips Under Playhead, Same Label, Zoom to Selection, Select Gap.
+- **Playback:** Play / Pause, Play In→Out, Loop, Go to In, Go to Out, Previous Cut, Next Cut, Full Screen.
+- **Media:** Import, Add to Timeline, Record Voice, Record Screen, Replace Clip, Reveal in Media, Find, Proxies.
+- **Effects:** Add Effect (search), Add Transition, Speed, Text, Shape, Mask, Color ▸, Clean Up Audio.
+- **Edit:** Split, Ripple Delete, Delete and Leave Gap, Trim Start to Playhead, Trim End to Playhead, Duplicate, Add Marker, Mark In / Out.
+- **Panels:** the 8 common panels and More… (change 115).
+- Files: `src/ui/radial.rs`, a `RADIAL_DEFAULT` table of `Action`s. Size: **S**
+
+**114. Context fills, never moves.** Items that don't apply (Split with nothing under the playhead, Clean Up Audio on
+a video-only selection) are greyed in their slot, never removed, so positions never shift. The Edit ring acts on what
+is under the pointer when Alt was held (a clip, a gap, the ruler), the same target rule as the right-click menus.
+- Why simpler: muscle memory holds; goals.md forbids things that jump around.
+- Files: `src/ui/radial.rs`, `src/ui/menu.rs` (reuse the per-frame enabled snapshot). Size: **S**
+
+**115. The Panels slice opens panels as toggles.** Each panel item is highlighted while that panel is open and a
+second pick closes it (the panel-button rule, `titlebar::panel_toggle_button`). More… opens a third ring, or, past
+8 items, the searchable panel list from change 27 at the pointer. A panel opened this way arrives as a tab in the
+Media group (change 49), never as a new split.
+- Files: `src/ui/radial.rs`, `src/ui/app/menus.rs` (`toggle_action`), `src/ui/layout.rs` (`reveal`). Size: **S**
+
+**116. Flick mode for experts.** Holding Alt and moving the mouse past the ring's radius in one direction picks that
+slice without waiting for it to draw (a marking menu); a two-segment flick picks a second-ring item. The ring then
+flashes the picked item for 150 ms so the user sees what ran.
+- Files: `src/ui/radial.rs` (stroke recognition: two straight segments, angle bins of 45° / 60°). Size: **M**
+
+**117. Keys inside the ring.** While it is open, `1`-`6` pick a slice and `1`-`8` pick an item in the open ring, the
+arrow keys move between items, Enter runs. So the ring also works from a trackpad or without aiming.
+- Files: `src/ui/radial.rs`. Size: **S**
+
+**118. Make it yours.** Settings ▸ Shortcuts ▸ Radial menu shows the six slices and their rings as aligned rows
+(`ui::list_rows`, drag handles); drag any Action from the list beside it into a slot, rename the slice, or reset.
+Stored in `Settings.radial`; a `.sedit-radial` export sits next to keymap export. Luau scripts and plugins can be
+added to a slot like any Action (scripts already appear as palette rows).
+- Why simpler: power users shape it once, beginners never need to.
+- Files: `src/ui/settings_ui/hotkeys.rs`, `src/settings.rs` (`radial` field with `#[serde(default)]`), `src/ui/radial.rs`. Size: **M**
+
+**119. The trigger is a choice.** Settings ▸ Shortcuts ▸ "Open the radial menu with": Alt (default), middle-mouse hold,
+`Q` held (for left-hand-on-keyboard users; `Q` is Trim Start today, so this one is opt-in), or Off. The palette's
+"Radial Menu" row always works.
+- Files: `src/settings.rs`, `src/ui/app/mod.rs`, `src/ui/settings_ui/hotkeys.rs`. Size: **S**
+
+**120. Teach it once.** The first time Alt is held alone, the ring opens with a one-line chip under it: "Release on an
+item to run it". After the third use the chip is gone for good (`Settings.hints_seen`, change 34). F1's Basics tab
+gets a small diagram of the six slices.
+- Files: `src/ui/radial.rs`, `src/ui/onboarding.rs`, `src/ui/cheatsheet.rs`. Size: **S**
+
+## N. Panels that show only what you need (changes 121-135)
+
+_Also from Kash, 2026-12-03: Tracking, Markers, Planner, Moodboard, Voiceover and the audio panels have far too
+much going on, and only part of it is used at any one time. They must get simpler while every feature stays
+reachable._
+
+**121. The rule for every panel.** Each panel has a **core view**: the one to three things you do every time you
+open it, big and obvious. Everything else sits in one **More** fold at the bottom (or a ⋯ menu for verbs), closed by
+default, remembered per panel. Any control inside More can be right-clicked ▸ "Show in main view" to pin it into the
+core view for that user, and right-clicked again to send it back. Nothing reorders itself by usage; the user decides.
+This is not a global Simple/Pro switch: each panel keeps its own depth one click away.
+- Files: new `src/ui/core_view.rs` (`core(ui, …)` + `more(ui, id, …)` helpers and the pin list), `src/settings.rs`
+  (`pinned_controls: BTreeMap<String, Vec<String>>`, `#[serde(default)]`), then each panel below.
+- Size: **M**
+
+**122. Voiceover: one big Record button.** Core view: the Record / Stop button (the largest control in the pane), the
+live level meter beside it, and the current input's name as small text. Punch in at the playhead is on by default and
+moves to More (it's what users expect: the take lands where you are). Input, Channels (Mono / Stereo) and Retake go
+into More; Retake also appears as a button next to Record only right after a take. The takes list collapses to one line
+"3 takes ▸" that expands in place.
+- Why simpler: today's input, channels, punch-in, Record / Stop, Retake and takes become one button and a meter.
+- Files: `src/ui/voiceover_ui.rs` (220 lines), `src/ui/app/voiceover_pane.rs`, `src/settings.rs` (punch-in default). Size: **S**
+
+**123. Screen Recording: pick what, then Record.** Core view: a source picker (Screen / Window / App / Area) with its live
+preview, a microphone on/off toggle, and Record. The 7 checkboxes, 7 sliders and audio-track list (Mix / System / Mic / App
+tracks, Hide on Record, preview toggle, frame rate, quality) go into More with today's defaults.
+- Files: `src/ui/capture_ui.rs` (1,083 lines), `src/ui/app/recorder_pane.rs`. Size: **M**
+
+**124. One "Record" entry point for both.** Media ▸ Record (and the radial Media ring) offers Voice and Screen side by side;
+both panes keep their own home, but the user never has to know which pane holds which.
+- Files: `src/ui/app/menus.rs`, `src/ui/radial.rs`. Size: **S**
+
+**125. Audio, overall: one place per job.**
+- Volume, fades, Clean Up → the Inspector's Audio section (change 105).
+- Levels and buses → the Mixer (change 106).
+- Loudness → one LUFS meter on the Mixer's Master strip; the Audio Scopes' spectrum and goniometer go under Scopes ▸ Audio (change 46).
+- Beats → Beat Aligner (change 126).
+- Voice → Voiceover (change 122).
+The Audio page shows the Mixer and the Inspector by default; the rest open from the radial Media / Effects rings or the Panels slice.
+- Files: `src/ui/layout.rs` (`audio_layout`), `src/ui/mixer_ui.rs`, `src/ui/audio_scopes_ui.rs`. Size: **S**
+
+**126. Beat Aligner: Detect, then Cut.** Core view: the song's waveform with its beat marks, a "Detect beats" button and a
+"Cut to beats ▾" button (every beat / every bar / every section). Tapping, sections, continuous fill, the player row, and
+the 5 dropdowns and 6 sliders go into More. Today the pane has 20 buttons.
+- Files: `src/ui/beat_aligner.rs` (942 lines), `src/ui/app/beats_ctl.rs`. Size: **M**
+
+**127. Mixer: compact strips first.** On top of change 106: a "Meters only" view (one thin meter per bus with its name),
+which is the Mixer's default height on the Edit page; dragging the pane taller or clicking a strip shows full strips.
+- Files: `src/ui/mixer_ui.rs` (1,297 lines). Size: **S**
+
+**128. Captions: list, Transcribe, Add.** Core view: the cue list (time, text, aligned rows) with "Transcribe" and "+ Add" in
+the header. Style (where most of the 18 sliders live) opens as a popover from a "Style" button, with presets first and the
+sliders under its own More. Import / Export SRT / VTT, Burn in, To text clips and Clear all stay in ⋯.
+- Files: `src/ui/subtitles_ui.rs` (1,441 lines), `src/ui/transcript_ui.rs`, `src/ui/app/transcript_pane.rs`. Size: **M**
+
+**129. Tracking: "Track this" and done.** Core view: one "Track selected clip" button. It places a box at the clip's centre
+on the Preview (drag to move or resize it before starting), tracks, and shows "Tracked · Attach a title / Attach a blur /
+Attach a clip" buttons for the result path. Point vs area, the 3 sliders and the path list go into More.
+- Why simpler: today the user picks a clip, places a box, chooses a mode and tunes sliders before anything happens.
+- Files: `src/ui/tracking_ui.rs` (325 lines), `src/ui/preview.rs` (box handles), the tracking job glue. Size: **M**
+
+**130. Markers: a list you can read.** Core view: one row per marker, colour dot, name (edit in place), time; click seeks
+(already). Search sits in the header. The label filter, the 3 dropdowns, Import / Export, "Copy as list", snap / link to clip
+go into ⋯ and the row right-click. Range markers show their length as a fixed right-aligned column.
+- Files: `src/ui/markers_ui.rs` (1,234 lines). Size: **S**
+
+**131. Planner: the to-do list only.** Core view: the Plan tab's rows (checkbox, title, done/total) and "+ Add task". Notes and
+Timer become tabs that appear only after first use, or from ⋯ ▸ Notes / Timer. Labels, moodboards on tasks and the progress bar
+go into the row right-click and More.
+- Files: `src/ui/planner.rs` (1,074 lines). Size: **S**
+
+**132. Moodboard: one grid, drop to add.** Core view: a thumbnail grid that accepts drops from the Media pane, Explorer and the
+web snapshot tool, with a search box. List view, slideshow and tag editing go into ⋯ and the card right-click.
+- Files: `src/ui/moodboard_ui.rs` (625 lines). Size: **S**
+
+**133. The same pass for the rest.** Playlists (core: the list and Play), References (core: one search box), Device Preview
+(core: a device picker over the video), Project Notes (core: the text), History (core: the list with a Restore button on
+hover), Auto-cut (core: "Find silences" and "Cut them" with the threshold under More). One small PR per panel, using the
+`core_view` helpers.
+- Files: `src/ui/music_ui.rs`, `src/ui/reference_ui.rs`, `src/ui/emulator.rs`, `src/ui/styles_ui.rs`, `src/ui/history_ui.rs`, `src/ui/autocut_ui.rs`. Size: **M**
+
+**134. A panel opens on its core view, even if More was open last time, when the panel is opened from the radial menu or a
+contextual button.** Opening from its own tab keeps the remembered state. So a quick trip ("record a line") is always short.
+- Files: `src/ui/core_view.rs`, `src/ui/layout.rs` (`reveal` passes the source). Size: **S**
+
+**135. A test that keeps panels small.** For each pane drawn with default settings and no selection, count the interactive
+widgets in its core view (an egui `Context` pass that counts `Response`s with `Sense::click`); fail above 12. New panes
+inherit the budget, so the clutter doesn't creep back.
+- Files: `src/ui/app/tests.rs`, `src/ui/core_view.rs`. Size: **M**
+
+### Before / after, panels
+
+| Panel | Controls visible today (rough, from the code) | Core view after |
+|---|---|---|
+| Voiceover | input, channels, meter, punch-in, Record / Stop, Retake, takes list | **Record, meter** (+ input name) |
+| Screen Recording | source, preview, 7 checks, 7 sliders, 12 buttons, track list | **source, mic, Record** |
+| Beat Aligner | 20 buttons, 5 dropdowns, 6 sliders | **Detect, Cut to beats** |
+| Captions | header, Style section with 18 sliders, cue rows with inline buttons | **Transcribe, + Add, cue list** |
+| Tracking | clip pick, box, mode, 3 sliders, path list | **Track selected clip** |
+| Markers | filter, search, 3 dropdowns, list | **search, list** |
+| Planner | 3 tabs, progress, 5 checks, list | **list, + Add task** |
+| Moodboard | 3 views, tags, grid | **grid, search** |
+| Mixer | strips with routing, pan, filters, 11 buttons | **meters** (full strips on demand) |
+
+---
+
 ## Rollout in waves (quick wins first)
 
 Each wave is one or more PRs off `develop`, then brought onto `release/1.3.1` locally. Every PR: `cargo test`,
@@ -580,6 +1065,25 @@ Owner: `status`. Gate: `assert_no_idle_repaint_status_bar`, the perf gate with t
 **Wave 5: words and docs**
 34, 36, 38, 58, plus the website's interface, timeline and shortcuts pages re-shot.
 
+**Wave 6: part 2 quick wins (all S)**
+62, 64, 65, 66, 67, 68, 69, 70, 72, 73, 74, 76, 77, 79, 80, 81, 82, 83, 84, 85, 87, 89, 90, 94, 99, 102, 103, 105, 106, 107, 109, 122, 124, 125, 127, 130, 131, 132.
+Owners: `timeline-ux`, `viewer`, `media`, `panels`. Change 122 (Voiceover) and 125 (audio homes) go first because Kash named them.
+
+**Wave 7: the radial menu (S/M)**
+111-120 in order: 111 (open, cancel, chord rules) and 112-115 ship together as one PR; 116 (flick), 117 (keys),
+118 (customise), 119 (trigger choice) and 120 (first-use chip) follow.
+Owner: `radial`. Gate: a test per chord that must still work with Alt held (`Alt+1..6`, `Alt+X`, `Alt+S`, Alt+drag slip,
+Alt+wheel track height); `assert_no_idle_repaint_radial`; a `ToolDef` row for `ShowRadial`.
+
+**Wave 8: core views for the heavy panels (M)**
+121 (the helper and pin list) first, then 123, 126, 128, 129, 133, 134, 135, one PR per panel so they never share a hunk.
+Owner: `panels`.
+
+**Wave 9: the bigger M/L items**
+61, 63, 71, 75, 78, 86, 88, 91, 92, 93, 95, 96, 97, 98, 100, 101, 104, 108, 110.
+Owners: `timeline-ux` (61, 63, 71), `viewer` (75, 78, 104), `media` (86, 88, 108), `inspector` (91-95),
+`chrome` (96, 97, 98, 100, 101, 110). Gate: the perf gate for 75 and 78; a layout and settings round-trip for every migrated default.
+
 ### Top 10 quick wins
 
 1. Plain wheel zooms around the cursor (1).
@@ -594,6 +1098,19 @@ Owner: `status`. Gate: `assert_no_idle_repaint_status_bar`, the perf gate with t
 10. Window menu shows 8 panels, the rest under More (27).
 
 ---
+
+### Top 10 quick wins, part 2 and the radial menu
+
+1. Voiceover becomes one big Record button and a meter (122).
+2. Hold Alt for the radial menu, with the six fixed slices (111, 112, 113).
+3. Every heavy panel gets a core view plus one More fold (121, then 126-132).
+4. `Enter` or a double-click adds a library item to the timeline (64).
+5. The transport shrinks from about 15 controls to 6 (73).
+6. Files dropped on any pane import (81).
+7. Volume lines, fade handles and keyframes show only on the hovered or selected clip (66, 67).
+8. The Import Report opens only when something went wrong (83).
+9. Bracketed asides leave the labels, guarded by a test (107).
+10. Audio jobs each get one home, and the Audio page opens on the Mixer and Inspector (125).
 
 ## What NOT to do
 
@@ -612,7 +1129,17 @@ Owner: `status`. Gate: `assert_no_idle_repaint_status_bar`, the perf gate with t
   the old layout is offered back as a profile.
 - **Don't bump egui or add a crate** for the status bar, smooth zoom or popover; egui 0.33 has what's needed.
 - **Don't show an "Experimental" badge** on anything this plan adds, and keep vendor names out of assistant-facing text.
+- **Don't let the radial menu steal an Alt chord or an Alt drag.** It opens only on Alt held alone; a key or click during
+  the hold always wins.
+- **Don't reorder menus, rings or panels by usage.** Slots stay put; the user pins what they want (118, 121).
+- **Don't make "More" a dumping ground with no way back.** Every control in a More fold keeps its Action, its palette row
+  and its MCP tool, and can be pinned into the core view.
+- **Don't move a panel's data or behaviour while slimming its view.** Core views change what is drawn first, never what a
+  setting does or what the project stores (the simplify rule: opening a panel never changes data).
 
 ## Change count
 
-60 numbered changes (A: 1-22, B: 23-38, C: 39-44, D: 45-50, E: 51-60). Sizes: 43 S, 16 M, 1 L.
+**135 numbered changes.**
+- Part 1 (60): A Timeline 1-22, B UI 23-38, C Layout 39-44, D Panels 45-50, E What's going on 51-60. Sizes: 43 S, 16 M, 1 L.
+- Part 2 (50): F Timeline 61-72, G Viewer 73-80, H Media 81-88, I Inspector 89-95, J Windows 96-100, K Pages 101-106, L Words 107-110.
+- Part 2, added on request (25): M Alt radial menu 111-120, N Panels that show only what you need 121-135.
