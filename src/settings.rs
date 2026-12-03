@@ -374,8 +374,12 @@ pub struct Settings {
     pub guides_keep_aspect: bool,
     /// User-saved project formats, applied from the inspector's Presets section.
     pub project_templates: Vec<ProjectTemplate>,
-    /// UI look: "cozy" (rounded corners, soft button borders) or "sharp" (the old flat look).
+    /// UI look: "aero" (glossy gradients, clear outlines), "cozy" (rounded corners, soft button
+    /// borders) or "sharp" (the old flat look).
     pub ui_look: String,
+    /// ws:simplicity: "cozy" settings were moved to "aero" once (a missing field reads false).
+    #[serde(default)]
+    pub aero_migrated: bool,
     /// Editor background image (empty = none), its tint (RGBA over the image) and load-time blur radius.
     pub bg_image: String,
     pub bg_tint: [u8; 4],
@@ -1015,7 +1019,8 @@ impl Default for Settings {
             visualizer_look: Default::default(), // ws:player-visualizer-look
             guide: None,
             project_templates: Vec::new(),
-            ui_look: "cozy".into(),
+            ui_look: "aero".into(),
+            aero_migrated: true,
             bg_image: String::new(),
             bg_tint: [0, 0, 0, 120],
             bg_blur: 0,
@@ -1388,6 +1393,12 @@ impl Settings {
             Ok(mut s) => {
                 s.rename_cut_page();
                 s.migrate_export_defaults();
+                if !s.aero_migrated {
+                    if s.ui_look.is_empty() || s.ui_look == "cozy" {
+                        s.ui_look = "aero".into();
+                    }
+                    s.aero_migrated = true;
+                }
                 (s, None)
             }
             Err(e) => {
@@ -1651,7 +1662,8 @@ mod tests {
     #[test]
     fn look_and_background_round_trip() {
         let old: Settings = serde_json::from_str("{}").unwrap();
-        assert_eq!(old.ui_look, "cozy");
+        assert_eq!(old.ui_look, "aero");
+        assert!(!old.aero_migrated, "an old file is offered Aero once on load");
         assert!(old.bg_image.is_empty());
         assert_eq!(old.panel_opacity, 255);
         let mut s = Settings::default();

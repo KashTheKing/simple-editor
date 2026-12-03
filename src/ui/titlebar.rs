@@ -77,6 +77,18 @@ pub fn panel_toggle_button(ui: &mut Ui, pal: &Palette, id: egui::Id, g: crate::u
 /// A bar button's fill: the accent while `on` (its panel open), the hover fill under the pointer.
 /// Returns the colour to draw its content in.
 pub fn toggle_fill(ui: &Ui, pal: &Palette, rect: Rect, r: &Response, on: bool) -> Color32 {
+    if crate::theme::aero() {
+        // ws:simplicity: a glossy gel, outlined, on hover or while on; quiet otherwise
+        let inner = rect.shrink2(vec2(3.0, 4.0));
+        if on {
+            crate::theme::gloss(ui.painter(), inner, 6.0, pal.accent, r.is_pointer_button_down_on());
+            return crate::ui::tools::on_accent(pal.accent);
+        }
+        if r.hovered() {
+            crate::theme::gloss(ui.painter(), inner, 6.0, pal.header, r.is_pointer_button_down_on());
+        }
+        return pal.text;
+    }
     if on {
         let fill = if r.hovered() { pal.accent.gamma_multiply(0.85) } else { pal.accent };
         ui.painter().rect_filled(rect, 0.0, fill);

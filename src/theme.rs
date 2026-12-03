@@ -41,6 +41,22 @@ pub struct Palette {
 
 impl Palette {
     pub fn new(dark: bool, accent: Color32) -> Self {
+        let mut p = Self::flat(dark, accent);
+        if aero() {
+            let c = |r, g, b| Color32::from_rgb(r, g, b);
+            if dark {
+                (p.bg, p.panel, p.header, p.border) = (c(14, 22, 34), c(24, 36, 54), c(36, 56, 84), c(78, 116, 164));
+                (p.text, p.text_dim) = (c(232, 242, 255), c(158, 182, 210));
+            } else {
+                (p.bg, p.panel, p.header, p.border) = (c(246, 251, 255), c(232, 242, 252), c(208, 226, 246), c(132, 166, 204));
+                (p.text, p.text_dim) = (c(16, 32, 52), c(76, 98, 124));
+            }
+            p.rounding = 6.0;
+            p.clip_rounding = 4.0;
+        }
+        p
+    }
+    fn flat(dark: bool, accent: Color32) -> Self {
         let g = |v: u8| Color32::from_gray(v);
         if dark {
             Self {
@@ -150,6 +166,15 @@ pub fn palette_with(ctx: &egui::Context, ov: &PaletteOverride) -> Palette {
         // "custom" / "system": follow Windows for the base; any colour overrides still apply
         _ => ctx.style().visuals.dark_mode,
     };
+    if aero() {
+        // Aero owns the chrome colours (its sky-and-glass set); clip, accent and marker colours still apply
+        let dark = ctx.style().visuals.dark_mode;
+        let mut p = Palette::new(dark, ov.accent.map(rgb).unwrap_or_else(|| Color32::from_rgb(0x2a, 0x8c, 0xf0)));
+        let keep = (p.bg, p.panel, p.header, p.border, p.text, p.text_dim, p.rounding, p.clip_rounding);
+        apply_overrides(&mut p, ov);
+        (p.bg, p.panel, p.header, p.border, p.text, p.text_dim, p.rounding, p.clip_rounding) = keep;
+        return p;
+    }
     let mut p = Palette::new(dark, ov.accent.map(rgb).unwrap_or_else(system_accent));
     apply_overrides(&mut p, ov);
     p
@@ -227,6 +252,11 @@ fn darken(c: Color32, f: f32) -> Color32 {
         (c.g() as f32 * f) as u8,
         (c.b() as f32 * f) as u8,
     )
+}
+
+/// `lighten` for painters outside this module.
+pub fn lighten_pub(c: Color32, f: f32) -> Color32 {
+    lighten(c, f)
 }
 
 /// Lighten an opaque colour by lerping its RGB toward white.
@@ -428,8 +458,15 @@ pub fn clear_borders(ctx: &egui::Context, on: bool) {
 pub fn apply_visuals(ctx: &egui::Context, pref: &str, ov: &PaletteOverride, look: &str) {
     ctx.options_mut(|o| o.zoom_with_keyboard = false);
     let cozy = look != "sharp";
-    ctx.set_visuals_of(Theme::Dark, visuals(true, ov, cozy));
-    ctx.set_visuals_of(Theme::Light, visuals(false, ov, cozy));
+    let is_aero = look == "aero";
+    set_aero(is_aero);
+    if is_aero {
+        ctx.set_visuals_of(Theme::Dark, aero_visuals(true, ov));
+        ctx.set_visuals_of(Theme::Light, aero_visuals(false, ov));
+    } else {
+        ctx.set_visuals_of(Theme::Dark, visuals(true, ov, cozy));
+        ctx.set_visuals_of(Theme::Light, visuals(false, ov, cozy));
+    }
     let theme = match pref {
         "dark" => egui::ThemePreference::Dark,
         "light" => egui::ThemePreference::Light,
@@ -438,7 +475,10 @@ pub fn apply_visuals(ctx: &egui::Context, pref: &str, ov: &PaletteOverride, look
     ctx.set_theme(theme);
     ctx.style_mut(|s| {
         s.spacing.item_spacing = egui::vec2(6.0, 4.0);
-        s.spacing.button_padding = egui::vec2(6.0, 2.0);
+        s.spacing.button_padding = if is_aero { egui::vec2(9.0, 4.0) } else { egui::vec2(6.0, 2.0) };
+        if is_aero {
+            s.spacing.interact_size.y = 24.0;
+        }
     });
 }
 
@@ -756,4 +796,170 @@ mod tests {
         // the icon family always ends in Segoe UI, whether or not an icon font is installed
         assert_eq!(fonts().families[&icons()].last().map(String::as_str), Some("Segoe UI"));
     }
+}
+
+// ---- ws:simplicity: the Aero look (Settings ▸ Appearance ▸ Look ▸ Aero) ----
+// Glossy, sky-and-glass styling in the spirit of mid-2000s phone and desktop UIs: every button and
+// card is a vertical gradient with a glassy shine on its top half and a clear outline, panes sit in
+// outlined, softly shaded frames. Flat looks ("cozy", "sharp") never pay for any of it.
+
+#[cfg(not(test))]
+static AERO: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+// tests run side by side on their own threads, each with its own context: one test's look must not
+// leak into another's layout
+#[cfg(test)]
+thread_local! {
+    static AERO_T: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// True while the Aero look is in effect (set by `apply_visuals`).
+pub fn aero() -> bool {
+    #[cfg(not(test))]
+    return AERO.load(std::sync::atomic::Ordering::Relaxed);
+    #[cfg(test)]
+    return AERO_T.with(|c| c.get());
+}
+
+fn set_aero(on: bool) {
+    #[cfg(not(test))]
+    AERO.store(on, std::sync::atomic::Ordering::Relaxed);
+    #[cfg(test)]
+    AERO_T.with(|c| c.set(on));
+}
+
+fn mix(a: Color32, b: Color32, t: f32) -> Color32 {
+    let l = |x: u8, y: u8| (x as f32 + (y as f32 - x as f32) * t).round() as u8;
+    Color32::from_rgba_premultiplied(l(a.r(), b.r()), l(a.g(), b.g()), l(a.b(), b.b()), l(a.a(), b.a()))
+}
+
+/// The outline of a rounded rect as a convex polygon (corner arcs of `r`, 4 segments each).
+fn rounded_poly(rect: egui::Rect, r: f32) -> Vec<egui::Pos2> {
+    let r = r.min(rect.width() / 2.0).min(rect.height() / 2.0).max(0.0);
+    let mut pts = Vec::with_capacity(20);
+    let corners = [
+        (rect.right() - r, rect.bottom() - r, 0.0f32),
+        (rect.left() + r, rect.bottom() - r, 90.0),
+        (rect.left() + r, rect.top() + r, 180.0),
+        (rect.right() - r, rect.top() + r, 270.0),
+    ];
+    for (cx, cy, a0) in corners {
+        for i in 0..=4 {
+            let a = (a0 + i as f32 * 22.5).to_radians();
+            pts.push(egui::pos2(cx + r * a.cos(), cy + r * a.sin()));
+        }
+    }
+    pts
+}
+
+/// A rounded rect filled with a vertical gradient from `top` to `bottom` (a fan mesh: no textures).
+pub fn vgradient(p: &egui::Painter, rect: egui::Rect, r: f32, top: Color32, bottom: Color32) {
+    if let Some(s) = vgradient_shape(rect, r, top, bottom) {
+        p.add(s);
+    }
+}
+
+/// `vgradient` as a shape, for painters that fill a reserved slot (`Painter::set`).
+pub fn vgradient_shape(rect: egui::Rect, r: f32, top: Color32, bottom: Color32) -> Option<egui::Shape> {
+    if !rect.is_positive() {
+        return None;
+    }
+    let pts = rounded_poly(rect, r);
+    let at = |y: f32| mix(top, bottom, ((y - rect.top()) / rect.height()).clamp(0.0, 1.0));
+    let mut mesh = egui::Mesh::default();
+    mesh.colored_vertex(rect.center(), at(rect.center().y));
+    for q in &pts {
+        mesh.colored_vertex(*q, at(q.y));
+    }
+    let n = pts.len() as u32;
+    for i in 0..n {
+        mesh.add_triangle(0, 1 + i, 1 + (i + 1) % n);
+    }
+    Some(egui::Shape::mesh(mesh))
+}
+
+/// The Aero "gel" surface: a gradient body in `base`, a glass shine over its top half and a clear
+/// outline. `pressed` sinks it (darker top, no shine), the way a real button looks held down.
+pub fn gloss(p: &egui::Painter, rect: egui::Rect, r: f32, base: Color32, pressed: bool) {
+    p.add(egui::Shape::Vec(gloss_shapes(rect, r, base, pressed)));
+}
+
+/// `gloss` as shapes, for painters that fill a reserved slot (`Painter::set`).
+pub fn gloss_shapes(rect: egui::Rect, r: f32, base: Color32, pressed: bool) -> Vec<egui::Shape> {
+    let mut out = Vec::with_capacity(3);
+    let (top, bottom) = if pressed { (darken(base, 0.8), lighten(base, 0.15)) } else { (lighten(base, 0.3), darken(base, 0.88)) };
+    out.extend(vgradient_shape(rect, r, top, bottom));
+    if !pressed {
+        let shine = egui::Rect::from_min_max(rect.min + egui::vec2(1.0, 1.0), egui::pos2(rect.right() - 1.0, rect.center().y));
+        let a = (base.a() as f32 / 255.0 * 150.0) as u8;
+        out.extend(vgradient_shape(shine, (r - 1.0).max(0.0), Color32::from_white_alpha(a), Color32::from_white_alpha(a / 5)));
+    }
+    let edge = darken(base, 0.55);
+    out.push(egui::Shape::rect_stroke(rect, r, egui::Stroke::new(1.0, edge), egui::StrokeKind::Inside));
+    out
+}
+
+/// A pane or section frame: a soft top-to-bottom wash and a clear rounded outline. No-op unless Aero.
+pub fn aero_frame(p: &egui::Painter, rect: egui::Rect, dark: bool) {
+    if !aero() {
+        return;
+    }
+    let (top, bottom, edge) = if dark {
+        (Color32::from_rgb(34, 52, 78), Color32::from_rgb(18, 26, 40), Color32::from_rgb(70, 110, 160))
+    } else {
+        (Color32::from_rgb(250, 253, 255), Color32::from_rgb(214, 230, 246), Color32::from_rgb(132, 166, 204))
+    };
+    let rect = rect.shrink(1.0);
+    vgradient(p, rect, 6.0, top, bottom);
+    p.rect_stroke(rect, 6.0, egui::Stroke::new(1.0, edge), egui::StrokeKind::Inside);
+}
+
+fn aero_visuals(dark: bool, ov: &PaletteOverride) -> Visuals {
+    let mut v = if dark { Visuals::dark() } else { Visuals::light() };
+    let accent = ov.accent.map(rgb).unwrap_or_else(|| Color32::from_rgb(0x2a, 0x8c, 0xf0));
+    let p = Palette::new(dark, accent);
+    let r = CornerRadius::same(ov.rounding.unwrap_or(7));
+    v.window_corner_radius = CornerRadius::same(10);
+    v.menu_corner_radius = CornerRadius::same(8);
+    v.panel_fill = p.panel;
+    v.window_fill = p.panel;
+    v.extreme_bg_color = p.bg;
+    v.faint_bg_color = p.header;
+    v.window_stroke = egui::Stroke::new(1.0, p.border);
+    v.window_shadow = egui::epaint::Shadow { offset: [0, 6], blur: 22, spread: 0, color: Color32::from_black_alpha(if dark { 140 } else { 60 }) };
+    v.popup_shadow = egui::epaint::Shadow { offset: [0, 4], blur: 14, spread: 0, color: Color32::from_black_alpha(if dark { 120 } else { 50 }) };
+    let (rest, hover, edge) = if dark {
+        (Color32::from_rgb(44, 70, 104), Color32::from_rgb(58, 96, 140), Color32::from_rgb(92, 136, 190))
+    } else {
+        (Color32::from_rgb(226, 238, 252), Color32::from_rgb(200, 226, 252), Color32::from_rgb(120, 158, 200))
+    };
+    v.widgets.noninteractive.bg_fill = p.panel;
+    v.widgets.noninteractive.weak_bg_fill = p.panel;
+    v.widgets.noninteractive.bg_stroke = egui::Stroke::new(1.0, p.border);
+    for w in [&mut v.widgets.inactive, &mut v.widgets.open] {
+        w.bg_fill = rest;
+        w.weak_bg_fill = rest;
+        w.bg_stroke = egui::Stroke::new(1.0, edge);
+    }
+    v.widgets.hovered.bg_fill = hover;
+    v.widgets.hovered.weak_bg_fill = hover;
+    v.widgets.hovered.bg_stroke = egui::Stroke::new(1.5, accent);
+    v.widgets.hovered.expansion = 1.0;
+    v.widgets.active.bg_fill = accent;
+    v.widgets.active.weak_bg_fill = accent;
+    v.widgets.active.bg_stroke = egui::Stroke::new(1.5, darken(accent, 0.6));
+    v.widgets.active.fg_stroke.color = Color32::WHITE;
+    for w in [
+        &mut v.widgets.noninteractive,
+        &mut v.widgets.inactive,
+        &mut v.widgets.hovered,
+        &mut v.widgets.active,
+        &mut v.widgets.open,
+    ] {
+        w.corner_radius = r;
+    }
+    v.selection.bg_fill = accent.linear_multiply(if dark { 0.65 } else { 0.4 });
+    v.selection.stroke = egui::Stroke::new(1.5, accent);
+    v.hyperlink_color = accent;
+    v.slider_trailing_fill = true;
+    v
 }

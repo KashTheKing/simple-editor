@@ -1009,7 +1009,12 @@ fn fallback_glyph(class: u8) -> Glyph {
 /// Paint `art` inside `rect` on the panel fill. The box is drawn even when empty, so names line up.
 fn paint_art(ui: &egui::Ui, rect: egui::Rect, art: Art, palette: &Palette) {
     let p = ui.painter();
-    p.rect_filled(rect, 2.0, palette.panel);
+    if crate::theme::aero() {
+        // ws:simplicity: a glassy, outlined frame behind every thumbnail and icon
+        crate::theme::gloss(p, rect, 4.0, palette.header, false);
+    } else {
+        p.rect_filled(rect, 2.0, palette.panel);
+    }
     match art {
         Art::Image(tex, [w, h]) if h > 0 => {
             let k = (rect.width() / w as f32).min(rect.height() / h as f32);
@@ -1152,7 +1157,21 @@ fn row(
             } else {
                 egui::Color32::TRANSPARENT
             };
-            ui.painter().set(bg, egui::Shape::rect_filled(rect, 2.0, fill));
+            if crate::theme::aero() {
+                // ws:simplicity: selected and hovered rows are glossy and outlined; resting rows get a
+                // faint hairline under them so each one reads as its own line
+                let shapes = if selected {
+                    crate::theme::gloss_shapes(rect, 5.0, v.selection.stroke.color, false)
+                } else if ui.rect_contains_pointer(rect) {
+                    crate::theme::gloss_shapes(rect, 5.0, v.widgets.hovered.weak_bg_fill, false)
+                } else {
+                    let line = v.widgets.noninteractive.bg_stroke.color.gamma_multiply(0.5);
+                    vec![egui::Shape::line_segment([rect.left_bottom(), rect.right_bottom()], egui::Stroke::new(1.0, line))]
+                };
+                ui.painter().set(bg, egui::Shape::Vec(shapes));
+            } else {
+                ui.painter().set(bg, egui::Shape::rect_filled(rect, 2.0, fill));
+            }
         });
         // drag_source senses click_and_drag on one widget, so clicks, double-clicks, right-clicks and
         // drags all come off this response - no second click-sensing overlay to register.
@@ -1226,7 +1245,16 @@ fn tile(
         });
     });
     let r = src;
-    if selected {
+    if crate::theme::aero() {
+        // ws:simplicity: a clear outline round every item (thicker and accent-coloured when selected or
+        // under the pointer) so each one reads as its own card
+        let (wd, c) = match (selected, r.hovered()) {
+            (true, _) => (2.0, palette.selection),
+            (false, true) => (1.5, palette.accent),
+            _ => (1.0, palette.border),
+        };
+        ui.painter().rect_stroke(r.rect.expand(2.0), 6.0, egui::Stroke::new(wd, c), egui::StrokeKind::Inside);
+    } else if selected {
         ui.painter().rect_stroke(r.rect, 2.0, egui::Stroke::new(1.0, palette.selection), egui::StrokeKind::Inside);
     }
     // Put the button in the reserved slot on the name line, same reason as `row()`: appending it after

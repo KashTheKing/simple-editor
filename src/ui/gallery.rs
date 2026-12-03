@@ -1576,11 +1576,19 @@ pub(crate) fn card(
     } else {
         ui.painter().clone()
     };
-    p.rect_filled(tile, 2.0, ui.visuals().extreme_bg_color);
+    let aero = crate::theme::aero();
+    let cr = if aero { 6.0 } else { 2.0 };
+    if aero {
+        // ws:simplicity: a glassy backdrop behind the picture
+        let base = ui.visuals().widgets.inactive.weak_bg_fill;
+        crate::theme::gloss(&p, tile, cr, base, false);
+    } else {
+        p.rect_filled(tile, cr, ui.visuals().extreme_bg_color);
+    }
     picture(&p, tile);
     let accent = ui.visuals().selection.stroke.color;
     let border = if r.hovered() || selected { accent } else { ui.visuals().widgets.noninteractive.bg_stroke.color };
-    p.rect_stroke(tile, 2.0, Stroke::new(if r.hovered() || selected { 2.0 } else { 1.0 }, border), StrokeKind::Inside);
+    p.rect_stroke(tile, cr, Stroke::new(if r.hovered() || selected { 2.0 } else { 1.0 }, border), StrokeKind::Inside);
     let g = clipped(&p, name, font, ui.visuals().text_color(), cw - 4.0, 1);
     let tx = (rect.left() + (cw - g.size().x) / 2.0).max(rect.left());
     p.galley(egui::pos2(tx, tile.bottom() + 2.0), g, ui.visuals().text_color());

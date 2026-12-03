@@ -1478,6 +1478,8 @@ impl egui_tiles::Behavior<Pane> for Behaviour<'_> {
             self.hovered = Some(*pane);
         }
         self.panes.push((*pane, ui.max_rect()));
+        // ws:simplicity: Aero gives every pane a softly shaded, clearly outlined frame
+        crate::theme::aero_frame(ui.painter(), ui.max_rect(), ui.visuals().dark_mode);
         (self.draw)(ui, *pane);
         egui_tiles::UiResponse::None
     }

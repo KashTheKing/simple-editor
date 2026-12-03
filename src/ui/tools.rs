@@ -1376,11 +1376,23 @@ pub(crate) fn icon_button(
     tip: &str,
     active: bool,
 ) -> egui::Response {
-    let (rect, _) = ui.allocate_exact_size(egui::vec2(24.0, 22.0), Sense::hover());
+    let aero = crate::theme::aero();
+    // ws:simplicity: Aero buttons are a touch bigger and every one is a glossy gel with an outline
+    let size = if aero { egui::vec2(28.0, 26.0) } else { egui::vec2(24.0, 22.0) };
+    let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
     let r = ui.interact(rect, id, Sense::click());
     let p = ui.painter();
     let cr = CornerRadius::same(palette.rounding as u8);
-    if active {
+    if aero {
+        let base = if active {
+            palette.accent
+        } else if r.hovered() {
+            crate::theme::lighten_pub(palette.header, 0.25)
+        } else {
+            palette.header
+        };
+        crate::theme::gloss(p, rect, palette.rounding, base, r.is_pointer_button_down_on());
+    } else if active {
         p.rect_filled(rect, cr, palette.accent);
     } else if r.hovered() {
         p.rect_filled(rect, cr, palette.header);

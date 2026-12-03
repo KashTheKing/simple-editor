@@ -1047,8 +1047,14 @@ pub fn show(ui: &mut egui::Ui, state: &mut TimelineState, mut c: TimelineCtx<'_>
                 color = color.gamma_multiply(0.5);
             }
             let cr = CornerRadius::same(pal.clip_rounding as u8);
-            lp.rect_filled(rect, cr, color);
-            lp.rect_stroke(rect, cr, thin, StrokeKind::Inside);
+            if crate::theme::aero() && vis.width() >= 2.0 {
+                // ws:simplicity: Aero clips are glossy gels with a clear edge (painted over the visible
+                // part only, so a long clip zoomed in costs the same as a short one)
+                crate::theme::gloss(&lp, vis, pal.clip_rounding, color, false);
+            } else {
+                lp.rect_filled(rect, cr, color);
+                lp.rect_stroke(rect, cr, thin, StrokeKind::Inside);
+            }
             if clip.container {
                 lp.rect_stroke(rect, cr, Stroke::new(1.5, pal.accent), StrokeKind::Inside);
             }
