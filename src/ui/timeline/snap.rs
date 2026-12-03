@@ -143,6 +143,35 @@ pub(super) fn snap_playhead(t: f64, on: bool, zoom: f32, p: &Project) -> f64 {
     target(p, t, snap_thr(zoom, p.fps), f64::INFINITY, &[], &[], None, true).map(|(x, _)| x).unwrap_or(t)
 }
 
+/// ws:simplicity (change 19): what a snapped time `t` landed on, in words for the guide line's tag. Checked
+/// in the engine's own tier order (playhead, clip edges, markers, transitions, in/out, start), so the tag
+/// names the candidate that won.
+pub(crate) fn kind_name(p: &Project, t: f64, playhead: f64) -> &'static str {
+    let near = |x: f64| (x - t).abs() < 1e-6;
+    if near(playhead) {
+        return "Playhead";
+    }
+    if p.all_clips().any(|(_, c)| near(c.start) || near(c.end())) {
+        return "Clip edge";
+    }
+    if marker_candidates(p).any(near) {
+        return "Marker";
+    }
+    if transition_edge_candidates(p).any(near) {
+        return "Transition";
+    }
+    if p.in_point.is_some_and(near) {
+        return "In";
+    }
+    if p.out_point.is_some_and(near) {
+        return "Out";
+    }
+    if near(0.0) {
+        return "Start";
+    }
+    "Snap"
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -162,6 +191,15 @@ mod tests {
         // dist 0.2), but the playhead tier is checked first and wins as soon as it's in range.
         let hit = target(&p, 4.9, 1.0, 4.7, &[], &[], None, true);
         assert_eq!(hit, Some((4.7, SnapKind::Playhead)), "playhead tier must win over a nearer clip edge");
+    }
+
+    #[test]
+    fn kind_name_names_the_winning_tier() {
+        let mut p = Project::new();
+        assert_eq!(kind_name(&p, 3.0, 3.0), "Playhead");
+        assert_eq!(kind_name(&p, 0.0, 9.0), "Start");
+        p.in_point = Some(2.0);
+        assert_eq!(kind_name(&p, 2.0, 9.0), "In");
     }
 
     #[test]

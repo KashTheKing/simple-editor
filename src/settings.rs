@@ -227,6 +227,10 @@ pub struct Settings {
     /// Preview is rendered at most this wide (pixels) to keep CPU low.
     pub preview_max_width: u32,
     pub snap: bool,
+    // ---- ws:simplicity ----
+    /// The plain mouse wheel over the timeline zooms around the pointer (Ctrl+wheel scrolls up and down,
+    /// Shift+wheel sideways). Off = the old way: the wheel scrolls, Ctrl+wheel zooms.
+    pub timeline_wheel_zoom: bool,
     /// Linked Selection (the timeline toolbar's chain): a click selects the clip's whole link group (its
     /// audio with its video). Off, a click selects just that clip; Alt+click inverts either way.
     pub linked_selection: bool,
@@ -944,6 +948,7 @@ impl Default for Settings {
             decoder: "auto".into(),
             preview_max_width: 1280,
             snap: true,
+            timeline_wheel_zoom: true,
             auto_close_gaps: false,
             show_library: true,
             show_inspector: true,

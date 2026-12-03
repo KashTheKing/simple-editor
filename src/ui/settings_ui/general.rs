@@ -165,6 +165,10 @@ pub(super) fn general(ui: &mut egui::Ui, state: &mut SettingsUi, s: &mut Setting
         .on_disabled_hover_text("Used when the Home page is off")
         .changed();
     changed |= ui.checkbox(&mut s.snap, "Snapping in the timeline").changed();
+    changed |= ui
+        .checkbox(&mut s.timeline_wheel_zoom, "Mouse wheel zooms the timeline")
+        .on_hover_text("Off: the wheel scrolls tracks, Ctrl+wheel zooms. Shift+wheel always scrolls sideways, Alt+wheel sizes tracks.")
+        .changed();
     let mut detailed = s.timeline_waveform == "detailed";
     if ui
         .checkbox(&mut detailed, "Detailed waveforms in the timeline")

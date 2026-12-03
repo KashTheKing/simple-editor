@@ -107,6 +107,10 @@ pub(super) fn draw(app: &mut App, ui: &mut egui::Ui) {
         app.timeline.zoom_by(zoom / app.timeline.zoom, anchor);
     }
     app.timeline.show_kinds = app.settings.track_kinds();
+    // ---- ws:simplicity: plain wheel zooms (Settings ▸ General), and the view keeps fitting the whole
+    // project as it grows until the user zooms or scrolls by hand ----
+    app.timeline.wheel_zoom = app.settings.timeline_wheel_zoom;
+    app.timeline.auto_fit_tick(app.project.view_len());
     // ws:forum-ui: Settings ▸ Appearance's playhead width
     app.timeline.playhead_w = if app.settings.playhead_w > 0.0 { app.settings.playhead_w.clamp(1.0, 4.0) } else { 1.5 };
     // a Gallery card on its way over the lanes: measure the clip it would place, once per card (the hover ghost)

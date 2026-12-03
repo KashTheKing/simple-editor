@@ -1952,7 +1952,7 @@ fn roll_moves_cut_keeps_length_one_undo() {
     h.frame(vec![]);
     let lanes = h.state.lanes_rect;
     let x_end = h.state.x_at(5.0);
-    // 5px inside clip a's end-edge zone (EDGE_W=6) but outside the seam's own +/-3px click strip
+    // 5px inside clip a's end-edge zone (EDGE_W=10) but outside the seam's own +/-3px click strip
     let from = pos2(x_end - 5.0, lanes.top() + 30.0);
     let total0 = h.project.clip(101).unwrap().duration + h.project.clip(102).unwrap().duration;
     assert!(h.drag_m(from, from + vec2(40.0, 0.0), Modifiers::ALT), "Alt+edge drag must edit");
@@ -2177,7 +2177,7 @@ fn magnetic_track_delete_closes_gap_move_shoves() {
     assert!(h.project.clip(306).unwrap().start >= 3.9, "b was shoved clear: {}", h.project.clip(306).unwrap().start);
 }
 
-/// A plain click on empty lane space selects the gap under it (hatched); Delete closes it via
+/// A double-click on empty lane space selects the gap under it (hatched; a single click only deselects); Delete closes it via
 /// `close_gap_at`, which only shifts clips on ripple-flagged tracks - a non-ripple track's own gap is
 /// left exactly where it was.
 #[test]
@@ -2201,7 +2201,13 @@ fn gap_click_selects_and_delete_closes_on_ripple_tracks() {
     h.press(gap_pt);
     h.release(gap_pt);
     h.frame(vec![]);
-    assert_eq!(h.state.gap_sel, Some((0, 2.0, 5.0)), "a plain click on empty lane space selects the gap");
+    assert!(h.state.gap_sel.is_none(), "a single click on empty lane space only deselects (ws:simplicity)");
+    h.press(gap_pt);
+    h.release(gap_pt);
+    h.press(gap_pt);
+    h.release(gap_pt);
+    h.frame(vec![]);
+    assert_eq!(h.state.gap_sel, Some((0, 2.0, 5.0)), "a double-click on empty lane space selects the gap");
     h.frame(vec![del()]);
     assert_eq!(h.project.tracks[0].clips.len(), 2, "close_gap_at shifts clips, it doesn't remove any");
     assert!(
@@ -2216,6 +2222,8 @@ fn gap_click_selects_and_delete_closes_on_ripple_tracks() {
     h.project.tracks[0].clips.push(Clip::new(103, ClipKind::Video, "a", 0.0, 2.0));
     h.project.tracks[0].clips.push(Clip::new(104, ClipKind::Video, "b", 5.0, 2.0));
     h.frame(vec![]);
+    h.press(gap_pt);
+    h.release(gap_pt);
     h.press(gap_pt);
     h.release(gap_pt);
     h.frame(vec![]);
