@@ -955,6 +955,36 @@ fn a_hidden_sound_track_does_not_shift_the_others() {
     assert_eq!(mkv::mp4_sounds(&media().unwrap()), Some(2));
 }
 
+/// The system's decoder is away for a moment (the Mac woke up, too many videos at once): what was asked for meanwhile
+/// is there again soon after, picture and sound, and so is everything behind it. It used to be the end of the file.
+#[test]
+fn a_decoder_that_was_away_is_asked_again() {
+    let a = ["-f", "lavfi", "-i", "color=lime:s=320x240:r=30:d=6", "-f", "lavfi", "-i", "sine=440:r=48000:d=6", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac"];
+    let Some(p) = clip("away.mp4", &a) else { return };
+    let (mut v, mut s) = (open_video(&p).unwrap(), open_audio(&p, 0).unwrap());
+    let (mut f, mut b) = (Frame::default(), vec![0f32; 2048]);
+    let loud = |b: &[f32]| b.iter().fold(0f32, |m, x| m.max(x.abs())) > 0.05;
+    assert!(v.frame_at(1.0, 320, 240, &mut f));
+    s.read_at(1.0, &mut b);
+    assert!(loud(&b));
+    OUTAGE.set(true);
+    for t in [3.0, 3.5] {
+        assert!(!v.frame_at(t, 320, 240, &mut f), "{t}: nothing decodes");
+        s.read_at(t, &mut b);
+        assert!(!loud(&b), "{t}: silence");
+    }
+    std::thread::sleep(Later::FIRST * 3);
+    assert!(!v.frame_at(3.0, 320, 240, &mut f), "asked again, and still away");
+    OUTAGE.set(false);
+    std::thread::sleep(Later::FIRST * 9);
+    for t in [3.0, 4.0, 5.5] {
+        assert!(v.frame_at(t, 320, 240, &mut f) && is_green(px(&f, 160, 120)), "{t}: back");
+        s.read_at(t, &mut b);
+        assert!(loud(&b), "{t}: the sound too");
+    }
+    assert!(!v.frame_at(6.5, 320, 240, &mut f), "the end is still the end");
+}
+
 /// Files cut short, empty or full of something else: an error at open, or the frames that are there and then the
 /// end - never a hang or a crash.
 #[test]

@@ -15,10 +15,15 @@ code=${PIPESTATUS[0]}
 grep -q '^test result: ' "$log" || { echo "The test program died (exit $code)."; exit "$code"; }
 failed=$(tr -d '\r' < "$log" | sed -n 's/^test \(.*\) \.\.\. FAILED$/\1/p' | sort -u)
 [ -n "$failed" ] || exit "$code"
+# (cargo must not read the list of names this loop is reading; and a name that matches no test passes with none run)
+again() {
+  cargo test --locked -- --exact "$1" < /dev/null 2>&1 | tee "$log"
+  [ "${PIPESTATUS[0]}" = 0 ] && grep -q '^test result: ok. 1 passed' "$log"
+}
 bad=0
 while read -r t; do
   echo "::group::again, by itself: $t"
-  if cargo test --locked -- --exact "$t" || cargo test --locked -- --exact "$t"; then ok=1; else ok=0; fi
+  if again "$t" || again "$t"; then ok=1; else ok=0; fi
   echo "::endgroup::"
   if [ $ok = 1 ]; then
     echo "::warning::$t failed in the full run and passed by itself"

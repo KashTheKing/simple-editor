@@ -32,6 +32,7 @@ use resample::Resampler;
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, Once};
+use std::time::{Duration, Instant};
 
 /// A request this far ahead (seconds) reads on even past a keyframe: a new reader costs about as much.
 const FWD: f64 = 0.5;
@@ -416,9 +417,17 @@ impl Reader {
     /// The next sample; None at the end of the track or on an error (`failed`).
     fn next(&self) -> Option<Retained<CMSampleBuffer>> {
         // SAFETY: the reader was started
+        #[cfg(test)]
+        if OUTAGE.get() {
+            return None;
+        }
         unsafe { self.out.copyNextSampleBuffer() }
     }
     fn error(&self) -> Option<String> {
+        #[cfg(test)]
+        if OUTAGE.get() {
+            return Some("no decoder just now".into());
+        }
         // SAFETY: getters
         unsafe {
             (self.reader.status() == AVAssetReaderStatus::Failed)
@@ -431,6 +440,27 @@ impl Reader {
 thread_local! {
     /// Readers made on this thread.
     static READERS: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+    /// This thread's readers fail, as they all do while the system's decoder is away.
+    static OUTAGE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// When to look past an error again. A damaged file stays damaged, but the system's decoder can also be away for a
+/// moment (the Mac woke up, too many videos at once), and what follows must not count as past the end for good: it
+/// is asked again after a second, then two, four... up to 16.
+#[derive(Default)]
+struct Later {
+    since: Option<Instant>,
+    tries: u32,
+}
+
+impl Later {
+    const FIRST: Duration = if cfg!(test) { Duration::from_millis(100) } else { Duration::from_secs(1) };
+    fn failed(&mut self) {
+        (self.since, self.tries) = (Some(Instant::now()), (self.tries + 1).min(5));
+    }
+    fn due(&self) -> bool {
+        self.since.is_some_and(|s| s.elapsed() >= Self::FIRST * (1 << (self.tries - 1)))
+    }
 }
 
 impl Drop for Reader {
@@ -501,6 +531,7 @@ struct AvfVideo {
     /// the file again, and the request that failed is tried once more (`retried`).
     failed: bool,
     retried: Option<f64>,
+    later: Later,
     /// There was an error: read in pieces, this is the running one.
     piece: Option<Piece>,
     landed: Option<f64>,
@@ -617,6 +648,7 @@ impl AvfVideo {
                 full_end: end,
                 failed: false,
                 retried: None,
+                later: Later::default(),
                 piece: None,
                 landed: None,
                 exact: false,
@@ -771,6 +803,7 @@ impl AvfVideo {
         if broke {
             // a damaged file: what decoded is what there is (as `mf` treats a read error)
             self.failed = true;
+            self.later.failed();
             let last = self.run.back().map_or(self.from, |c| c.pts + self.step);
             self.end = self.end.min(last);
         }
@@ -803,8 +836,25 @@ impl AvfVideo {
     fn ready(&mut self, t: f64) -> bool {
         let t = t.max(0.0) + self.tol;
         if t >= self.end {
-            return false;
+            if t >= self.full_end || !self.later.due() {
+                return false;
+            }
+            // past an error: is it still there?
+            let end = std::mem::replace(&mut self.end, self.full_end);
+            (self.failed, self.retried) = (true, None); // (`seek` opens the file again)
+            self.run.clear();
+            let ok = self.ready_now(t);
+            if ok {
+                self.later = Later::default();
+            } else {
+                self.end = self.end.min(end);
+            }
+            return ok;
         }
+        self.ready_now(t)
+    }
+
+    fn ready_now(&mut self, t: f64) -> bool {
         let have = !self.run.is_empty() && t >= self.from;
         if have && self.cur().is_some_and(|c| t < c.pts) {
             self.at = self.run.iter().rposition(|p| p.pts <= t).unwrap_or(0);
@@ -1017,6 +1067,7 @@ struct AvfAudio {
     /// See `AvfVideo`.
     failed: bool,
     retried: Option<i64>,
+    later: Later,
     /// Up to this frame, see `AvfVideo`.
     piece: Option<i64>,
     asset: Retained<AVURLAsset>,
@@ -1094,6 +1145,7 @@ impl AvfAudio {
                 stream,
                 failed: false,
                 retried: None,
+                later: Later::default(),
                 piece: None,
                 settings: pcm_settings(rate),
                 rate,
@@ -1167,6 +1219,9 @@ impl AvfAudio {
             if let Some(to) = self.piece.filter(|to| !self.failed && (*to as f64) < self.duration * self.rate as f64) {
                 return self.start(to);
             }
+            if self.failed {
+                self.later.failed();
+            }
             let e = if self.located { self.fifo_end() } else { f0 };
             self.eof_at = Some(self.eof_at.map_or(e, |x| x.min(e)));
             return false;
@@ -1210,8 +1265,13 @@ impl AudioSource for AvfAudio {
         let m = (t.max(0.0) * SAMPLE_RATE as f64).round() as i64;
         // the frames of the source this block is made of (the kernel reaches a little past both ends)
         let (f0, f1) = self.rs.span(m, n);
+        let mut past = None; // the error this block lies behind
         if self.eof_at.is_some_and(|e| f0 >= e) {
-            return;
+            if !self.later.due() {
+                return;
+            }
+            past = self.eof_at.take();
+            (self.failed, self.retried, self.located) = (true, None, false); // (`seek` opens the file again)
         }
         autoreleasepool(|_| {
             let before = self.located && f0 < self.fifo_pos && self.fifo_pos > self.first;
@@ -1227,6 +1287,13 @@ impl AudioSource for AvfAudio {
                 }
             }
         });
+        if let Some(e) = past {
+            if self.failed {
+                self.eof_at = Some(self.eof_at.map_or(e, |x| x.min(e)));
+            } else {
+                self.later = Later::default();
+            }
+        }
         if !self.located {
             return;
         }
