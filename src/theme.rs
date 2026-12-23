@@ -1167,12 +1167,26 @@ pub fn aero_wallpaper(ctx: &egui::Context) {
     let bottom = egui::Rect::from_min_max(egui::pos2(r.left(), mid), r.max);
     vgradient(&p, top, 0.0, c(74, 160, 236), c(204, 236, 255));
     vgradient(&p, bottom, 0.0, c(204, 236, 255), c(108, 202, 160));
-    // the sun: stacked soft discs up and to the right
+    // the sun: a soft glow up and to the right (one fan of three rings, so no edge shows)
     let sun = egui::pos2(r.left() + r.width() * 0.78, r.top() + r.height() * 0.16);
-    for i in 0..7 {
-        let rad = r.height() * (0.42 - i as f32 * 0.05);
-        p.circle_filled(sun, rad.max(8.0), Color32::from_white_alpha(16));
+    let mut glow = egui::Mesh::default();
+    glow.colored_vertex(sun, Color32::from_white_alpha(130));
+    const RAYS: u32 = 48;
+    for (rad, a) in [(0.12, 92), (0.26, 36), (0.46, 0)] {
+        for i in 0..RAYS {
+            let v = egui::Vec2::angled(i as f32 / RAYS as f32 * std::f32::consts::TAU) * r.height() * rad;
+            glow.colored_vertex(sun + v, Color32::from_white_alpha(a));
+        }
     }
+    for i in 0..RAYS {
+        let j = (i + 1) % RAYS;
+        glow.add_triangle(0, 1 + i, 1 + j);
+        for ring in [1, 1 + RAYS] {
+            glow.add_triangle(ring + i, ring + j, ring + RAYS + i);
+            glow.add_triangle(ring + j, ring + RAYS + i, ring + RAYS + j);
+        }
+    }
+    p.add(egui::Shape::mesh(glow));
     // the swoosh: two glassy ribbons along a gentle wave
     for (k, (amp, y0, thick, a)) in [(0.06f32, 0.70f32, 0.07f32, 70u8), (0.05, 0.78, 0.045, 50)].into_iter().enumerate() {
         let n = 48;

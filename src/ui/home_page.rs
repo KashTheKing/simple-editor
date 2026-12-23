@@ -284,7 +284,7 @@ pub struct RowView<'a> {
 }
 
 const CARD_W: f32 = 132.0;
-const CARD_H: f32 = 124.0;
+const CARD_H: f32 = 128.0;
 const PIC_H: f32 = 74.0;
 pub const ROW_H: f32 = 64.0;
 const THUMB: egui::Vec2 = vec2(96.0, 54.0);
@@ -398,7 +398,14 @@ fn card(ui: &mut egui::Ui, c: &CardInfo) -> egui::Response {
     let p = ui.painter_at(rect);
     let fill = if resp.hovered() { v.widgets.hovered.weak_bg_fill } else { v.faint_bg_color };
     let border = if resp.hovered() { v.selection.stroke.color } else { v.widgets.noninteractive.bg_stroke.color };
-    p.rect(rect, 6.0, fill, Stroke::new(1.0, border), StrokeKind::Inside);
+    if crate::theme::aero() {
+        crate::theme::gloss(&p, rect, 8.0, fill, resp.is_pointer_button_down_on());
+        if resp.hovered() {
+            p.rect_stroke(rect, 8.0, Stroke::new(1.5, border), StrokeKind::Inside);
+        }
+    } else {
+        p.rect(rect, 6.0, fill, Stroke::new(1.0, border), StrokeKind::Inside);
+    }
     let pic = Rect::from_min_size(rect.min + vec2(8.0, 8.0), vec2(CARD_W - 16.0, PIC_H));
     p.rect_filled(pic, 4.0, v.extreme_bg_color);
     let ink = v.text_color();

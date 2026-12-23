@@ -146,6 +146,27 @@ fn flat_button(ui: &mut Ui, pal: &Palette, rect: Rect, c: char, px: f32, on: boo
     r
 }
 
+/// What a bar over the picture stands on: the theme's background, fading out into the picture (`over`: from the
+/// window's top edge down, else from its bottom edge up). In Aero a sheet of glass as deep as the bar, for its dark
+/// text has to read on a dark picture too.
+pub(crate) fn scrim(p: &egui::Painter, bar: Rect, pal: &Palette, over: bool) {
+    let (fade, deep) = if over { (32.0, 0.6) } else { (60.0, 0.85) };
+    if crate::theme::aero() {
+        let (edge, inner) = (pal.bg.gamma_multiply(0.92), pal.bg.gamma_multiply(0.8));
+        if over {
+            vgrad(p, bar, edge, inner);
+            vgrad(p, Rect::from_min_max(bar.left_bottom(), bar.right_bottom() + vec2(0.0, 24.0)), inner, Color32::TRANSPARENT);
+        } else {
+            vgrad(p, Rect::from_min_max(bar.left_top() - vec2(0.0, 24.0), bar.right_top()), Color32::TRANSPARENT, inner);
+            vgrad(p, bar, inner, edge);
+        }
+    } else if over {
+        vgrad(p, bar.with_max_y(bar.bottom() + fade), pal.bg.gamma_multiply(deep), Color32::TRANSPARENT);
+    } else {
+        vgrad(p, bar.with_min_y(bar.top() - fade), Color32::TRANSPARENT, pal.bg.gamma_multiply(deep));
+    }
+}
+
 /// A vertical gradient (`top` colour to `bottom` colour).
 pub(crate) fn vgrad(p: &egui::Painter, rect: Rect, top: Color32, bottom: Color32) {
     let mut m = egui::Mesh::default();
@@ -489,8 +510,7 @@ fn body(app: &mut PlayerApp, ui: &mut Ui, pal: &Palette, now: f64) -> autohide::
 
 fn top_bar(app: &mut PlayerApp, ui: &mut Ui, pal: &Palette, top: Rect, maximized: bool) {
     let ctx = ui.ctx().clone();
-    let shade = Rect::from_min_size(top.min, vec2(top.width(), TOP_H + 32.0));
-    vgrad(ui.painter(), shade, pal.bg.gamma_multiply(0.6), Color32::TRANSPARENT);
+    scrim(ui.painter(), Rect::from_min_size(top.min, vec2(top.width(), TOP_H)), pal, true);
     if !app.fullscreen {
         titlebar::drag_area(ui, top, maximized);
     }
@@ -521,8 +541,7 @@ fn top_bar(app: &mut PlayerApp, ui: &mut Ui, pal: &Palette, top: Rect, maximized
 fn bottom_bar(app: &mut PlayerApp, ui: &mut Ui, pal: &Palette, bottom: Rect) {
     let ctx = ui.ctx().clone();
     let p = ui.painter().clone();
-    let shade = Rect::from_min_max(pos2(bottom.left(), bottom.top() - 60.0), bottom.max);
-    vgrad(&p, shade, Color32::TRANSPARENT, pal.bg.gamma_multiply(0.85));
+    scrim(&p, bottom, pal, false);
     // the bar itself swallows clicks (no play/pause through it)
     ui.interact(bottom, ui.id().with("bottom"), Sense::CLICK);
     let dur = app.engine.duration();

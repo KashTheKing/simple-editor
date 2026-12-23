@@ -194,8 +194,7 @@ pub fn show(
     let mut out = BarOut::default();
     let p = ui.painter().clone();
     if bar.fullscreen {
-        let shade = Rect::from_min_max(pos2(rect.left(), rect.top() - 60.0), rect.max);
-        pc::vgrad(&p, shade, Color32::TRANSPARENT, pal.bg.gamma_multiply(0.85));
+        pc::scrim(&p, rect, pal, false);
     } else {
         p.rect_filled(rect, 0.0, pal.bg);
     }

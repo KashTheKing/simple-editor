@@ -164,8 +164,10 @@ pub(super) fn draw(app: &mut App, ctx: &egui::Context) {
     let mut clicked_undo: Option<Action> = None;
     let mut copied = false;
     let mut add: Option<PathBuf> = None;
+    // (clear of the status line)
+    let line = if app.settings.status_bar && !app.fullscreen { crate::ui::status_bar::HEIGHT } else { 0.0 };
     let area = egui::Area::new(egui::Id::new("toasts"))
-        .anchor(egui::Align2::RIGHT_BOTTOM, [-12.0, -12.0])
+        .anchor(egui::Align2::RIGHT_BOTTOM, [-12.0, -12.0 - line])
         .order(egui::Order::Foreground)
         .show(ctx, |ui| {
             // (an Area lays out in the width it had last time: a long message after a short one became a column)

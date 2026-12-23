@@ -894,8 +894,7 @@ pub fn show(ui: &mut egui::Ui, state: &mut TimelineState, mut c: TimelineCtx<'_>
                 // the last ones come after the key was let go)
                 delta.y += zoom.ln() * 400.0;
                 zoom = 1.0;
-            }
-            if wheel_zoom && !mods.alt && !mods.shift && !mods.command && delta.y != 0.0 && delta.x.abs() < 0.5 {
+            } else if wheel_zoom && !mods.alt && !mods.shift && !mods.command && delta.y != 0.0 && delta.x.abs() < 0.5 {
                 zoom *= (delta.y * 0.0035).exp();
                 delta.y = 0.0;
             }

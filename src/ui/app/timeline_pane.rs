@@ -26,8 +26,8 @@ fn unnamed_button(
     icon_button(ui, pal, id, icon, tip, on)
 }
 
-/// The toolbar's toggles by their names on the buttons, and Fit's.
-const NAMES: [&str; 5] = ["Snapping", "Linked", "Close Gaps", "Follow", "Fit"];
+/// The toolbar's toggles by their names on the buttons, Fit's and the flag's.
+const NAMES: [&str; 6] = ["Snapping", "Linked", "Close Gaps", "Follow", "Fit", "Marker"];
 
 /// The time on screen, as the zoom menu's button says it.
 fn span_text(view: (f64, f64, f32)) -> String {
@@ -38,7 +38,7 @@ fn span_text(view: (f64, f64, f32)) -> String {
 fn toolbar_w(ui: &egui::Ui, view: (f64, f64, f32), over: bool) -> f32 {
     let font = egui::TextStyle::Button.resolve(ui.style());
     let span = ui.painter().layout_no_wrap(span_text(view), font, egui::Color32::WHITE).size().x;
-    let zoom = span + 2.0 * ui.spacing().button_padding.x + crate::ui::tools::icon_size().x + 26.0;
+    let zoom = span + 2.0 * ui.spacing().button_padding.x + 28.0;
     NAMES.iter().map(|n| named_button_w(ui, n) + 2.0).sum::<f32>() - 2.0 + zoom + if over { 110.0 } else { 0.0 }
 }
 
@@ -77,7 +77,7 @@ fn toolbar(
         // ws:simplicity (change 223): a flag adds a marker at the playhead, the same as M
         ui.add_space(6.0);
         let mtip = tip("Add Marker", Action::AddMarker);
-        if icon_button(ui, pal, ui.id().with("tl_marker"), Glyph::Flag, &mtip, false).clicked() {
+        if button(ui, pal, ui.id().with("tl_marker"), Glyph::Flag, NAMES[5], &mtip, false).clicked() {
             out.push(Action::AddMarker);
         }
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
