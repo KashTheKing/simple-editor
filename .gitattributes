@@ -20,3 +20,6 @@ library/thread/*.css text eol=lf
 
 # feat/styles-context: built-in styles are include_str!d and parsed / compared as LF text (styles_tools_list_get_and_learn_status)
 library/styles/*.md text eol=lf
+
+# library/index.json holds each file's size and hash as GitHub serves it (LF): a CRLF checkout fails library_index_matches_files
+library/** text=auto eol=lf

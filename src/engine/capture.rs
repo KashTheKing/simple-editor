@@ -1911,6 +1911,11 @@ Error opening input file dummy.
     #[test]
     fn paused_preview_never_pauses_the_recording() {
         let Some(dir) = test_dir("preview") else { return };
+        #[cfg(windows)]
+        if crate::media::d3d::test_device().is_none() {
+            eprintln!("SKIPPED: no Direct3D video device (gdigrab records, at its own preview rate)");
+            return;
+        }
         let out = dir.join("rec.mp4");
         let cap = start_screen(ScreenCaptureOptions {
             out: out.clone(),
@@ -2076,6 +2081,10 @@ Error opening input file dummy.
     #[cfg(windows)]
     fn app_recording_end_to_end() {
         let Some(dir) = test_dir("app") else { return };
+        if crate::media::d3d::test_device().is_none() {
+            eprintln!("SKIPPED: no Direct3D video device");
+            return;
+        }
         use windows::Win32::UI::WindowsAndMessaging::*;
         let win = unsafe {
             CreateWindowExW(

@@ -3092,16 +3092,19 @@ mod tests {
         wait_frame(&mut p, 0.6, (320, 240));
         assert!(p.cache_hits() > h2, "an identical project must keep the cache");
 
-        // an edit that touches the clip evicts its span: the same seek renders fresh
+        // an edit that touches the clip evicts its span: the same seek renders fresh, without the clip (the picture is
+        // what counts: a busy machine may serve the fresh frame twice, and that is a cache hit too)
         let mut edited = project.clone();
         let (_, clip) = edited.all_clips().next().expect("one clip");
         let id = clip.id;
-        edited.clip_mut(id).unwrap().speed = 2.0;
-        let h3 = p.cache_hits();
+        edited.clip_mut(id).unwrap().enabled = false;
         p.set_project(&edited);
         p.seek(0.6);
-        wait_frame(&mut p, 0.6, (320, 240));
-        assert_eq!(p.cache_hits(), h3, "an edit inside the clip's span must evict its frames");
+        let t0 = Instant::now();
+        while centre(&wait_frame(&mut p, 0.6, (320, 240)))[0] > 70 {
+            assert!(t0.elapsed() < Duration::from_secs(5), "an edit inside the clip's span must evict its frames");
+            sleep(Duration::from_millis(10));
+        }
     }
 
     /// `spans_using_source`: direct users (case-insensitive), transition widening, nested

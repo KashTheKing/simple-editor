@@ -83,6 +83,8 @@ jobs:
             brew install --quiet ffmpeg-full && echo "$(brew --prefix ffmpeg-full)/bin" >> "$GITHUB_PATH" # plain ffmpeg has no zscale: no HDR
           else
             choco install ffmpeg --no-progress -y
+            # the programs themselves, not Chocolatey's launchers: killing a launcher leaves its ffmpeg running
+            echo 'C:\ProgramData\chocolatey\lib\ffmpeg\tools\ffmpeg\bin' >> "$GITHUB_PATH"
           fi
       - name: Test
         run: |

@@ -3279,14 +3279,17 @@ mod driver_tests {
             let rc = wglCreateContext(dc).ok()?;
             wglMakeCurrent(dc, rc).ok()?;
             let dll = GetModuleHandleA(s!("opengl32.dll")).ok()?;
-            Some(glow::Context::from_loader_function(|name| {
+            let gl = glow::Context::from_loader_function(|name| {
                 let c = std::ffi::CString::new(name).unwrap();
                 let p = PCSTR(c.as_ptr() as _);
                 match wglGetProcAddress(p) {
                     Some(f) if f as usize > 3 => f as *const _,
                     _ => GetProcAddress(dll, p).map_or(std::ptr::null(), |f| f as *const _),
                 }
-            }))
+            });
+            // Windows' own software OpenGL (no graphics driver: a server, a CI machine) is 1.1, without shaders
+            let v = gl.version();
+            ((v.major, v.minor) >= (3, 3)).then_some(gl)
         }
     }
 

@@ -258,7 +258,7 @@ mod tests {
     /// re-used, not re-registered, for the next frame.
     #[test]
     fn gpu_frames_reach_the_layer_texture_through_the_interop() {
-        let (Some(gl), Some(device)) = (gl(), crate::media::mf::d3d_device()) else {
+        let (Some(gl), Some(device)) = (gl(), crate::media::d3d::test_device()) else {
             eprintln!("SKIPPED: no OpenGL driver / D3D11 video device");
             return;
         };
@@ -310,7 +310,7 @@ mod tests {
     /// uploaded as bytes, and its source is told to go back to CPU frames.
     #[test]
     fn without_the_interop_gpu_frames_fall_back_to_a_readback() {
-        let (Some(gl), Some(device)) = (gl(), crate::media::mf::d3d_device()) else {
+        let (Some(gl), Some(device)) = (gl(), crate::media::d3d::test_device()) else {
             eprintln!("SKIPPED: no OpenGL driver / D3D11 video device");
             return;
         };

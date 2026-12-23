@@ -1195,6 +1195,11 @@ mod tests {
     /// The engine's clock in reverse, with the sound driving it: 1x and 2x backwards in real time.
     #[test]
     fn reverse_plays_backwards_at_the_speed() {
+        #[cfg(windows)]
+        if crate::media::d3d::test_device().is_none() {
+            eprintln!("SKIPPED: no hardware video decoder (reversing decodes whole runs, faster than they play)");
+            return;
+        }
         let Some(f) = crate::player::tracks::tests::two_audio_one_sub() else { return };
         let e = Engine::start(&f, 3.8, false, false);
         assert!(until(|| e.info().is_some()));
