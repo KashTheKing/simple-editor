@@ -12,10 +12,9 @@ below, time running left to right, and the red **playhead** marking the frame th
 
 One row above the tracks:
 
-- **Tools**: **Select** (<kbd>V</kbd>), **Ripple Edit** and **Rolling Edit** (<kbd>N</kbd>), **Slip**
-  (<kbd>Y</kbd>) and **Slide**, the **Blade** (<kbd>C</kbd>), and **Hand** (<kbd>H</kbd>) and **Zoom**
-  (<kbd>Z</kbd>). Tools that share a button (Ripple / Rolling, Slip / Slide, Hand / Zoom) show a small
-  corner mark: right-click the button, or hold it, to pick the other one. Right-click any tool to hide
+- **Tools**: **Select** (<kbd>V</kbd>), the **Blade** (<kbd>C</kbd>), and one button for the others: **Ripple Edit**,
+  **Rolling Edit** (<kbd>N</kbd>), **Slip** (<kbd>Y</kbd>), **Slide**, **Hand** (<kbd>H</kbd>) and **Zoom**. It shows the
+  one used last, with a small corner mark: right-click it, or hold it, to pick another. Right-click any tool to hide
   it or bring hidden ones back.
 - **Snapping** (the magnet, <kbd>S</kbd>) and **Linked Selection** (the chain): with Linked Selection
   on, clicking a clip also selects its linked audio or video.
@@ -23,10 +22,17 @@ One row above the tracks:
   **Marker** tool (<kbd>Shift+M</kbd>), the **Pen** (<kbd>P</kbd>, a click puts an opacity or volume
   keyframe on a clip) and, if you bind keys to them in Settings ▸ Hotkeys, Track Select and Spacer.
   Text, shapes, Draw, Mask and Crop live on the [Preview's tool rail](viewer.mdx#the-tool-rail).
-- On the right: zoom out, the zoom slider, zoom in, and **Zoom to Fit** (<kbd>Shift+Z</kbd>).
+- **The flag** adds a marker at the playhead (<kbd>M</kbd>).
+- On the right: the time on screen ("0:12–1:24"). Click it to show everything, the selection, or a set length from
+  5 seconds to 10 minutes. Beside it, **Zoom to Fit** (<kbd>Shift+Z</kbd>).
 
-Scroll to move up and down, <kbd>Shift</kbd>+scroll to move sideways, <kbd>Ctrl</kbd>+scroll to zoom,
-and drag with the middle mouse button to pan. Click or drag on the ruler to move the playhead.
+The mouse wheel zooms around the pointer, <kbd>Shift</kbd>+wheel moves sideways, <kbd>Ctrl</kbd>+wheel up and down, and
+<kbd>Alt</kbd>+wheel changes the track's height. Untick **Settings ▸ General ▸ Mouse wheel zooms the timeline** for a wheel
+that scrolls and zooms with <kbd>Ctrl</kbd>. On a Mac's trackpad two fingers always pan and a pinch zooms. Drag with the middle
+mouse button to pan. Click or drag on the ruler to move the playhead; a double-click on it shows the whole project.
+
+<kbd>Z</kbd> zooms to the selected clips (or In to Out), and back when pressed again. Until you zoom or scroll yourself, the
+view keeps the whole project in sight as it grows.
 
 ## Select
 
@@ -35,7 +41,7 @@ and drag with the middle mouse button to pan. Click or drag on the ruler to move
 - <kbd>Ctrl</kbd>+click adds or removes a clip, <kbd>Shift</kbd>+click adds one.
 - **Drag across empty track space** to select everything in the box (<kbd>Shift</kbd>+drag adds to the
   selection).
-- **Click an empty gap** between clips to select the gap; <kbd>Delete</kbd> then closes it.
+- **Double-click an empty gap** between clips to select the gap; <kbd>Delete</kbd> then closes it.
 - <kbd>Ctrl+A</kbd> selects everything, <kbd>A</kbd> / <kbd>Shift+A</kbd> everything after / before the
   playhead.
 - **Link / Unlink** (<kbd>Ctrl+L</kbd>) ties clips together or splits a video from its sound.
@@ -182,8 +188,8 @@ the Library; drag one onto the timeline to use it again.
 
 ## Markers
 
-- Press <kbd>M</kbd> to add a marker at the playhead. If a selected clip is under the playhead, the marker
-  sticks to that clip; otherwise it goes on the ruler.
+- Press <kbd>M</kbd> to add a marker at the playhead, on the ruler. **Add ▸ Add Marker on Clip** in a clip's
+  right-click menu puts it on that clip instead, and it moves with it.
 - Drag a marker to move it, double-click it to jump there, right-click it to rename, delete or colour it.
 - The **Markers** panel (<kbd>Ctrl+8</kbd>) lists them all; click one to jump to it. See
   [Advanced](advanced.mdx#markers).

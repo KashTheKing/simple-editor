@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+### A new look: Aero
+- **Aero** is the default look: a bright sky behind glass panes, glossy buttons, full-colour icons in the Library, bigger text and targets. Settings that still had Cozy move over once; Cozy and Sharp are in Settings ▸ Appearance.
+- **Navigator**: hold Alt alone for a card with every page, the everyday panels and jobs, and a search box over every command. Let go over a tile to run it.
+- **Status line** along the bottom: what is selected and how long it is, the tool, snapping, playing or paused.
+- **Page bar** with Edit, Color, Audio and Export; Media, Plan and Animate are in Window ▸ Pages ▸ Show in the page bar. The **Window menu** lists eight panels, the rest under More panels with a filter. The **Gallery** shows four tabs, the rest under More. Color wheels, curves and scopes share one strip.
+- **Timeline**: the mouse wheel zooms around the pointer (Shift sideways, Ctrl up and down, Alt track height; Settings ▸ General turns it off), and on a Mac's trackpad two fingers pan as before. **Z** zooms to the selection and back. The view keeps the whole project in sight until you zoom or scroll. The time on screen replaces the zoom slider. A double-click on the ruler shows everything, one on a gap selects it. Wider trim edges, a name on the snap line, hatched locked tracks, bigger track buttons, and the volume line and fade handles only on the clip under the pointer or selected.
+- **M** always adds a marker to the timeline, and so does the flag above it; Add Marker on Clip is in the clip's menu. A message offers Undo instead of the Markers panel opening.
+- **Voiceover** is one big Record button; after a take a card offers Keep or Again.
+- **Ask about the selection** in a small box over the Preview. The **Inspector** is quiet when nothing is selected, with the project's settings one click away.
+- **Plain words find commands** ("cut", "slow motion", "louder"). Plain names: Device Preview, Export Progress, Project Notes, References, Pre-render.
+- A clean timeline import skips the report, and What's New is a message with a button.
+- The wheel over a tab bar slides its tabs.
+
 ### macOS
 - **Simple Editor runs on Macs**: macOS 13 or later, Apple silicon and Intel, one app in a disk image. It has the features of the Windows app; what it can't do yet is at the end of this list. Projects open on both systems and find their media by folder and name, also XML, EDL and Shotcut files.
 - **Mac windows and menus**: the red, yellow and green buttons, full screen, zoom, a menu bar with Settings, New Window and Help. ⌘Q, the Dock's Quit and logging out ask about unsaved changes; ⌘W closes the window in front of the panels, the tab, the project, then the main window.
@@ -30,8 +43,8 @@
 - **Undo says what it undoes**: Edit ▸ Undo and Redo name the step, a message says what was undone, History names every timeline drag, and a step that changed nothing no longer costs a press. A message's Undo button goes away once something else was edited.
 - **Clicking a clip's volume line or fade handle** selects the clip instead of changing its level. Trim Start / End to Playhead trims the linked sound too, and no longer shrinks a clip to nothing when the playhead is outside it.
 - **The timeline shows more at rest**: the selected edit point, a clearer selection, a closed eye on disabled clips, R / M on rippling and magnetic tracks, the x on timeline tabs. Keys and drops that can't do anything say why. A new timeline shows 30 seconds and its first clips come into view.
-- **Export outcome**: Rendering and Jobs say how the last export ended (the file, Done, Failed or Cancelled) and what to do next. Saving a project for the first time names it after its file, and Export suggests that name.
-- **Keep controls visible** (Settings ▸ Appearance, Window menu): icon buttons show their names, the timeline's edit tools too, and the player's and full-screen bars stay up. Off by default.
+- **Export outcome**: Export Progress and Jobs say how the last export ended (the file, Done, Failed or Cancelled) and what to do next. Saving a project for the first time names it after its file, and Export suggests that name.
+- **Keep controls visible** (Settings ▸ Appearance, Window menu): icon buttons show their names, the timeline's edit tools too, fade handles and volume lines are on every clip, and the player's and full-screen bars stay up. Off by default.
 - **Questions take the keyboard**: in "Unsaved changes" Enter saves, Tab picks another button and Esc cancels; Esc closes more windows, Speed / Retime applies on Enter. Shortcuts keep working after Tab reached a button, Tab starts at the menus, and the focused button is outlined.
 - **The palette** finds commands by name without the `>`, and a clip's name no longer brings up a task first. Greyed menu rows say why.
 - **The project's name** is in the top bar, with a dot while there are unsaved changes.

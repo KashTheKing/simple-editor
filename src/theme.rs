@@ -941,6 +941,9 @@ mod tests {
             }
         }
         assert!(contrast(rgb(p.text_dim), rgb(p.header)) >= 4.5, "dim");
+        for (name, ink) in [("warning", v.warn_fg_color), ("error", v.error_fg_color), ("link", v.hyperlink_color)] {
+            assert!(contrast(rgb(ink), rgb(p.header)) >= 4.5, "{name}");
+        }
         assert!(contrast(rgb(v.widgets.active.text_color()), rgb(v.widgets.active.weak_bg_fill)) >= 4.5, "pressed");
         apply_visuals(&ctx, "dark", &PaletteOverride::default(), "cozy");
         assert!(!aero());
@@ -1135,9 +1138,23 @@ fn aero_visuals(dark: bool, ov: &PaletteOverride) -> Visuals {
         v.widgets.hovered.fg_stroke.color = Color32::from_rgb(8, 30, 60);
         v.widgets.open.fg_stroke.color = ink;
     }
-    v.hyperlink_color = accent;
+    // (as text on glass the bright ones are too pale)
+    v.hyperlink_color = if dark { accent } else { accent_ink(accent) };
+    if !dark {
+        v.warn_fg_color = Color32::from_rgb(168, 66, 0);
+        v.error_fg_color = Color32::from_rgb(190, 18, 18);
+    }
     v.slider_trailing_fill = true;
     v
+}
+
+/// The accent as text: as it is, or in Aero as dark as it takes to read on a bright pane.
+pub fn accent_ink(accent: Color32) -> Color32 {
+    if !aero() {
+        return accent;
+    }
+    let reads = |c: &Color32| contrast([c.r(), c.g(), c.b()], [208, 226, 246]) >= 4.5;
+    (0..20).map(|k| darken(accent, 1.0 - k as f32 * 0.05)).find(reads).unwrap_or(Color32::from_rgb(18, 38, 66))
 }
 
 /// Button fill at rest in Aero (unique: `aero_post_paint` swaps any rect of exactly this fill for gel).

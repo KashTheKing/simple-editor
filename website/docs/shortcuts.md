@@ -93,7 +93,7 @@ On a Mac, read Ctrl as ⌘ and Alt as ⌥. The few commands with another key the
 | Step Forward 10 Frames | <kbd>Shift+Right</kbd> |
 | Previous Keyframe | <kbd>Alt+Left</kbd> |
 | Next Keyframe | <kbd>Alt+Right</kbd> |
-| Movie Mode | - |
+| Pre-render | - |
 | Audio Only | - |
 | Fast Review | - |
 | Use Proxies | - |
@@ -108,6 +108,7 @@ On a Mac, read Ctrl as ⌘ and Alt as ⌥. The few commands with another key the
 | Mark Out | <kbd>O</kbd> |
 | Clear In / Out | <kbd>Alt+X</kbd> |
 | Add Marker at Playhead | <kbd>M</kbd> |
+| Add Marker on Clip | - |
 | Mark Clip (In/Out from clip under playhead) | <kbd>X</kbd> |
 | Go to In | <kbd>Shift+I</kbd> |
 | Go to Out | <kbd>Shift+O</kbd> |
@@ -141,6 +142,7 @@ On a Mac, read Ctrl as ⌘ and Alt as ⌥. The few commands with another key the
 | Zoom In | <kbd>Ctrl+Equals</kbd> |
 | Zoom Out | <kbd>Ctrl+Minus</kbd> |
 | Zoom to Fit | <kbd>Shift+Z</kbd> |
+| Zoom to Selection | <kbd>Z</kbd> |
 | Toggle Snapping | <kbd>S</kbd> |
 | Back to Parent Timeline | <kbd>Alt+Up</kbd> |
 | Join Through Edit | <kbd>Ctrl+J</kbd> |
@@ -365,7 +367,7 @@ On a Mac, read Ctrl as ⌘ and Alt as ⌥. The few commands with another key the
 | Slip Tool | <kbd>Y</kbd> |
 | Pen Tool | <kbd>P</kbd> |
 | Hand Tool | <kbd>H</kbd> |
-| Zoom Tool | <kbd>Z</kbd> |
+| Zoom Tool | - |
 | Spacer Tool | - |
 | Track Select Forward Tool | - |
 | Track Select Backward Tool | - |

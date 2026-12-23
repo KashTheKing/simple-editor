@@ -40,7 +40,7 @@ ramping, transitions, blend modes), Simple Editor also has:
 - Node-graph editor for effects
 - CapCut-style templates and containers
 - Effect and transition presets
-- 25+ built-in themes, plus your own custom theme, in cozy or sharp style
+- 25+ built-in themes, plus your own custom theme, in Aero, cozy or sharp style
 - Fully customizable editor layout
 - Planning and to-do lists for your project
 - Auto-keyframing and velocity tools for smooth animation

@@ -399,7 +399,7 @@ fn card(ui: &mut egui::Ui, c: &CardInfo) -> egui::Response {
     let fill = if resp.hovered() { v.widgets.hovered.weak_bg_fill } else { v.faint_bg_color };
     let border = if resp.hovered() { v.selection.stroke.color } else { v.widgets.noninteractive.bg_stroke.color };
     if crate::theme::aero() {
-        crate::theme::gloss(&p, rect, 8.0, fill, resp.is_pointer_button_down_on());
+        crate::theme::gloss(&p, rect, 8.0, crate::theme::lighten_pub(fill, 0.35), resp.is_pointer_button_down_on());
         if resp.hovered() {
             p.rect_stroke(rect, 8.0, Stroke::new(1.5, border), StrokeKind::Inside);
         }

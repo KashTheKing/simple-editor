@@ -28,7 +28,7 @@ pub(super) fn appearance(ui: &mut egui::Ui, s: &mut Settings) -> bool {
     // ---- usability ----
     if ui
         .checkbox(&mut s.keep_controls, "Keep controls visible")
-        .on_hover_text("Icon buttons show their names, and the player and full-screen bars stay up")
+        .on_hover_text("Icon buttons show their names, clips their fade handles and volume line, and the player and full-screen bars stay up")
         .changed()
     {
         crate::ui::set_always_show(s.keep_controls);

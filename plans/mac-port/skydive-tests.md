@@ -33,12 +33,12 @@ what it found. The check line below each case says what that looks at.
 
 ## Reading the window
 
-- Top row: Home, then the menus File, Edit, Clip, Timeline, Playback, Window, Help, then the pages Media, Plan, Edit, Animate,
-  Color, Audio, Export, then the project's name. "Edit" is there twice: the MENU is left, beside File; the PAGE is in the darker group.
+- Top row: Home, then the menus File, Edit, Clip, Timeline, Playback, Window, Help, then the pages Edit, Color, Audio, Export, then the project's name. "Edit" is there twice: the MENU is left, beside File; the PAGE is in the white group.
+- Bottom row (the status line): what is selected at the left; the tool, snapping and "Paused" / "Playing" at the right.
 - A dot before the project's name means unsaved changes.
 - Panes on the Edit page: Library (left), Preview (middle), Inspector (right), Timeline (below).
 - "The time" is the timecode at the lower left of the Preview, above In, Out and Marker.
-- A selected clip has a light outline with a blue edge, and its name at the top of the Inspector.
+- A selected clip has a blue outline, and its name at the top of the Inspector.
 - Click a clip on its name at its top left. The name of a file is also in the Library: read which pane you are in.
 - A value box: one click selects what is in it. Type, then Return. Escape keeps the old value.
 - In a file panel: Cmd+Shift+G, type a folder's full path, Return.
@@ -54,7 +54,7 @@ what it found. The check line below each case says what that looks at.
    - If a question about two screens is up: click `Keep one screen`.
    - On Home click the card `Blank`. **Shows:** the Edit page of a project "Untitled", with "Drop video, audio or images here" in the Library.
 2. Click `File`, then `Settings…`. **Shows:** a window "Settings" with a row of tabs.
-3. Click `Appearance`, then `Keep controls visible`. **Shows:** a tick in its circle, and names under the icons at once (Select, Crop, Text... on the picture; Home, Jobs, Quick export at the top), and beside those above the timeline (Selection, Ripple Edit, Slip...).
+3. Click `Appearance`, then `Keep controls visible`. **Shows:** a tick in its circle, and names under the icons at once (Select, Crop, Text... on the picture; Home, Jobs, Quick export at the top), and beside those above the timeline (Selection, Razor, Ripple Edit, Snapping...).
 4. Press `Escape`. **Shows:** Settings is gone.
 
 Also in the menu: `Window` ▸ `Keep Controls Visible`.
@@ -116,7 +116,7 @@ Also in the menu: `Window` ▸ `Keep Controls Visible`.
 3. Click that clip. **Shows:** Timing and Audio in the Inspector.
 4. `Duration`: type `10`, Return. **Shows:** 00:00:10:00.
 5. `Volume`: type `-12`, Return. **Shows:** -12.0 dB, the line across the clip lower.
-6. `Fade out`: type `2`, Return. **Shows:** 2.0 s, a slanted line at the clip's end.
+6. Scroll down with the pointer over the Inspector until `Fade out` is on screen. `Fade out`: type `2`, Return. **Shows:** 2.0 s, a slanted line at the clip's end.
 7. Press Cmd+S.
 
 **Pass:** check 7: 10 s long, -12 dB (0.251), 2 s fade.
@@ -208,13 +208,16 @@ ffmpeg -v error -y -ss 6 -i dist/skydive/out/trip-final.mp4 -frames:v 1 dist/sky
 
 - **Shrunk pictures.** Names under icons are 9 pt: look at a full-size picture when a screenshot is scaled below about 1280 wide.
 - **Small windows.** Use 1280 x 800 or more. Below about 1200 wide the project's name and its dot are not shown, and only Home and Jobs have their names at the top; near the smallest size the last pages are in a `More` menu beside the others. In a narrow Library, Search and Filter are a second row. On the Audio page below 1280 the Inspector's keyframe buttons are past its edge: right-click the value, or use the Edit page.
-- **Small targets.** A clip's edge is 6 pt wide, the fade handle at its corner 10 pt, the volume line an 8 pt band. Use the values in the Inspector instead of dragging these.
+- **Small targets.** A clip's edge is 10 pt wide, the fade handle at its corner 10 pt, the volume line an 8 pt band. Use the values in the Inspector instead of dragging these.
 - **Same words twice.** "Edit" (menu, page), Format and Resolution (Export pane: the first ones change the project, those under Video the file), "Duration" (Library column, Inspector).
 - **Rows move.** A first title or music clip adds a track, so tracks shift down: take a new picture before clicking the timeline.
 - **One clip on the timeline.** The Preview then shows a player's time (0:00:00) without In, Out and Marker. Clicking it still takes a typed time.
 - **Messages cover the right end of the timeline** for up to 12 s. They have no close button.
 - **Long lists.** The Window menu is higher than an 800 pt window: scroll it. A title's Timing is below its Text settings: scroll the Inspector.
 - **Where the pointer is decides.** Keys such as Delete go to the pane under the pointer (outlined in blue with the setting on). Rest it over the Timeline before Delete.
+- **Hold Option alone** for half a second and the Navigator covers the window: a card of pages, panels and jobs. Escape closes it.
+- **The assistant's box** ("Ask about this clip...") lies over the lower part of the picture while a clip is selected. Settings ▸ General turns it off.
+- **The wheel over the timeline zooms** it; Shift and the wheel move it sideways. The time at the right above the timeline ("0:00.0–0:14.3") is what is on screen: click it for set lengths.
 - **Typing goes to the open box.** After a title, press Escape before using a shortcut.
 - **Only on hover:** explanations (tooltips), among them why a greyed row is greyed, and the whole path of a file.
 - **Playing makes sound.** No case needs it; Space plays and stops.

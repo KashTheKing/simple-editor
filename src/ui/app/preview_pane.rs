@@ -243,7 +243,8 @@ fn assistant_bubble(app: &mut App, ui: &mut egui::Ui) {
     // over the picture, clear of the transport under it; out of the way of a tool that draws there and of a drag
     let area = ui.max_rect().with_max_y(ui.max_rect().bottom() - crate::ui::media_bar::BAR_H);
     let bubble = egui::Id::new("assistant_bubble");
-    let on_it = |p: egui::Pos2| ui.memory(|m| m.area_rect(bubble)).is_some_and(|r| r.contains(p));
+    let was: Option<egui::Rect> = ui.data(|d| d.get_temp(bubble));
+    let on_it = |p: egui::Pos2| was.is_some_and(|r| r.contains(p));
     let dragging = ui.input(|i| i.pointer.primary_down().then(|| i.pointer.press_origin()).flatten()).is_some_and(|p| area.contains(p) && !on_it(p));
     if app.tools.tool != Tool::Select || app.preview.crop_mode || dragging {
         return;
@@ -258,46 +259,52 @@ fn assistant_bubble(app: &mut App, ui: &mut egui::Ui) {
     let w = (area.width() - 32.0).min(460.0);
     let mut send: Option<String> = None;
     let pal = app.palette;
-    // (with the windows, not above them: a dialog over the Preview covers it)
-    egui::Area::new(bubble)
-        .order(egui::Order::Middle)
-        .pivot(egui::Align2::CENTER_BOTTOM)
-        .fixed_pos(egui::pos2(area.center().x, area.bottom() - 10.0))
-        .show(ui.ctx(), |ui| {
-            let fill = if ui.visuals().dark_mode {
-                egui::Color32::from_rgba_unmultiplied(20, 30, 46, 225)
-            } else {
-                egui::Color32::from_rgba_unmultiplied(248, 252, 255, 230)
-            };
-            egui::Frame::new()
-                .fill(fill)
-                .stroke(egui::Stroke::new(1.0, pal.border))
-                .corner_radius(14u8)
-                .inner_margin(egui::Margin::symmetric(10, 8))
-                .shadow(egui::epaint::Shadow { offset: [0, 4], blur: 16, spread: 0, color: egui::Color32::from_black_alpha(60) })
-                .show(ui, |ui| {
-                    ui.set_width(w - 20.0);
-                    ui.horizontal(|ui| {
-                        let hint = format!("Ask about {what}…");
-                        let te = ui.add(egui::TextEdit::singleline(&mut text).hint_text(hint).desired_width(w - 110.0));
-                        let enter = te.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-                        let go = crate::ui::tools::primary_button(ui, &pal, crate::ui::tools::Glyph::Assistant, "Ask");
-                        if (enter || go.clicked()) && !text.trim().is_empty() {
-                            send = Some(std::mem::take(&mut text));
-                        }
-                    });
-                    ui.horizontal_wrapped(|ui| {
-                        // (one short row where the Preview is wide enough: it is there to be looked at)
-                        ui.spacing_mut().item_spacing = egui::vec2(6.0, 4.0);
-                        ui.spacing_mut().button_padding.x = 7.0;
-                        for s in ["Cut the silences", "Match the colours", "Add captions", "Make it punchier"] {
-                            if ui.small_button(egui::RichText::new(s).size(12.0)).clicked() {
-                                send = Some(format!("{s} for {what}"));
-                            }
-                        }
-                    });
+    // (part of the pane, not an area of its own: windows and menus cover it. As high as it was last time)
+    let h = was.map_or(80.0, |r| r.height());
+    let at = egui::Rect::from_min_size(egui::pos2(area.center().x - w / 2.0, area.bottom() - 10.0 - h), egui::vec2(w, h));
+    ui.interact(at, bubble.with("glass"), egui::Sense::CLICK | egui::Sense::DRAG); // nothing reaches the picture through it
+    let mut child = ui.new_child(egui::UiBuilder::new().id_salt(bubble).max_rect(at).layout(egui::Layout::top_down(egui::Align::Min)));
+    {
+        let ui = &mut child;
+        let fill = if ui.visuals().dark_mode {
+            egui::Color32::from_rgba_unmultiplied(20, 30, 46, 225)
+        } else {
+            egui::Color32::from_rgba_unmultiplied(248, 252, 255, 230)
+        };
+        egui::Frame::new()
+            .fill(fill)
+            .stroke(egui::Stroke::new(1.0, pal.border))
+            .corner_radius(14u8)
+            .inner_margin(egui::Margin::symmetric(10, 8))
+            .shadow(egui::epaint::Shadow { offset: [0, 4], blur: 16, spread: 0, color: egui::Color32::from_black_alpha(60) })
+            .show(ui, |ui| {
+                ui.set_width(w - 20.0);
+                ui.horizontal(|ui| {
+                    let hint = format!("Ask about {what}…");
+                    let te = ui.add(egui::TextEdit::singleline(&mut text).hint_text(hint).desired_width(w - 110.0));
+                    let enter = te.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                    let go = crate::ui::tools::primary_button(ui, &pal, crate::ui::tools::Glyph::Assistant, "Ask");
+                    if (enter || go.clicked()) && !text.trim().is_empty() {
+                        send = Some(std::mem::take(&mut text));
+                    }
                 });
-        });
+                ui.horizontal_wrapped(|ui| {
+                    // (one short row where the Preview is wide enough: it is there to be looked at)
+                    ui.spacing_mut().item_spacing = egui::vec2(6.0, 4.0);
+                    ui.spacing_mut().button_padding.x = 7.0;
+                    for s in ["Cut the silences", "Match the colours", "Add captions", "Make it punchier"] {
+                        if ui.small_button(egui::RichText::new(s).size(12.0)).clicked() {
+                            send = Some(format!("{s} for {what}"));
+                        }
+                    }
+                });
+            });
+    }
+    let now = child.min_rect();
+    if was != Some(now) {
+        ui.data_mut(|d| d.insert_temp(bubble, now));
+        ui.ctx().request_repaint(); // (only when it changed: in its place next frame)
+    }
     ui.data_mut(|d| d.insert_temp(id, text));
     if let Some(req) = send {
         if let Err(e) = super::assistant_ctl::ask(app, &req) {

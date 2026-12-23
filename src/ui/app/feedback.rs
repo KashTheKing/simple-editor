@@ -176,7 +176,7 @@ pub(super) fn draw(app: &mut App, ctx: &egui::Context) {
                 egui::Frame::popup(ui.style()).show(ui, |ui| {
                     let color = match t.kind {
                         ToastKind::Info => ui.visuals().text_color(),
-                        ToastKind::Success => palette.selection,
+                        ToastKind::Success => crate::theme::accent_ink(palette.selection),
                         ToastKind::Warn => ui.visuals().warn_fg_color,
                         ToastKind::Error => ui.visuals().error_fg_color,
                     };

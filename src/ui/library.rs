@@ -1830,7 +1830,7 @@ fn header(
         // right to left, so the button keeps its size and the search box takes the rest
         let search = |ui: &mut egui::Ui, state: &mut LibraryState| {
             let text = RichText::new(&title);
-            let text = if n_on > 0 { text.color(palette.accent).strong() } else { text };
+            let text = if n_on > 0 { text.color(crate::theme::accent_ink(palette.accent)).strong() } else { text };
             menu::button(ui, text, |ui| filter_menu(ui, state, labels, palette));
             ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| search_box(ui, state, palette));
         };

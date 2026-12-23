@@ -717,7 +717,7 @@ fn body(app: &mut App, ui: &mut egui::Ui, p: &Plugin) {
             ui.label(&p.manifest.description);
         }
         if let Some(Some(tag)) = app.plugins.update_found.get(&p.manifest.id) {
-            ui.colored_label(app.palette.accent, format!("Update available: {tag}"));
+            ui.colored_label(crate::theme::accent_ink(app.palette.accent), format!("Update available: {tag}"));
         }
         if app.plugins.updates.contains_key(&p.manifest.id) {
             ui.horizontal(|ui| {

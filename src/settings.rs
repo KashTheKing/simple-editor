@@ -594,7 +594,7 @@ pub struct Settings {
     /// The pages in switcher order (Alt+1..6 = the first six): built-ins (`ui::layout::PAGES` names)
     /// and custom ones, any of them deletable. Missing in an older file = the six built-ins.
     pub pages: Vec<String>,
-    /// ws:simplicity (change 41): pages kept off the page bar (View ▸ Pages ticks them back on). Their
+    /// ws:simplicity (change 41): pages kept off the page bar (Window ▸ Pages ticks them back on). Their
     /// layouts and keys stay. Missing in an older file = Media, Plan and Animate, like a fresh install.
     #[serde(default = "default_hidden_pages")]
     pub hidden_pages: Vec<String>,

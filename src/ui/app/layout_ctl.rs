@@ -695,7 +695,7 @@ pub(super) fn page_switcher(app: &mut App, ui: &mut egui::Ui, right: f32) {
                     if menu::row(ui, None, "Duplicate", "").clicked() {
                         op = Some(PageOp::Duplicate(page.clone()));
                     }
-                    if menu::row(ui, None, "Hide", "").on_hover_text("View ▸ Pages brings it back").clicked() {
+                    if menu::row(ui, None, "Hide", "").on_hover_text("Window ▸ Pages brings it back").clicked() {
                         op = Some(PageOp::Hide(page.clone()));
                     }
                     let del = ui.add_enabled_ui(all.len() > 1, |ui| menu::row(ui, None, "Delete", ""));

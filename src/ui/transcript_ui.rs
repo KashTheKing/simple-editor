@@ -266,7 +266,7 @@ pub fn show(
                         let selected = st.sel.is_some_and(|(a, b)| i >= a && i <= b);
                         let active = ph >= w.0 && ph < w.1;
                         let text = if active {
-                            RichText::new(&w.2).color(palette.accent).strong()
+                            RichText::new(&w.2).color(crate::theme::accent_ink(palette.accent)).strong()
                         } else {
                             RichText::new(&w.2)
                         };
