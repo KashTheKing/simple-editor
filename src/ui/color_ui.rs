@@ -254,7 +254,7 @@ pub fn grade_panel(ui: &mut egui::Ui, clip: &mut Clip, lt: f64, palette: &Palett
         }
     });
     ui.ctx().data_mut(|d| d.insert_temp(bars_id, bars));
-    let size = ((ui.available_width() - 40.0) / 4.0).min(ui.available_height() - 50.0).clamp(60.0, 170.0);
+    let size = ((ui.available_width() - 40.0) / 4.0).min(ui.available_height() - 2.0 * ui.spacing().interact_size.y - 4.0 * ui.spacing().item_spacing.y).clamp(60.0, 170.0);
     ui.horizontal_top(|ui| {
         for w in 0..4 {
             if bars {

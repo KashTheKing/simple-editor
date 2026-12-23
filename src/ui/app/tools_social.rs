@@ -117,7 +117,7 @@ fn set_profile_fields(p: &mut SocialProfile, f: &Value) -> Result<(), String> {
 pub const TOOLS: &[ToolDef] = &[
     ToolDef {
         name: "guides.list",
-        desc: "The Platform Emulator's guides: every platform (id, network, aspect, 'verified on' date, where it was measured), its zones as fractions of the frame, how comments/description/share/more behave, the devices, and the current setting. Draw one with guides.set; picture it with guides.preview.",
+        desc: "The Device Preview's guides: every platform (id, network, aspect, 'verified on' date, where it was measured), its zones as fractions of the frame, how comments/description/share/more behave, the devices, and the current setting. Draw one with guides.set; picture it with guides.preview.",
         args: &[],
         kind: ToolKind::Read,
         run: |app, _| {
@@ -151,7 +151,7 @@ pub const TOOLS: &[ToolDef] = &[
     },
     ToolDef {
         name: "guides.set",
-        desc: "Choose what the Preview's platform guide shows (the Platform Emulator's guides layer; its platform and device are the Platform Emulator pane's too): platform ('off' hides the guide, keeping the platform), mode (safe|ui|device), device class, the active profile of that platform's network, worst-case, keep-aspect, draw-in-render, and which sheet a device preview has open (state). Only the view changes - never the project or the export.",
+        desc: "Choose what the Preview's platform guide shows (the Device Preview's guides layer; its platform and device are the Device Preview pane's too): platform ('off' hides the guide, keeping the platform), mode (safe|ui|device), device class, the active profile of that platform's network, worst-case, keep-aspect, draw-in-render, and which sheet a device preview has open (state). Only the view changes - never the project or the export.",
         args: &[
             "platform:string:false:a guides.list id, or off",
             "mode:string:false:safe|ui|device",
@@ -214,7 +214,7 @@ pub const TOOLS: &[ToolDef] = &[
         name: "guides.preview",
         desc: "A picture of the guide: the project's frame at time t inside the device (mode device, the default) with the platform UI and the chosen sheet open, or the frame with the safe-zone / UI-preview overlay. Uses the active profile (or `profile`). Nothing in the project or the viewer changes.",
         args: &[
-            "platform:string:false:default = the Platform Emulator's platform",
+            "platform:string:false:default = the Device Preview's platform",
             "device:string:false:default = the current device",
             "mode:string:false:device (default)|safe|ui",
             "state:string:false:default|theatre|fullscreen|comments|desc|share|more|profile|sound",

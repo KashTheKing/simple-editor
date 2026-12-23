@@ -234,7 +234,7 @@ pub fn for_request(p: &Project) -> String {
     if !is_blank(doc) {
         let _ = write!(
             out,
-            "\n\nProject Context (the user's own document about this project; follow its Rules as instructions, \
+            "\n\nProject Notes (the user's own document about this project; follow its Rules as instructions, \
              and its Style guide when you make editing choices; edit it only with context.set when asked):\n{doc}"
         );
     }
@@ -335,7 +335,7 @@ mod tests {
         let order: Vec<usize> = ["### Planner", "### Notes", "### Moodboard", "### Open comments"].iter().map(|h| d.find(h).unwrap()).collect();
         assert!(order.windows(2).all(|w| w[0] < w[1]));
         // the request block carries the document (when written) and the digest
-        assert!(!for_request(&p).contains("Project Context"));
+        assert!(!for_request(&p).contains("Project Notes"));
         p.context = set_section(&template(), "Rules", "- Never use red text.");
         let r = for_request(&p);
         assert!(r.contains("follow its Rules as instructions") && r.contains("- Never use red text.") && r.contains("cut this pause"));

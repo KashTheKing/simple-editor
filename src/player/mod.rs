@@ -90,6 +90,7 @@ struct Look {
     theme: String,
     palette: crate::theme::PaletteOverride,
     ui_look: String,
+    aero_migrated: bool,
     /// Audio Only's visualizer style, shared with the editor's (`Settings::visualizer_style`).
     visualizer_style: String,
     /// How it reacts and looks (`Settings::visualizer_look`), shared the same way.
@@ -267,7 +268,8 @@ impl PlayerApp {
             .ok()
             .and_then(|b| serde_json::from_slice(&b).ok())
             .unwrap_or_default();
-        crate::theme::apply_visuals(ctx, &look.theme, &look.palette, &look.ui_look);
+        let ui_look = crate::settings::look_now(&look.ui_look, look.aero_migrated);
+        crate::theme::apply_visuals(ctx, &look.theme, &look.palette, ui_look);
         crate::ui::set_always_show(look.keep_controls);
         let prefs: Prefs =
             std::fs::read(prefs_path()).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();

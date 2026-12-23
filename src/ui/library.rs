@@ -1208,7 +1208,7 @@ fn row(
                 // ws:simplicity: selected and hovered rows are glossy and outlined; resting rows get a
                 // faint hairline under them so each one reads as its own line
                 let shapes = if selected {
-                    crate::theme::gloss_shapes(rect, 5.0, v.selection.stroke.color, false)
+                    crate::theme::gloss_shapes(rect, 5.0, crate::theme::AERO_SELECT, false)
                 } else if ui.rect_contains_pointer(rect) {
                     crate::theme::gloss_shapes(rect, 5.0, v.widgets.hovered.weak_bg_fill, false)
                 } else {
@@ -1785,12 +1785,13 @@ fn empty_state(ui: &mut egui::Ui, palette: &Palette, resp: &mut LibraryResponse)
     let mid = r.center().y - if stacked { 34.0 } else { 14.0 };
     ui.painter().galley(egui::pos2(r.center().x, mid - prompt.size().y / 2.0), prompt, palette.text_dim);
     let at = if stacked { egui::vec2(0.0, 6.0) } else { egui::vec2(-62.0, 14.0) };
-    let slot = egui::Rect::from_center_size(r.center() + at, egui::vec2(110.0, 22.0));
-    if ui.put(slot, egui::Button::new("Import media…")).clicked() {
+    ui.spacing_mut().button_padding.x = 6.0; // (two fit side by side in the narrowest pane that has them so)
+    let slot = egui::Rect::from_center_size(r.center() + at, egui::vec2(116.0, ui.spacing().interact_size.y.max(22.0)));
+    if ui.put(slot, egui::Button::new("Import media…").wrap_mode(egui::TextWrapMode::Extend)).clicked() {
         resp.import = true;
     }
-    let slot = slot.translate(if stacked { egui::vec2(0.0, 28.0) } else { egui::vec2(124.0, 0.0) });
-    if ui.put(slot, egui::Button::new("Import folder…")).on_hover_text("A folder becomes a bin").clicked() {
+    let slot = slot.translate(if stacked { egui::vec2(0.0, slot.height() + 6.0) } else { egui::vec2(124.0, 0.0) });
+    if ui.put(slot, egui::Button::new("Import folder…").wrap_mode(egui::TextWrapMode::Extend)).on_hover_text("A folder becomes a bin").clicked() {
         resp.import_folder = true;
     }
 }
@@ -1822,7 +1823,7 @@ fn header(
     resp: &mut LibraryResponse,
     columns_changed: &mut bool,
 ) {
-    egui::Frame::new().fill(palette.panel).inner_margin(egui::Margin::symmetric(4, 3)).show(ui, |ui| {
+    egui::Frame::new().fill(crate::theme::strip(palette.panel)).inner_margin(egui::Margin::symmetric(4, 3)).show(ui, |ui| {
         // every filter in one menu; the button says how many are on
         let n_on = (state.kind_filter != 0) as u8 + (state.label_filter != 0) as u8 + state.unused_only as u8;
         let title = if n_on > 0 { format!("Filter ({n_on}) ▾") } else { "Filter ▾".into() };
@@ -1896,7 +1897,7 @@ fn filter_chips(ui: &mut egui::Ui, state: &mut LibraryState, labels: &Labels, pa
     #[cfg(test)]
     ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new("lib_filter_chips"), true));
     let margin = egui::Margin { left: 4, right: 4, top: 0, bottom: 3 };
-    egui::Frame::new().fill(palette.panel).inner_margin(margin).show(ui, |ui| {
+    egui::Frame::new().fill(crate::theme::strip(palette.panel)).inner_margin(margin).show(ui, |ui| {
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing = egui::vec2(4.0, 3.0);
             if state.kind_filter != 0 {

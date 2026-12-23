@@ -8,7 +8,8 @@
 //!
 //! `see <place>` / `gone <place>` (waits up to `patience` seconds, 10 at first), `patience <s>`,
 //! `tap|rtap|dtap <place>`, `beside <place>` (the text right of it: a form's value), `pull <place> => <dx> <dy>`,
-//! `wheel <place> => <dy>` (dy < 0 scrolls down), `key <Cmd+Shift+Z>`, `type <text>` (key by key),
+//! `wheel <place> => <dy>` (dy < 0 scrolls down), `key <Cmd+Shift+Z>`,
+//! `hold <Option> => <ms>` (a modifier alone), `type <text>` (key by key),
 //! `answer <file>[|<file>]` (what the next open or save panel returns), `texts <file>` (every text and its place),
 //! `copy <file> => <file>`.
 //! A step that cannot be done writes FAIL and ends the run.
@@ -31,6 +32,8 @@ struct State {
     open: Vec<ViewportId>,
     /// One set of events per frame.
     todo: VecDeque<(ViewportId, Modifiers, Vec<Event>)>,
+    /// A modifier held down alone, until then.
+    held: Option<(Modifiers, std::time::Instant)>,
     answer: Option<Vec<PathBuf>>,
     on: bool,
 }
@@ -60,6 +63,12 @@ pub fn input(raw: &mut egui::RawInput) {
             let (_, mods, events) = s.todo.pop_front().unwrap_or_default();
             raw.modifiers = mods;
             raw.events.extend(events);
+        } else if let Some((mods, until)) = s.held {
+            if std::time::Instant::now() < until {
+                raw.modifiers = mods;
+            } else {
+                s.held = None;
+            }
         }
     })
 }
@@ -127,7 +136,7 @@ pub fn step(cmd: &str, rest: &str) -> Option<Result<(), String>> {
     };
     let run = |f: &dyn Fn() -> Result<(), String>| Some(f());
     with(|s| s.on = true);
-    if with(|s| !s.todo.is_empty()) {
+    if with(|s| !s.todo.is_empty() || s.held.is_some()) {
         return Some(Err("still busy".into())); // the last step's events
     }
     let (place, to) = rest.split_once(" => ").unwrap_or((rest, ""));
@@ -159,6 +168,13 @@ pub fn step(cmd: &str, rest: &str) -> Option<Result<(), String>> {
         "key" => run(&|| {
             let (mods, key) = chord(rest).ok_or_else(|| format!("no such key: {rest}"))?;
             [true, false].iter().for_each(|&on| with(|s| s.todo.push_back((ViewportId::ROOT, mods, vec![hit(key, mods, on)]))));
+            Ok(())
+        }),
+        // a modifier on its own, down for so long and let go
+        "hold" => run(&|| {
+            let mods = place.split('+').try_fold(Modifiers::NONE, |m, p| Some(m | modifier(p)?)).ok_or_else(|| format!("no such key: {place}"))?;
+            let ms = to.first().map_or(500, |ms| *ms as u64);
+            with(|s| s.held = Some((mods, std::time::Instant::now() + std::time::Duration::from_millis(ms))));
             Ok(())
         }),
         "type" => run(&|| {
@@ -215,16 +231,19 @@ fn chord(s: &str) -> Option<(Modifiers, Key)> {
     let mut parts: Vec<&str> = s.split('+').collect();
     let key = Key::from_name(parts.pop()?)?;
     for p in parts {
-        mods = mods
-            | match p {
-                "Cmd" => Modifiers::COMMAND | Modifiers::MAC_CMD,
-                "Shift" => Modifiers::SHIFT,
-                "Option" => Modifiers::ALT,
-                "Control" => Modifiers::CTRL,
-                _ => return None,
-            };
+        mods = mods | modifier(p)?;
     }
     Some((mods, key))
+}
+
+fn modifier(p: &str) -> Option<Modifiers> {
+    Some(match p {
+        "Cmd" => Modifiers::COMMAND | Modifiers::MAC_CMD,
+        "Shift" => Modifiers::SHIFT,
+        "Option" => Modifiers::ALT,
+        "Control" => Modifiers::CTRL,
+        _ => return None,
+    })
 }
 
 #[cfg(test)]

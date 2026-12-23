@@ -240,7 +240,14 @@ fn assistant_bubble(app: &mut App, ui: &mut egui::Ui) {
     if !app.settings.assistant_bubble || app.fullscreen || app.selection.is_empty() || app.player.is_playing() {
         return;
     }
-    let area = ui.max_rect();
+    // over the picture, clear of the transport under it; out of the way of a tool that draws there and of a drag
+    let area = ui.max_rect().with_max_y(ui.max_rect().bottom() - crate::ui::media_bar::BAR_H);
+    let bubble = egui::Id::new("assistant_bubble");
+    let on_it = |p: egui::Pos2| ui.memory(|m| m.area_rect(bubble)).is_some_and(|r| r.contains(p));
+    let dragging = ui.input(|i| i.pointer.primary_down().then(|| i.pointer.press_origin()).flatten()).is_some_and(|p| area.contains(p) && !on_it(p));
+    if app.tools.tool != Tool::Select || app.preview.crop_mode || dragging {
+        return;
+    }
     if area.width() < 260.0 || area.height() < 160.0 {
         return;
     }
@@ -249,12 +256,13 @@ fn assistant_bubble(app: &mut App, ui: &mut egui::Ui) {
     let id = egui::Id::new("assistant_bubble_text");
     let mut text: String = ui.data(|d| d.get_temp(id)).unwrap_or_default();
     let w = (area.width() - 32.0).min(460.0);
-    let rect = egui::Rect::from_min_size(egui::pos2(area.center().x - w / 2.0, area.bottom() - 92.0), egui::vec2(w, 0.0));
     let mut send: Option<String> = None;
     let pal = app.palette;
-    egui::Area::new(egui::Id::new("assistant_bubble"))
-        .order(egui::Order::Foreground)
-        .fixed_pos(rect.min)
+    // (with the windows, not above them: a dialog over the Preview covers it)
+    egui::Area::new(bubble)
+        .order(egui::Order::Middle)
+        .pivot(egui::Align2::CENTER_BOTTOM)
+        .fixed_pos(egui::pos2(area.center().x, area.bottom() - 10.0))
         .show(ui.ctx(), |ui| {
             let fill = if ui.visuals().dark_mode {
                 egui::Color32::from_rgba_unmultiplied(20, 30, 46, 225)
@@ -279,8 +287,11 @@ fn assistant_bubble(app: &mut App, ui: &mut egui::Ui) {
                         }
                     });
                     ui.horizontal_wrapped(|ui| {
+                        // (one short row where the Preview is wide enough: it is there to be looked at)
+                        ui.spacing_mut().item_spacing = egui::vec2(6.0, 4.0);
+                        ui.spacing_mut().button_padding.x = 7.0;
                         for s in ["Cut the silences", "Match the colours", "Add captions", "Make it punchier"] {
-                            if ui.small_button(s).clicked() {
+                            if ui.small_button(egui::RichText::new(s).size(12.0)).clicked() {
                                 send = Some(format!("{s} for {what}"));
                             }
                         }

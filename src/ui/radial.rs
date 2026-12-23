@@ -23,7 +23,7 @@ use eframe::egui::{self, vec2, Align2, Color32, FontId, Pos2, Sense, Stroke};
 pub const HOLD_SECS: f64 = 0.3;
 /// How far the pointer may wander while Alt is held before the hold is an Alt+click or drag on its way.
 const STILL: f32 = 12.0;
-const TILE: egui::Vec2 = egui::vec2(142.0, 62.0);
+const TILE: egui::Vec2 = egui::vec2(148.0, 62.0);
 const COLS: usize = 5;
 const CARD_W: f32 = COLS as f32 * TILE.x + (COLS as f32 - 1.0) * 10.0 + 2.0 * 22.0;
 
@@ -111,6 +111,9 @@ pub struct Info<'a> {
 /// Read input, draw the Navigator while open. Returns the Action picked this frame.
 pub fn tick(ctx: &egui::Context, st: &mut RadialState, info: &Info, enabled: bool) -> Option<Action> {
     if !enabled {
+        if st.open_at.is_some() {
+            close(ctx, st);
+        }
         *st = RadialState::default();
         return None;
     }
@@ -130,7 +133,8 @@ pub fn tick(ctx: &egui::Context, st: &mut RadialState, info: &Info, enabled: boo
             st.moved = true;
         }
         if esc {
-            *st = RadialState { spoiled: alt, ..Default::default() };
+            close(ctx, st);
+            st.spoiled = alt;
             return None;
         }
         if st.held && !alt {
@@ -138,14 +142,14 @@ pub fn tick(ctx: &egui::Context, st: &mut RadialState, info: &Info, enabled: boo
             st.held = false;
             if st.moved {
                 if let Some(a) = st.hovered {
-                    *st = RadialState::default();
+                    close(ctx, st);
                     return Some(a);
                 }
             }
         } else if !st.held && alt_alone && !other && st.down_at.is_none() {
             st.down_at = Some(now); // Alt tapped again: closes on its release
         } else if !st.held && !alt && st.down_at.take().is_some() {
-            *st = RadialState::default();
+            close(ctx, st);
             return None;
         }
         return draw(ctx, st, info);
@@ -190,7 +194,7 @@ fn draw(ctx: &egui::Context, st: &mut RadialState, info: &Info) -> Option<Action
     let screen = ctx.content_rect();
     let light = pal.bg.r() as u32 + pal.bg.g() as u32 + pal.bg.b() as u32 > 380;
     let mut picked = None;
-    let mut close = false;
+    let mut shut = false;
     // the veil: frosts the editor and takes every click outside the card
     egui::Area::new(egui::Id::new("navigator_veil"))
         .order(egui::Order::Foreground)
@@ -210,7 +214,7 @@ fn draw(ctx: &egui::Context, st: &mut RadialState, info: &Info) -> Option<Action
                 p.circle_filled(r.center(), rad, Color32::from_white_alpha(if light { 14 } else { 5 }));
             }
             if resp.clicked() {
-                close = true;
+                shut = true;
             }
         });
     egui::Area::new(egui::Id::new("navigator_card"))
@@ -219,8 +223,7 @@ fn draw(ctx: &egui::Context, st: &mut RadialState, info: &Info) -> Option<Action
         .show(ctx, |ui| {
             let frame = egui::Frame::NONE
                 .inner_margin(egui::Margin::same(22))
-                .corner_radius(18)
-                .shadow(egui::epaint::Shadow { offset: [0, 10], blur: 40, spread: 2, color: Color32::from_black_alpha(90) });
+                .corner_radius(18);
             let slot = ui.painter().add(egui::Shape::Noop);
             let inner = frame.show(ui, |ui| {
                 ui.set_width(CARD_W - 44.0);
@@ -233,7 +236,8 @@ fn draw(ctx: &egui::Context, st: &mut RadialState, info: &Info) -> Option<Action
             } else {
                 (Color32::from_rgba_unmultiplied(44, 62, 90, 248), Color32::from_rgba_unmultiplied(18, 26, 40, 248), Color32::from_rgb(80, 120, 175))
             };
-            let mut shapes = Vec::new();
+            let shadow = egui::epaint::Shadow { offset: [0, 10], blur: 40, spread: 2, color: Color32::from_black_alpha(90) };
+            let mut shapes = vec![egui::Shape::from(shadow.as_shape(r, 18))];
             shapes.extend(crate::theme::vgradient_shape(r, 18.0, top, bottom));
             // the glass sheen across the top of the card
             let sheen = egui::Rect::from_min_max(r.min + vec2(2.0, 2.0), egui::pos2(r.right() - 2.0, r.top() + 64.0));
@@ -241,14 +245,16 @@ fn draw(ctx: &egui::Context, st: &mut RadialState, info: &Info) -> Option<Action
             shapes.push(egui::Shape::rect_stroke(r, 18.0, Stroke::new(1.5, edge), egui::StrokeKind::Inside));
             ui.painter().set(slot, egui::Shape::Vec(shapes));
         });
-    if close && picked.is_none() {
-        *st = RadialState::default();
-        return None;
-    }
-    if picked.is_some() {
-        *st = RadialState::default();
+    if shut || picked.is_some() {
+        close(ctx, st);
     }
     picked
+}
+
+/// Put it away, and the keyboard back: with the search box still holding it no shortcut would work.
+fn close(ctx: &egui::Context, st: &mut RadialState) {
+    *st = RadialState::default();
+    ctx.memory_mut(|m| m.stop_text_input());
 }
 
 fn card_body(ui: &mut egui::Ui, st: &mut RadialState, info: &Info, picked: &mut Option<Action>) {
@@ -351,12 +357,13 @@ fn tile(ui: &mut egui::Ui, pal: &Palette, name: &str, a: Action, g: Glyph, curre
     let (r, resp) = ui.allocate_exact_size(TILE, Sense::click());
     let resp = resp.on_hover_text(a.label());
     let hot = resp.hovered();
-    let base = if hot || current { pal.accent } else { crate::theme::lighten_pub(pal.header, 0.25) };
     let p = ui.painter();
-    if resp.is_pointer_button_down_on() {
-        crate::theme::gloss(p, r, 12.0, base, true);
+    if hot || current {
+        surface(p, r, 12.0, pal.accent, resp.is_pointer_button_down_on());
+    } else if crate::theme::aero() {
+        surface(p, r, 12.0, crate::theme::lighten_pub(pal.header, 0.25), false);
     } else {
-        crate::theme::gloss(p, r, 12.0, base, false);
+        p.rect(r, 12.0, pal.header, Stroke::new(1.0, pal.border), egui::StrokeKind::Inside);
     }
     let fg = if hot || current { crate::ui::tools::on_accent(pal.accent) } else { pal.text };
     let icon = egui::Rect::from_center_size(egui::pos2(r.left() + 24.0, r.center().y), vec2(22.0, 22.0));
@@ -372,13 +379,22 @@ fn tile(ui: &mut egui::Ui, pal: &Palette, name: &str, a: Action, g: Glyph, curre
     resp
 }
 
+/// A lit tile or row: gel in Aero, flat in the flat looks.
+fn surface(p: &egui::Painter, r: egui::Rect, round: f32, base: Color32, pressed: bool) {
+    if crate::theme::aero() {
+        crate::theme::gloss(p, r, round, base, pressed);
+    } else {
+        p.rect_filled(r, round, base);
+    }
+}
+
 /// A search result row: name, group and key.
 fn result_row(ui: &mut egui::Ui, pal: &Palette, a: Action, on: bool) -> egui::Response {
     let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 36.0), Sense::click());
     let hot = resp.hovered() || on;
     let p = ui.painter();
     if hot {
-        crate::theme::gloss(p, r, 9.0, pal.accent, false);
+        surface(p, r, 9.0, pal.accent, false);
     }
     let fg = if hot { crate::ui::tools::on_accent(pal.accent) } else { pal.text };
     p.text(egui::pos2(r.left() + 14.0, r.center().y), Align2::LEFT_CENTER, a.label(), FontId::proportional(15.0), fg);
@@ -418,5 +434,114 @@ mod tests {
         // (the first frame of a new context always asks for a second)
         assert!(delay > std::time::Duration::from_secs(1), "closed Navigator asked for a repaint");
         assert!(st.open_at.is_none());
+    }
+
+    struct Nav {
+        ctx: egui::Context,
+        st: RadialState,
+        t: f64,
+        text: String,
+        box_on: bool,
+    }
+
+    impl Nav {
+        fn new() -> Self {
+            let ctx = egui::Context::default();
+            ctx.set_fonts(crate::theme::test_fonts());
+            let mut n = Nav { ctx, st: RadialState::default(), t: 0.0, text: String::new(), box_on: false };
+            n.frame(false, vec![egui::Event::PointerMoved(egui::pos2(400.0, 300.0))]);
+            n
+        }
+        fn frame(&mut self, alt: bool, events: Vec<egui::Event>) -> Option<Action> {
+            self.t += 0.05;
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(Pos2::ZERO, vec2(1280.0, 800.0))),
+                time: Some(self.t),
+                modifiers: egui::Modifiers { alt, ..Default::default() },
+                events,
+                ..Default::default()
+            };
+            let pal = Palette::new(true, Color32::from_rgb(0, 120, 212));
+            let pages: Vec<String> = ["Edit", "Color"].map(String::from).into();
+            let (mut out, st, text, box_on) = (None, &mut self.st, &mut self.text, self.box_on);
+            let _ = self.ctx.run(input, |ctx| {
+                out = tick(ctx, st, &Info { pal: &pal, pages: &pages, page: "Edit" }, true);
+                if box_on {
+                    egui::CentralPanel::default().show(ctx, |ui| ui.text_edit_singleline(text).request_focus());
+                }
+            });
+            out
+        }
+        /// Alt down for half a second with `events` in its second frame; is the card up?
+        fn hold(&mut self, events: Vec<egui::Event>) -> bool {
+            self.frame(true, vec![]);
+            self.frame(true, events);
+            (0..9).for_each(|_| drop(self.frame(true, vec![])));
+            self.st.open_at.is_some()
+        }
+        fn button(pressed: bool) -> egui::Event {
+            egui::Event::PointerButton { pos: egui::pos2(400.0, 300.0), button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::ALT }
+        }
+    }
+
+    /// Held alone it opens and stays when let go; Esc puts it away, and the keyboard goes back to the editor.
+    #[test]
+    fn a_hold_opens_it_and_esc_gives_the_keys_back() {
+        let mut n = Nav::new();
+        assert!(n.hold(vec![]));
+        n.frame(false, vec![]);
+        n.frame(false, vec![]);
+        assert!(n.st.open_at.is_some(), "let go of where nothing is pointed at");
+        assert_eq!(crate::ui::keyboard(&n.ctx), crate::ui::Keyboard::Text, "it can be typed into");
+        let esc = egui::Event::Key { key: egui::Key::Escape, physical_key: None, pressed: true, repeat: false, modifiers: Default::default() };
+        n.frame(false, vec![esc]);
+        n.frame(false, vec![]);
+        assert!(n.st.open_at.is_none());
+        assert_eq!(crate::ui::keyboard(&n.ctx), crate::ui::Keyboard::Free);
+    }
+
+    /// Everything else Alt is for (on a Mac: Option) leaves it closed: a chord, a wheel, a click, a drag begun
+    /// before or after, the pointer on its way to one, and a letter typed with it.
+    #[test]
+    fn alt_in_use_never_opens_it() {
+        let key = egui::Event::Key { key: egui::Key::Num2, physical_key: None, pressed: true, repeat: false, modifiers: egui::Modifiers::ALT };
+        let wheel = egui::Event::MouseWheel { unit: egui::MouseWheelUnit::Point, delta: vec2(0.0, 5.0), modifiers: egui::Modifiers::ALT };
+        let away = egui::Event::PointerMoved(egui::pos2(460.0, 300.0));
+        for e in [key, wheel, away, Nav::button(true), egui::Event::Zoom(1.1), egui::Event::Text("•".into())] {
+            assert!(!Nav::new().hold(vec![e.clone()]), "{e:?}");
+        }
+        let mut n = Nav::new();
+        n.frame(false, vec![Nav::button(true)]);
+        assert!(!n.hold(vec![]), "a drag that was already on");
+        n.frame(true, vec![Nav::button(false)]);
+        assert!(!n.hold(vec![]), "the same Alt, after it");
+        n.frame(false, vec![]);
+        assert!(n.hold(vec![]), "the next one is its own");
+        #[cfg(target_os = "macos")]
+        {
+            let mut n = Nav::new();
+            n.box_on = true;
+            n.frame(false, vec![]);
+            n.frame(false, vec![]);
+            assert!(!n.hold(vec![]), "somebody typing looks for the letter");
+        }
+    }
+
+    /// Let go over a tile: it runs.
+    #[test]
+    fn a_flick_runs_the_tile() {
+        let mut n = Nav::new();
+        assert!(n.hold(vec![]));
+        // the first tile of "Do" is on screen somewhere: find one by walking over the card
+        for y in (100..700).step_by(20) {
+            n.frame(true, vec![egui::Event::PointerMoved(egui::pos2(330.0, y as f32))]);
+            n.frame(true, vec![]);
+            if n.st.hovered == Some(Action::ImportMedia) {
+                assert_eq!(n.frame(false, vec![]), Some(Action::ImportMedia));
+                assert!(n.st.open_at.is_none());
+                return;
+            }
+        }
+        panic!("no Import tile");
     }
 }

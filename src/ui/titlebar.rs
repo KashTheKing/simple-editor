@@ -218,6 +218,15 @@ pub fn set_fullscreen(ctx: &egui::Context, on: bool) {
     }
 }
 
+/// A window bar's frame: in Aero the fill `theme`'s finishing pass turns into the glossy bar.
+pub fn bar_frame(f: egui::Frame) -> egui::Frame {
+    if crate::theme::aero() {
+        f.fill(crate::theme::AERO_BAR)
+    } else {
+        f
+    }
+}
+
 /// The palette every window's bar is drawn in: the editor / player set theirs each frame, a child
 /// window (a popped-out pane, a screen window) reads it.
 pub fn set_palette(ctx: &egui::Context, pal: Palette) {
@@ -276,8 +285,9 @@ pub fn viewport(title: impl Into<String>) -> egui::ViewportBuilder {
 pub fn window(ctx: &egui::Context, title: &str) {
     let pal = palette(ctx);
     let (max, full) = ctx.input(|i| (i.viewport().maximized.unwrap_or(false), i.viewport().fullscreen.unwrap_or(false)));
+    crate::theme::aero_wallpaper(ctx);
     if !full {
-        let frame = egui::Frame::side_top_panel(&ctx.style()).inner_margin(egui::Margin::ZERO);
+        let frame = bar_frame(egui::Frame::side_top_panel(&ctx.style()).inner_margin(egui::Margin::ZERO));
         egui::TopBottomPanel::top("titlebar").frame(frame).exact_height(BUTTON.y).show(ctx, |ui| {
             let bar = ui.max_rect();
             drag_area(ui, bar, max);

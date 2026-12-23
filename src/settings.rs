@@ -1437,10 +1437,9 @@ impl Settings {
                 s.rename_cut_page();
                 s.migrate_export_defaults();
                 if !s.aero_migrated {
-                    if s.ui_look.is_empty() || s.ui_look == "cozy" {
-                        s.ui_look = "aero".into();
-                    }
+                    s.ui_look = look_now(&s.ui_look, false).into();
                     s.aero_migrated = true;
+                    s.rename_panes();
                 }
                 (s, None)
             }
@@ -1448,6 +1447,14 @@ impl Settings {
                 let bad = path.with_extension("json.bad");
                 let _ = std::fs::rename(path, &bad);
                 (Self::default(), Some(e.to_string()))
+            }
+        }
+    }
+    /// ws:simplicity (change 35) gave some panes plain names; an icon the user picked for one is kept under its name.
+    fn rename_panes(&mut self) {
+        for (old, new) in [("Platform Emulator", "Device Preview"), ("Rendering", "Export Progress"), ("Project Context", "Project Notes"), ("Find a Reference", "References")] {
+            if let Some(icon) = self.icon_overrides.remove(&format!("pane.{old}")) {
+                self.icon_overrides.entry(format!("pane.{new}")).or_insert(icon);
             }
         }
     }
@@ -1557,6 +1564,16 @@ impl Settings {
 /// so it never reads or writes the real profile.
 #[cfg(test)]
 pub static TEST_DIR: std::sync::Mutex<Option<PathBuf>> = std::sync::Mutex::new(None);
+
+/// The look a settings file means: "cozy" from before Aero was there (`migrated` not set) is Aero now, once. The
+/// player reads the file by itself, maybe before the editor has saved it.
+pub fn look_now(look: &str, migrated: bool) -> &str {
+    if !migrated && matches!(look, "" | "cozy") {
+        "aero"
+    } else {
+        look
+    }
+}
 
 /// The pages a first start keeps off the page bar: four pages, each one clear task (Edit, Color, Audio,
 /// Export). See `Settings::hidden_pages`.
@@ -1726,6 +1743,35 @@ mod tests {
             (back.ui_look, back.bg_image, back.bg_tint, back.bg_blur, back.panel_opacity),
             (s.ui_look, s.bg_image, s.bg_tint, s.bg_blur, s.panel_opacity)
         );
+    }
+
+    /// The settings of a build before Aero, on any system: they open in Aero once, and Cozy picked after that stays.
+    #[test]
+    fn an_older_files_look_moves_to_aero_once() {
+        let path = std::env::temp_dir().join(format!("se-aero-{}.json", std::process::id()));
+        let mut old = serde_json::to_value(Settings::default()).unwrap();
+        let o = old.as_object_mut().unwrap();
+        for k in ["aero_migrated", "hidden_pages", "timeline_wheel_zoom", "status_bar", "radial_menu"] {
+            assert!(o.remove(k).is_some(), "{k}");
+        }
+        o.insert("ui_look".into(), "cozy".into());
+        o.insert("theme".into(), "dark".into());
+        o.insert("icon_overrides".into(), serde_json::json!({"pane.Rendering": "star"}));
+        let load = |v: &serde_json::Value| {
+            std::fs::write(&path, v.to_string()).unwrap();
+            Settings::load_from(&path).0
+        };
+        let mut s = load(&old);
+        assert_eq!((s.ui_look.as_str(), s.aero_migrated), ("aero", true));
+        assert_eq!(s.hidden_pages, ["Media", "Plan", "Animate"]);
+        assert!(s.timeline_wheel_zoom && s.status_bar && s.radial_menu);
+        assert_eq!(s.icon_overrides.get("pane.Export Progress").map(String::as_str), Some("star"));
+        s.ui_look = "cozy".into();
+        assert_eq!(load(&serde_json::to_value(&s).unwrap()).ui_look, "cozy");
+        old["ui_look"] = "sharp".into();
+        assert_eq!(load(&old).ui_look, "sharp", "a look somebody chose stays");
+        let _ = std::fs::remove_file(&path);
+        assert_eq!((look_now("cozy", false), look_now("cozy", true), look_now("", false)), ("aero", "cozy", "aero"));
     }
 
     #[test]

@@ -239,7 +239,7 @@ fn state_json(app: &App) -> Value {
 pub(crate) const TOOLS: &[ToolDef] = &[
     ToolDef {
         name: "emulator.export",
-        desc: "The Platform Emulator's Export: render the timeline (or the In/Out range) as a video inside the device with the platform's UI round it (playing, its progress bar following time), with the project's audio, as a background export job. Defaults to the pane's own choice; device / platform / orientation override it for this export. Opens in the media player when done.",
+        desc: "The Device Preview's Export: render the timeline (or the In/Out range) as a video inside the device with the platform's UI round it (playing, its progress bar following time), with the project's audio, as a background export job. Defaults to the pane's own choice; device / platform / orientation override it for this export. Opens in the media player when done.",
         args: &[
             "device:string:false:default = the pane's device",
             "platform:string:false:default = the pane's platform",
@@ -255,7 +255,7 @@ pub(crate) const TOOLS: &[ToolDef] = &[
     },
     ToolDef {
         name: "emulator.open",
-        desc: "Show the Platform Emulator pane on a device and platform: the project's video inside a real phone / tablet / browser / TV with the platform's UI. Any argument left out keeps the current choice (kept per project). Returns the choice and the ids to pick from.",
+        desc: "Show the Device Preview pane on a device and platform: the project's video inside a real phone / tablet / browser / TV with the platform's UI. Any argument left out keeps the current choice (kept per project). Returns the choice and the ids to pick from.",
         args: &[
             "device:string:false:a device id (iphone, iphone_se_3rd_gen, iphone_16_pro_max, android, galaxy, tablet, desktop_1080, tv, ...; the result lists them all)",
             "platform:string:false:a guides.list platform id (yt_long, yt_shorts, tiktok, ig_reels, ...)",
@@ -288,7 +288,7 @@ pub(crate) const TOOLS: &[ToolDef] = &[
     },
     ToolDef {
         name: "emulator.screenshot",
-        desc: "A picture of the Platform Emulator: the frame at the playhead inside the device with the platform's UI. Defaults to the pane's own choice; device / platform / orientation / sheet / view override it for this picture only. menu = the player's settings menu open, buffering = the platform's buffering spinner. Captions follow the project's subtitles switch.",
+        desc: "A picture of the Device Preview: the frame at the playhead inside the device with the platform's UI. Defaults to the pane's own choice; device / platform / orientation / sheet / view override it for this picture only. menu = the player's settings menu open, buffering = the platform's buffering spinner. Captions follow the project's subtitles switch.",
         args: &[
             "device:string:false:default = the pane's device",
             "platform:string:false:default = the pane's platform",

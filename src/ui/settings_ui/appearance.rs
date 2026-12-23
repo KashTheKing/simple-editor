@@ -50,8 +50,14 @@ pub(super) fn appearance(ui: &mut egui::Ui, s: &mut Settings) -> bool {
     ui.add_space(4.0);
     let has_overrides =
         s.palette != crate::theme::PaletteOverride { mode: s.palette.mode.clone(), ..Default::default() };
+    // Aero has its own chrome (`theme::palette_with`): a theme still gives it the clips' colours, the accent and the marks
+    let aero = s.ui_look == "aero";
+    const OWN: &str = "Aero has colours of its own here. Pick another look to change them.";
     ui.horizontal(|ui| {
-        ui.label("Theme");
+        let r = ui.label("Theme");
+        if aero {
+            r.on_hover_text("In the Aero look a theme sets the accent and the colours of clips and marks");
+        }
         // one list: the three base modes, every built-in preset, and "Custom" once colours are tweaked
         let cur = if !s.palette.preset.is_empty() {
             s.palette.preset.clone()
@@ -181,12 +187,16 @@ pub(super) fn appearance(ui: &mut egui::Ui, s: &mut Settings) -> bool {
 
     let mut tweaked = false;
     egui::Grid::new("appearance").num_columns(2).spacing([12.0, 6.0]).show(ui, |ui| {
-        tweaked |= color_row(ui, "Background", &mut s.palette.background, base.bg);
-        tweaked |= color_row(ui, "Panel", &mut s.palette.panel, base.panel);
-        tweaked |= color_row(ui, "Header", &mut s.palette.header, base.header);
-        tweaked |= color_row(ui, "Border", &mut s.palette.border, base.border);
-        tweaked |= color_row(ui, "Text", &mut s.palette.text, base.text);
-        tweaked |= color_row(ui, "Text (dim)", &mut s.palette.text_dim, base.text_dim);
+        for (label, ov, now) in [
+            ("Background", &mut s.palette.background, base.bg),
+            ("Panel", &mut s.palette.panel, base.panel),
+            ("Header", &mut s.palette.header, base.header),
+            ("Border", &mut s.palette.border, base.border),
+            ("Text", &mut s.palette.text, base.text),
+            ("Text (dim)", &mut s.palette.text_dim, base.text_dim),
+        ] {
+            tweaked |= color_row_if(ui, (!aero).then_some(()).ok_or(OWN), label, ov, now);
+        }
         tweaked |= color_row(ui, "Accent", &mut s.palette.accent, base.accent);
         tweaked |= color_row(ui, "Selection", &mut s.palette.selection, base.selection);
         tweaked |= color_row(ui, "Keyframe", &mut s.palette.keyframe, base.keyframe);
@@ -332,8 +342,22 @@ fn icon_row(ui: &mut egui::Ui, s: &mut Settings, key: String, label: &str, defau
 /// One overridable colour: checkbox turns the override on/off, the button edits it while on (shown
 /// at `fallback` - today's derived colour - while off, so turning it on starts from what's in effect).
 pub(super) fn color_row(ui: &mut egui::Ui, label: &str, ov: &mut Option<[u8; 3]>, fallback: egui::Color32) -> bool {
+    color_row_if(ui, Ok(()), label, ov, fallback)
+}
+
+/// `color_row`, greyed with the reason as its tooltip while `enabled` is one.
+fn color_row_if(ui: &mut egui::Ui, enabled: Result<(), &str>, label: &str, ov: &mut Option<[u8; 3]>, fallback: egui::Color32) -> bool {
     let mut changed = false;
-    ui.label(label);
+    let r = ui.label(label);
+    if let Err(why) = enabled {
+        r.on_hover_text(why);
+        // (what is on screen, not a colour that waits for another look)
+        let (r, _) = ui.allocate_exact_size(egui::vec2(24.0, 14.0), egui::Sense::hover());
+        ui.painter().rect_filled(r, 2.0, fallback);
+        ui.painter().rect_stroke(r, 2.0, ui.visuals().widgets.noninteractive.bg_stroke, egui::StrokeKind::Outside);
+        ui.end_row();
+        return false;
+    }
     let mut on = ov.is_some();
     let mut rgb = ov.unwrap_or([fallback.r(), fallback.g(), fallback.b()]);
     ui.horizontal(|ui| {

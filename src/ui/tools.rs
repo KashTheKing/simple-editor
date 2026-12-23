@@ -806,8 +806,8 @@ impl Glyph {
 // ---- ws:viewer-surface ----
 /// Width of the viewer's tool rail, in points.
 pub(crate) const RAIL_W: f32 = 32.0;
-/// Rail row pitch: a 22 pt `icon_button` plus the gap under it.
-const RAIL_ROW: f32 = 26.0;
+/// The gap under a rail button.
+const RAIL_GAP: f32 = 4.0;
 
 /// The rail's picture of a shape tool.
 fn shape_glyph(k: ShapeKind) -> Glyph {
@@ -984,9 +984,10 @@ pub(crate) fn rail(ui: &mut egui::Ui, state: &mut ToolsState, crop: &mut bool, p
     }
     // with the names on, each row is a caption taller (the column stays as slim), where the picture has the room
     let picture = ui.max_rect().bottom() - crate::ui::media_bar::BAR_H;
-    let named_row = RAIL_ROW + CAPTION_H - 2.0;
+    let icon_row = icon_size().y + RAIL_GAP;
+    let named_row = icon_row + CAPTION_H - 2.0;
     let named = crate::ui::always_show() && at.y + 6.0 * named_row + 4.0 <= picture;
-    let row = if named { named_row } else { RAIL_ROW };
+    let row = if named { named_row } else { icon_row };
     let rect = egui::Rect::from_min_size(at, egui::vec2(RAIL_W, 6.0 * row + 4.0));
     // a press between two buttons must not fall through to the video (it would start a drag there)
     ui.interact(rect, egui::Id::new("rail-bg"), Sense::CLICK | Sense::DRAG); // (no Tab stop)
@@ -994,7 +995,7 @@ pub(crate) fn rail(ui: &mut egui::Ui, state: &mut ToolsState, crop: &mut bool, p
     let layout = egui::Layout::top_down(egui::Align::Center);
     let mut ui = ui
         .new_child(egui::UiBuilder::new().id_salt("rail").max_rect(rect.shrink2(egui::vec2(0.0, 4.0))).layout(layout));
-    ui.spacing_mut().item_spacing.y = if named { RAIL_ROW - 24.0 } else { RAIL_ROW - 22.0 };
+    ui.spacing_mut().item_spacing.y = if named { RAIL_GAP - 2.0 } else { RAIL_GAP };
     let button = |ui: &mut egui::Ui, g: Glyph, name: &str, tip: &str, on: bool| {
         captioned_button(ui, palette, egui::Id::new(("rail", name)), g, if named { name } else { "" }, tip, on)
     };

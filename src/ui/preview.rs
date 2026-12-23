@@ -1280,7 +1280,7 @@ fn viewer_menu(resp: &egui::Response, state: &mut PreviewState, c: &mut PreviewC
             {
                 r.set_guide = Some(crate::ui::social::Set::Platform(None));
             }
-            menu::sub(ui, Some(Glyph::Guides), "Platform Emulator", |ui| {
+            menu::sub(ui, Some(Glyph::Guides), "Device Preview", |ui| {
                 if let Some(set) = crate::ui::social::menu_rows(ui, c.settings) {
                     r.set_guide = Some(set);
                 }
@@ -3148,13 +3148,13 @@ mod tests {
             })
         };
         let pick = crate::ui::social::data().platforms[1].clone();
-        for (row, want) in [("Open Platform Emulator", Set::Open), (pick.n.as_str(), Set::Platform(Some(pick.id.clone())))] {
+        for (row, want) in [("Open Device Preview", Set::Open), (pick.n.as_str(), Set::Platform(Some(pick.id.clone())))] {
             let mut h = H::new();
             h.ctx.style_mut(|s| s.debug.show_interactive_widgets = true);
             h.rclick(h.panel.center());
             h.frame(vec![]);
             assert!(widget(&h.ctx, "Social Guides").is_none() && widget(&h.ctx, "Emulator").is_none(), "the old rows are gone");
-            let sub = widget(&h.ctx, "Platform Emulator").expect("the Platform Emulator submenu");
+            let sub = widget(&h.ctx, "Device Preview").expect("the Device Preview submenu");
             for _ in 0..3 {
                 h.frame(vec![Event::PointerMoved(sub.center())]);
             }

@@ -887,13 +887,11 @@ pub fn show(ui: &mut egui::Ui, state: &mut TimelineState, mut c: TimelineCtx<'_>
             let wheel_zoom = state.wheel_zoom && !crate::mac::keys::touch_scroll();
             #[cfg(target_os = "macos")]
             crate::mac::keys::wheel_zooms_here(state.wheel_zoom);
-            let (pinch, ctrl_wheel) = ui.input(|i| {
-                let pinch: f32 = i.events.iter().map(|e| if let egui::Event::Zoom(f) = e { *f } else { 1.0 }).product();
-                (pinch, i.modifiers.command && !i.modifiers.alt)
-            });
+            let pinch: f32 = ui.input(|i| i.events.iter().map(|e| if let egui::Event::Zoom(f) = e { *f } else { 1.0 }).product());
             let mut zoom = zoom;
-            if wheel_zoom && zoom != 1.0 && ctrl_wheel && pinch == 1.0 {
-                // Ctrl+wheel: vertical scroll, sized like a plain wheel notch
+            if wheel_zoom && zoom != 1.0 && !mods.alt && pinch == 1.0 {
+                // Ctrl+wheel: vertical scroll, sized like a plain wheel notch (egui spreads a notch over some frames:
+                // the last ones come after the key was let go)
                 delta.y += zoom.ln() * 400.0;
                 zoom = 1.0;
             }

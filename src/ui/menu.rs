@@ -167,7 +167,10 @@ fn sub_dyn(ui: &mut egui::Ui, glyph: Option<Glyph>, label: &str, add: &mut dyn F
 /// `response.context_menu(add)`; `Some` on the frames the menu is open.
 pub fn context<R>(response: &egui::Response, add: impl FnOnce(&mut egui::Ui) -> R) -> Option<R> {
     erased(add, |add| {
-        response.context_menu(add);
+        response.context_menu(|ui| {
+            dense(ui);
+            add(ui)
+        });
     })
     .1
 }
@@ -197,7 +200,10 @@ fn context_area_dyn(ui: &egui::Ui, id: egui::Id, rect: egui::Rect, add: &mut dyn
         .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
         .layout(egui::Layout::top_down_justified(egui::Align::Min))
         .open_memory(None)
-        .show(|ui| add(ui));
+        .show(|ui| {
+            dense(ui);
+            add(ui)
+        });
 }
 
 /// `ui.menu_button(atoms, add)`: a top-level menu button (a submenu when already inside a menu).
@@ -207,7 +213,13 @@ pub fn button<'a, R>(
     add: impl FnOnce(&mut egui::Ui) -> R,
 ) -> egui::InnerResponse<Option<R>> {
     let atoms = atoms.into_atoms();
-    let (response, inner) = erased(add, |add| ui.menu_button(atoms, add).response);
+    let (response, inner) = erased(add, |add| {
+        let body = |ui: &mut egui::Ui| {
+            dense(ui);
+            add(ui)
+        };
+        ui.menu_button(atoms, body).response
+    });
     egui::InnerResponse::new(inner, response)
 }
 
@@ -311,8 +323,18 @@ pub fn scroll<R>(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
     erased(add, |add| scroll_dyn(ui, add)).1.expect("a scroll area always shows its body")
 }
 
+/// Aero's roomy buttons would make a long menu taller than the window.
+fn dense(ui: &mut egui::Ui) {
+    if crate::theme::aero() {
+        ui.spacing_mut().interact_size.y = 24.0;
+        ui.spacing_mut().item_spacing.y = 1.0;
+        ui.spacing_mut().button_padding.y = 2.0;
+    }
+}
+
 fn scroll_dyn(ui: &mut egui::Ui, add: &mut dyn FnMut(&mut egui::Ui)) {
     let max = ui.ctx().content_rect().height() * 0.8;
+    dense(ui);
     egui::ScrollArea::vertical().max_height(max).min_scrolled_height(max).show(ui, add);
 }
 

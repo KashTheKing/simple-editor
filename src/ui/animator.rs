@@ -459,15 +459,40 @@ fn ticks(t0: f64, t1: f64, px: f32) -> Vec<f64> {
 
 /// Card, track, line and text greys of the Animator (the 1.3.0 Performance window's family).
 pub(crate) mod look {
+    use crate::theme::aero;
     use eframe::egui::Color32;
-    pub const CARD: Color32 = Color32::from_rgb(0x1B, 0x1D, 0x23);
-    pub const TRACK: Color32 = Color32::from_rgb(0x2C, 0x2F, 0x37);
-    pub const LINE: Color32 = Color32::from_rgb(0x26, 0x29, 0x31);
-    pub const DEEP: Color32 = Color32::from_rgb(0x10, 0x12, 0x16);
-    pub const TEXT: Color32 = Color32::from_gray(232);
-    pub const MUTED: Color32 = Color32::from_gray(140);
-    pub const DIM: Color32 = Color32::from_rgb(0x5F, 0x63, 0x6D);
-    pub const HANDLE: Color32 = Color32::from_rgb(0xF2, 0xC1, 0x4E);
+    /// The Animator's own dark set, and its counterpart on Aero's bright glass.
+    fn pick(dark: Color32, bright: [u8; 3]) -> Color32 {
+        if aero() {
+            Color32::from_rgb(bright[0], bright[1], bright[2])
+        } else {
+            dark
+        }
+    }
+    pub fn card() -> Color32 {
+        pick(Color32::from_rgb(0x1B, 0x1D, 0x23), [240, 247, 254])
+    }
+    pub fn track() -> Color32 {
+        pick(Color32::from_rgb(0x2C, 0x2F, 0x37), [214, 228, 245])
+    }
+    pub fn line() -> Color32 {
+        pick(Color32::from_rgb(0x26, 0x29, 0x31), [172, 196, 226])
+    }
+    pub fn deep() -> Color32 {
+        pick(Color32::from_rgb(0x10, 0x12, 0x16), [250, 253, 255])
+    }
+    pub fn text() -> Color32 {
+        pick(Color32::from_gray(232), [18, 38, 66])
+    }
+    pub fn muted() -> Color32 {
+        pick(Color32::from_gray(140), [74, 96, 124])
+    }
+    pub fn dim() -> Color32 {
+        pick(Color32::from_rgb(0x5F, 0x63, 0x6D), [120, 144, 174])
+    }
+    pub fn handle() -> Color32 {
+        pick(Color32::from_rgb(0xF2, 0xC1, 0x4E), [196, 122, 0])
+    }
 }
 
 /// The kind of a block and its colour. Every kind has one colour of its own, used for its bar in the lanes,
@@ -547,9 +572,9 @@ pub(crate) fn elided(ui: &Ui, text: &str, font: FontId, color: Color32, max_w: f
 /// A pill: a chip that is on (accent tint + accent edge) or off (card + line).
 fn chip(ui: &mut Ui, on: bool, text: &str) -> egui::Response {
     let accent = ui.visuals().selection.stroke.color;
-    let b = egui::Button::new(egui::RichText::new(text).size(11.5).color(if on { Color32::WHITE } else { look::TEXT }))
-        .fill(if on { accent.gamma_multiply(0.28) } else { look::CARD })
-        .stroke(Stroke::new(1.0, if on { accent } else { look::LINE }))
+    let b = egui::Button::new(egui::RichText::new(text).size(11.5).color(if on { Color32::WHITE } else { look::text() }))
+        .fill(if on { accent.gamma_multiply(0.28) } else { look::card() })
+        .stroke(Stroke::new(1.0, if on { accent } else { look::line() }))
         .corner_radius(6.0);
     ui.add(b)
 }
@@ -564,13 +589,15 @@ fn primary(ui: &mut Ui, text: &str) -> egui::Response {
 
 /// The segmented control (the Performance window's): a track with the picked segment filled in accent.
 pub(crate) fn segmented<T: PartialEq + Copy>(ui: &mut Ui, cur: &mut T, items: &[(T, &str)]) -> bool {
-    let accent = ui.visuals().selection.stroke.color;
+    // (Aero's selected fill is what becomes gel, with the text in ink)
+    let aero = crate::theme::aero();
+    let accent = if aero { crate::theme::AERO_SELECT } else { ui.visuals().selection.stroke.color };
     let mut changed = false;
-    egui::Frame::new().fill(look::TRACK).corner_radius(7.0).inner_margin(2.0).show(ui, |ui| {
+    egui::Frame::new().fill(look::track()).corner_radius(7.0).inner_margin(2.0).show(ui, |ui| {
         ui.spacing_mut().item_spacing.x = 2.0;
         for &(v, n) in items {
             let on = *cur == v;
-            let t = egui::RichText::new(n).size(12.0).color(if on { crate::ui::tools::on_accent(accent) } else { look::MUTED });
+            let t = egui::RichText::new(n).size(12.0).color(if on { crate::ui::tools::on_accent(accent) } else { look::muted() });
             if ui
                 .add(
                     egui::Button::new(t)
@@ -610,15 +637,15 @@ fn ease_chip(ui: &mut Ui, on: bool, name: &str, e: Ease) -> egui::Response {
     p.rect(
         r,
         6.0,
-        if on { accent.gamma_multiply(0.28) } else { look::CARD },
+        if on { accent.gamma_multiply(0.28) } else { look::card() },
         Stroke::new(
             1.0,
             if on {
                 accent
             } else if hover {
-                look::DIM
+                look::dim()
             } else {
-                look::LINE
+                look::line()
             },
         ),
         egui::StrokeKind::Inside,
@@ -627,14 +654,14 @@ fn ease_chip(ui: &mut Ui, on: bool, name: &str, e: Ease) -> egui::Response {
         p,
         Rect::from_min_size(r.min + vec2(7.0, 5.0), vec2(13.0, 12.0)),
         e,
-        if on { Color32::WHITE } else { look::TEXT },
+        if on { Color32::WHITE } else { look::text() },
     );
     p.text(
         pos2(r.left() + 26.0, r.center().y),
         Align2::LEFT_CENTER,
         name,
         font,
-        if on { Color32::WHITE } else { look::TEXT },
+        if on { Color32::WHITE } else { look::text() },
     );
     resp
 }
@@ -665,11 +692,11 @@ fn side_pad(ui: &mut Ui, cur: Option<Dir>, only_lr: bool) -> Option<Dir> {
             let b = egui::Button::new(egui::RichText::new(a).size(13.0).color(if on {
                 Color32::WHITE
             } else {
-                look::TEXT
+                look::text()
             }))
             .min_size(vec2(28.0, 24.0))
-            .fill(if on { accent.gamma_multiply(0.3) } else { look::CARD })
-            .stroke(Stroke::new(1.0, if on { accent } else { look::LINE }))
+            .fill(if on { accent.gamma_multiply(0.3) } else { look::card() })
+            .stroke(Stroke::new(1.0, if on { accent } else { look::line() }))
             .corner_radius(5.0);
             if ui.add(b).on_hover_text(d.name()).clicked() {
                 out = Some(d);
@@ -687,7 +714,7 @@ fn ease_editor(ui: &mut Ui, id: egui::Id, e: Ease) -> (Option<Ease>, bool) {
     let (r, resp) = ui.allocate_exact_size(vec2(170.0, 130.0), Sense::click());
     let resp = resp.on_hover_text(crate::hotkeys::words("Ctrl+wheel zooms out and in, double-click resets the zoom"));
     let p = ui.painter_at(r);
-    p.rect(r, 6.0, look::DEEP, Stroke::new(1.0, look::LINE), egui::StrokeKind::Inside);
+    p.rect(r, 6.0, look::deep(), Stroke::new(1.0, look::line()), egui::StrokeKind::Inside);
     let plot = Rect::from_min_max(r.min + vec2(12.0, 26.0), r.max - vec2(34.0, 24.0));
     let (x1, y1, x2, y2) = e.handles();
     // the view grows to keep both handles in sight (an overshoot goes past 0..1) and shrinks back with them,
@@ -710,8 +737,8 @@ fn ease_editor(ui: &mut Ui, id: egui::Id, e: Ease) -> (Option<Ease>, bool) {
     let (lo, hi) = held.unwrap_or(fit);
     let at = |x: f32, y: f32| pos2(plot.left() + x * plot.width(), plot.bottom() - (y - lo) / (hi - lo) * plot.height());
     // the 0..1 box: the whole plot at normal size, a band inside it when the view is stretched
-    p.rect_stroke(plot, 0.0, Stroke::new(1.0, look::LINE), egui::StrokeKind::Inside);
-    p.rect_stroke(Rect::from_two_pos(at(0.0, 0.0), at(1.0, 1.0)), 0.0, Stroke::new(1.0, look::TRACK), egui::StrokeKind::Inside);
+    p.rect_stroke(plot, 0.0, Stroke::new(1.0, look::line()), egui::StrokeKind::Inside);
+    p.rect_stroke(Rect::from_two_pos(at(0.0, 0.0), at(1.0, 1.0)), 0.0, Stroke::new(1.0, look::track()), egui::StrokeKind::Inside);
     let stretched = hi - lo > 1.001;
     if stretched {
         p.text(
@@ -719,11 +746,11 @@ fn ease_editor(ui: &mut Ui, id: egui::Id, e: Ease) -> (Option<Ease>, bool) {
             Align2::RIGHT_TOP,
             format!("{:.1}× tall", hi - lo),
             FontId::proportional(10.0),
-            look::HANDLE,
+            look::handle(),
         );
     }
-    p.line_segment([at(0.0, 0.0), at(x1, y1)], Stroke::new(1.0, look::MUTED));
-    p.line_segment([at(1.0, 1.0), at(x2, y2)], Stroke::new(1.0, look::MUTED));
+    p.line_segment([at(0.0, 0.0), at(x1, y1)], Stroke::new(1.0, look::muted()));
+    p.line_segment([at(1.0, 1.0), at(x2, y2)], Stroke::new(1.0, look::muted()));
     let pts: Vec<Pos2> = (0..=40)
         .map(|i| {
             let f = i as f64 / 40.0;
@@ -753,14 +780,14 @@ fn ease_editor(ui: &mut Ui, id: egui::Id, e: Ease) -> (Option<Ease>, bool) {
                 Ease::Bezier { x1, y1, x2: fx, y2: fy }
             });
         }
-        p.circle_filled(c.clamp(r.min + vec2(5.0, 5.0), r.max - vec2(5.0, 5.0)), 5.5, look::HANDLE);
+        p.circle_filled(c.clamp(r.min + vec2(5.0, 5.0), r.max - vec2(5.0, 5.0)), 5.5, look::handle());
     }
     // where the 0..1 band sits in the view (the whole bar at normal size), and on hover the value running it
     let bar = Rect::from_min_max(pos2(r.right() - 20.0, plot.top()), pos2(r.right() - 10.0, plot.bottom()));
-    p.rect_filled(bar, 3.0, look::CARD);
+    p.rect_filled(bar, 3.0, look::card());
     if stretched {
         let band = Rect::from_min_max(pos2(bar.left(), at(0.0, 1.0).y), pos2(bar.right(), at(0.0, 0.0).y));
-        p.rect_filled(band, 3.0, look::TRACK);
+        p.rect_filled(band, 3.0, look::track());
     }
     if resp.hovered() || ui.rect_contains_pointer(r) {
         let ph = ((ui.input(|i| i.time) % 1.6) / 1.2).min(1.0);
@@ -774,7 +801,7 @@ fn ease_editor(ui: &mut Ui, id: egui::Id, e: Ease) -> (Option<Ease>, bool) {
         Align2::LEFT_TOP,
         "Drag the handles",
         FontId::proportional(10.5),
-        look::MUTED,
+        look::muted(),
     );
     (out, started)
 }
@@ -890,7 +917,8 @@ fn header(
         }
         let target = st.sel.map(|s| s.0).or(ids.first().copied());
         // the accent-filled main button of the preview (a menu button wearing it)
-        let accent = ui.visuals().selection.stroke.color;
+        let aero = crate::theme::aero(); // (whose accent fill is what turns into gel)
+        let accent = if aero { ui.visuals().widgets.active.bg_fill } else { ui.visuals().selection.stroke.color };
         let saved = ui.visuals().widgets.clone();
         let ws = &mut ui.visuals_mut().widgets;
         for w in [&mut ws.inactive, &mut ws.hovered, &mut ws.open] {
@@ -942,7 +970,7 @@ fn header(
         let r = chip(ui, rec, "    Record").on_hover_text(
             "On: changing a value at the playhead adds a key there. Off: keys are only placed by hand (◆, double-click)",
         );
-        ui.painter().circle_filled(pos2(r.rect.left() + 11.0, r.rect.center().y), 3.5, if rec { BAD } else { look::DIM });
+        ui.painter().circle_filled(pos2(r.rect.left() + 11.0, r.rect.center().y), 3.5, if rec { BAD } else { look::dim() });
         if r.clicked() {
             crate::model::set_recording(!rec);
         }
@@ -1363,8 +1391,8 @@ fn time_scrollbar(ui: &mut Ui, rect: Rect, win: &mut Option<(f64, f64)>, fit: (f
     );
     let r = ui.interact(rect, ui.id().with("an-hscroll"), Sense::click_and_drag());
     let p = ui.painter();
-    p.rect_filled(rect.shrink2(vec2(0.0, 2.0)), 4.0, look::TRACK.gamma_multiply(0.5));
-    p.rect_filled(thumb, 4.0, if r.hovered() || r.dragged() { look::MUTED } else { look::DIM });
+    p.rect_filled(rect.shrink2(vec2(0.0, 2.0)), 4.0, look::track().gamma_multiply(0.5));
+    p.rect_filled(thumb, 4.0, if r.hovered() || r.dragged() { look::muted() } else { look::dim() });
     if r.dragged() {
         let dt = (r.drag_delta().x / rect.width().max(1.0)) as f64 * flen;
         *win = Some(clamp_win((t0 + dt, t1 + dt), fit));
@@ -1618,11 +1646,11 @@ fn lanes_view(
             let col = kind_color("Transition");
             {
                 let p = ui.painter_at(row.expand(1.0));
-                p.line_segment([row.left_bottom(), row.right_bottom()], Stroke::new(1.0, look::LINE));
-                p.line_segment([head.right_top(), head.right_bottom()], Stroke::new(1.0, look::LINE));
+                p.line_segment([row.left_bottom(), row.right_bottom()], Stroke::new(1.0, look::line()));
+                p.line_segment([head.right_top(), head.right_bottom()], Stroke::new(1.0, look::line()));
                 p.circle_filled(pos2(head.left() + 11.0, row.center().y), 4.0, col);
-                let g = elided(ui, "Timeline", FontId::proportional(12.0), look::TEXT, head.width() - 30.0);
-                p.galley(pos2(head.left() + 22.0, row.center().y - g.size().y / 2.0), g, look::TEXT);
+                let g = elided(ui, "Timeline", FontId::proportional(12.0), look::text(), head.width() - 30.0);
+                p.galley(pos2(head.left() + 22.0, row.center().y - g.size().y / 2.0), g, look::text());
             }
             drops.push((body, None));
             ui.interact(head, ui.id().with("span-head"), Sense::hover()).on_hover_text(
@@ -1652,7 +1680,7 @@ fn lanes_view(
                 p.rect(
                     r,
                     6.0,
-                    look::CARD.lerp_to_gamma(col, if sel { 0.45 } else { 0.24 }),
+                    look::card().lerp_to_gamma(col, if sel { 0.45 } else { 0.24 }),
                     Stroke::new(1.0, if sel { Color32::WHITE } else { col.gamma_multiply(0.75) }),
                     egui::StrokeKind::Inside,
                 );
@@ -1797,7 +1825,7 @@ fn lanes_view(
                 let (row, _) = ui.allocate_exact_size(vec2(full.width(), h), Sense::hover());
                 let head = Rect::from_min_max(row.min, pos2(body_x0, row.bottom()));
                 let body = Rect::from_min_max(pos2(body_x0, row.top()), row.max);
-                ui.painter_at(body).rect_filled(body, 0.0, look::DEEP);
+                ui.painter_at(body).rect_filled(body, 0.0, look::deep());
                 drops.push((body, Some(id)));
                 match view {
                     View::Curves => curve_row(ui, st, project, &c, head, body, (t0, t1), playhead, pal, undo, out),
@@ -1807,8 +1835,8 @@ fn lanes_view(
                     _ => speed_row(ui, st, project, &c, head, body, (t0, t1), playhead, pal, undo, out),
                 }
                 let p = ui.painter_at(row.expand(1.0));
-                p.line_segment([row.left_bottom(), row.right_bottom()], Stroke::new(1.0, look::LINE));
-                p.line_segment([head.right_top(), head.right_bottom()], Stroke::new(1.0, look::LINE));
+                p.line_segment([row.left_bottom(), row.right_bottom()], Stroke::new(1.0, look::line()));
+                p.line_segment([head.right_top(), head.right_bottom()], Stroke::new(1.0, look::line()));
                 // the bottom edge of the label cell: drag for taller / shorter graphs (Alt+wheel does it too)
                 let grip = Rect::from_min_max(pos2(head.left(), row.bottom() - 3.0), pos2(head.right(), row.bottom() + 3.0));
                 let gr = ui
@@ -1843,8 +1871,8 @@ fn lanes_view(
             if on {
                 p.rect_filled(head, 0.0, pal.accent.gamma_multiply(0.12));
             }
-            p.line_segment([row.left_bottom(), row.right_bottom()], Stroke::new(1.0, look::LINE));
-            p.line_segment([head.right_top(), head.right_bottom()], Stroke::new(1.0, look::LINE));
+            p.line_segment([row.left_bottom(), row.right_bottom()], Stroke::new(1.0, look::line()));
+            p.line_segment([head.right_top(), head.right_bottom()], Stroke::new(1.0, look::line()));
             let dot = match c.kind {
                 ClipKind::Audio => pal.clip_audio,
                 ClipKind::Image => pal.clip_image,
@@ -1856,12 +1884,12 @@ fn lanes_view(
             p.circle_filled(pos2(head.left() + 11.0, hy), 4.0, dot);
             // [dot][name: fills, truncates with "…"][track tag: fixed, right-aligned] - nothing passes the column
             let tag = project.track_of(id).map_or(String::new(), |t| project.tracks[t].name.clone());
-            let tag_g = elided(ui, &tag, FontId::proportional(10.0), look::DIM, 34.0);
+            let tag_g = elided(ui, &tag, FontId::proportional(10.0), look::dim(), 34.0);
             let name_w = head.width() - 22.0 - tag_g.size().x - 14.0;
             let name_g =
-                elided(ui, &c.name, FontId::proportional(12.0), if on { Color32::WHITE } else { look::TEXT }, name_w);
-            p.galley(pos2(head.left() + 22.0, hy - name_g.size().y / 2.0), name_g, look::TEXT);
-            p.galley(pos2(head.right() - 8.0 - tag_g.size().x, hy - tag_g.size().y / 2.0), tag_g, look::DIM);
+                elided(ui, &c.name, FontId::proportional(12.0), if on { Color32::WHITE } else { look::text() }, name_w);
+            p.galley(pos2(head.left() + 22.0, hy - name_g.size().y / 2.0), name_g, look::text());
+            p.galley(pos2(head.right() - 8.0 - tag_g.size().x, hy - tag_g.size().y / 2.0), tag_g, look::dim());
             // the other rows' names: the lane they are (the first row carries the clip's name)
             for r in 1..nrows {
                 let label = if r == trans_row && !trs.is_empty() {
@@ -1877,7 +1905,7 @@ fn lanes_view(
                         Align2::LEFT_CENTER,
                         label,
                         FontId::proportional(10.5),
-                        look::MUTED,
+                        look::muted(),
                     );
                 }
             }
@@ -1951,7 +1979,7 @@ fn lanes_view(
                     Align2::LEFT_CENTER,
                     "Hand keys · click to make a block",
                     FontId::proportional(10.5),
-                    look::TEXT,
+                    look::text(),
                 );
                 let r = ui
                     .interact(kr.intersect(body), ui.id().with(("loose", id, (a * 1000.0) as i64)), Sense::click())
@@ -1996,7 +2024,7 @@ fn lanes_view(
                 p.rect(
                     r,
                     6.0,
-                    look::CARD.lerp_to_gamma(col, if sel { 0.45 } else { 0.24 }),
+                    look::card().lerp_to_gamma(col, if sel { 0.45 } else { 0.24 }),
                     Stroke::new(1.0, if sel { Color32::WHITE } else { col.gamma_multiply(0.75) }),
                     egui::StrokeKind::Inside,
                 );
@@ -2093,7 +2121,7 @@ fn lanes_view(
                 p.rect(
                     r,
                     6.0,
-                    look::CARD.lerp_to_gamma(col, if sel { 0.45 } else { 0.24 }),
+                    look::card().lerp_to_gamma(col, if sel { 0.45 } else { 0.24 }),
                     Stroke::new(1.0, if sel { Color32::WHITE } else { col.gamma_multiply(0.75) }),
                     egui::StrokeKind::Inside,
                 );
@@ -2105,7 +2133,7 @@ fn lanes_view(
                     Align2::CENTER_CENTER,
                     if open { "▾" } else { "▸" },
                     FontId::proportional(10.0),
-                    look::TEXT,
+                    look::text(),
                 );
                 let mut tx0 = r.left() + 16.0;
                 if b.is_proc() {
@@ -2140,7 +2168,7 @@ fn lanes_view(
                     );
                 }
                 if edited && r.width() > 30.0 {
-                    inner.circle_filled(pos2(r.right() - 8.0, r.center().y), 3.0, look::HANDLE);
+                    inner.circle_filled(pos2(r.right() - 8.0, r.center().y), 3.0, look::handle());
                 }
                 rects.push((r.intersect(body), (id, i)));
                 st.blk_rects.push(((id, i), r.intersect(body)));
@@ -2408,7 +2436,7 @@ fn lanes_view(
                 let before = opens[..k].iter().filter(|&&j| pack[j] == lane).count() as f32;
                 let y = row.top() + 4.0 + (lane + 1) as f32 * (lane_h - 8.0) + gap(lane) + before * STRING_H;
                 let sub = Rect::from_min_size(pos2(full.left(), y), vec2(full.width(), STRING_H));
-                ui.painter_at(sub).rect_filled(sub, 0.0, look::DEEP);
+                ui.painter_at(sub).rect_filled(sub, 0.0, look::deep());
                 let live = b.ctl.as_ref().filter(|c| !c.edited && !c.is_sim() && !wiggles(c));
                 let (xa, xb) = (x(c.start + b.t), x(c.start + b.end()));
                 let (y0, y1) = (sub.bottom() - 18.0, sub.top() + 18.0);
@@ -2432,13 +2460,13 @@ fn lanes_view(
                 let sb = Rect::from_min_max(pos2(body_x0, sub.top()), sub.max);
                 let p = ui.painter_at(sb);
                 for (y, name) in [(y0, "origin"), (y1, "target")] {
-                    p.line_segment([pos2(xa, y), pos2(xb, y)], Stroke::new(1.0, look::LINE));
+                    p.line_segment([pos2(xa, y), pos2(xb, y)], Stroke::new(1.0, look::line()));
                     ui.painter_at(sub).text(
                         pos2(sub.left() + 22.0, y),
                         Align2::LEFT_CENTER,
                         name,
                         FontId::proportional(10.5),
-                        look::MUTED,
+                        look::muted(),
                     );
                 }
                 p.add(egui::Shape::line(pts, Stroke::new(2.0, block_kind(b).1)));
@@ -2447,8 +2475,8 @@ fn lanes_view(
                     let (x1, y1h, x2, y2h) = current_ease(ctl).handles();
                     for (k, hx, hy, from) in [(1u8, x1, y1h, first), (2, x2, y2h, last)] {
                         let hc = at(hx, hy);
-                        p.line_segment([from, hc], Stroke::new(1.0, look::MUTED));
-                        p.circle_filled(hc, 5.0, look::HANDLE);
+                        p.line_segment([from, hc], Stroke::new(1.0, look::muted()));
+                        p.circle_filled(hc, 5.0, look::handle());
                         let hr = ui
                             .interact(Rect::from_center_size(hc, vec2(14.0, 14.0)).intersect(sb), ui.id().with((key, k)), Sense::drag())
                             .on_hover_cursor(CursorIcon::Grab)
@@ -2955,7 +2983,7 @@ fn curves_bar(
         }
         segmented(ui, &mut st.velocity, &[(false, "Value"), (true, "Velocity")]);
         ui.add_space(4.0);
-        ui.label(egui::RichText::new("Ease").size(11.0).color(look::MUTED))
+        ui.label(egui::RichText::new("Ease").size(11.0).color(look::muted()))
             .on_hover_text("Sets the ease of the picked keys, or of the keys shown when none are picked");
         for (n, e) in Ease::PRESETS.into_iter().take(5).chain([("Linear", Ease::Linear), ("Hold", Ease::Hold)]) {
             if !ease_chip(ui, false, n, e).clicked() {
@@ -3030,7 +3058,7 @@ fn row_title(ui: &Ui, head: Rect, c: &Clip, what: &str, pal: &Palette, open: Opt
         let r = Rect::from_center_size(pos2(head.left() + 9.0, y), vec2(16.0, 18.0));
         let hint = if o { "Fold to the title" } else { "Show the properties" };
         let resp = ui.interact(r, ui.id().with(("an-fold", c.id)), Sense::click()).on_hover_text(hint);
-        let col = if resp.hovered() { look::TEXT } else { look::MUTED };
+        let col = if resp.hovered() { look::text() } else { look::muted() };
         p.text(r.center(), Align2::CENTER_CENTER, if o { "▼" } else { "▶" }, FontId::proportional(9.0), col);
         resp
     });
@@ -3044,8 +3072,8 @@ fn row_title(ui: &Ui, head: Rect, c: &Clip, what: &str, pal: &Palette, open: Opt
     };
     p.circle_filled(pos2(head.left() + 11.0, y), 4.0, dot);
     let title = format!("{what} - {}", c.name);
-    let g = elided(ui, &title, FontId::proportional(12.0), look::TEXT, head.width() - 30.0);
-    p.galley(pos2(head.left() + 22.0, y - g.size().y / 2.0), g, look::TEXT);
+    let g = elided(ui, &title, FontId::proportional(12.0), look::text(), head.width() - 30.0);
+    p.galley(pos2(head.left() + 22.0, y - g.size().y / 2.0), g, look::text());
     (Rect::from_min_max(pos2(head.left(), head.top() + 24.0), head.max), caret)
 }
 
@@ -3457,14 +3485,14 @@ fn graph(
 ) {
     let id = c.id;
     let painter = ui.painter_at(rect);
-    painter.rect_filled(rect, 0.0, look::DEEP);
+    painter.rect_filled(rect, 0.0, look::deep());
     if props.is_empty() {
         painter.text(
             rect.center(),
             Align2::CENTER_CENTER,
             "No keys shown: ◆ in the list adds one at the playhead, or show a hidden property (👁)",
             FontId::proportional(12.0),
-            look::MUTED,
+            look::muted(),
         );
         return;
     }
@@ -3534,17 +3562,17 @@ fn graph(
         lo + ((plot.bottom() - py) / plot.height()) as f64 * (hi - lo)
     };
     // grid, the block's span, time ticks, value ticks of the focused property
-    painter.rect_filled(Rect::from_min_max(pos2(x(s0).max(plot.left()), plot.top()), pos2(x(s1).min(plot.right()), plot.bottom())), 0.0, look::TEXT.gamma_multiply(0.03));
+    painter.rect_filled(Rect::from_min_max(pos2(x(s0).max(plot.left()), plot.top()), pos2(x(s1).min(plot.right()), plot.bottom())), 0.0, look::text().gamma_multiply(0.03));
     for t in ticks(c.start + f0, c.start + f1, plot.width()) {
         let px = x(t - c.start);
-        painter.line_segment([pos2(px, rect.top()), pos2(px, rect.bottom())], Stroke::new(1.0, look::LINE));
+        painter.line_segment([pos2(px, rect.top()), pos2(px, rect.bottom())], Stroke::new(1.0, look::line()));
     }
     if let Some(fp) = focus.filter(|f| props.contains(f)) {
         let (lo, hi) = rng(fp);
         for i in 0..=4 {
             let v = lo + (hi - lo) * i as f64 / 4.0;
             let py = y(fp, v);
-            painter.line_segment([pos2(plot.left(), py), pos2(plot.right(), py)], Stroke::new(1.0, look::LINE.gamma_multiply(0.7)));
+            painter.line_segment([pos2(plot.left(), py), pos2(plot.right(), py)], Stroke::new(1.0, look::line().gamma_multiply(0.7)));
             let txt = if st.velocity { speed_text(fp, shown(fp, v)) } else { format!("{:.0}{}", shown(fp, v), unit(fp)) };
             painter.text(pos2(plot.left() + 5.0, py - 1.0), Align2::LEFT_BOTTOM, txt, FontId::proportional(10.0), prop_color(fp));
         }
@@ -3583,15 +3611,15 @@ fn graph(
                     if let Some(nx) = a.keys.get(k + 1) {
                         let (x1, y1, _, _) = key.ease.handles();
                         let h = pos2(x(key.t + x1 as f64 * (nx.t - key.t)), y(p, key.v + y1 as f64 * (nx.v - key.v)));
-                        painter.line_segment([kp, h], Stroke::new(1.0, look::MUTED));
-                        painter.circle(h, 4.5, look::DEEP, Stroke::new(1.5, look::HANDLE));
+                        painter.line_segment([kp, h], Stroke::new(1.0, look::muted()));
+                        painter.circle(h, 4.5, look::deep(), Stroke::new(1.5, look::handle()));
                         hits.push((Rect::from_center_size(h, vec2(12.0, 12.0)), p, k, 1));
                     }
                     if let Some(pv) = k.checked_sub(1).and_then(|j| a.keys.get(j)) {
                         let (_, _, x2, y2) = pv.ease.handles();
                         let h = pos2(x(pv.t + x2 as f64 * (key.t - pv.t)), y(p, pv.v + y2 as f64 * (key.v - pv.v)));
-                        painter.line_segment([kp, h], Stroke::new(1.0, look::MUTED));
-                        painter.circle(h, 4.5, look::DEEP, Stroke::new(1.5, look::HANDLE));
+                        painter.line_segment([kp, h], Stroke::new(1.0, look::muted()));
+                        painter.circle(h, 4.5, look::deep(), Stroke::new(1.5, look::handle()));
                         hits.push((Rect::from_center_size(h, vec2(12.0, 12.0)), p, k, -1));
                     }
                 }
@@ -3806,7 +3834,7 @@ fn graph(
         }
         ui.separator();
         if n > 0 {
-            ui.label(egui::RichText::new(format!("{n} key{}", if n == 1 { "" } else { "s" })).size(11.0).color(look::MUTED));
+            ui.label(egui::RichText::new(format!("{n} key{}", if n == 1 { "" } else { "s" })).size(11.0).color(look::muted()));
             menu::sub(ui, Some(crate::ui::tools::Glyph::CurveIcon), "Interpolation", |ui| {
                 for (name, e) in Ease::ALL.iter().map(|e| (e.name(), *e)).chain(Ease::PRESETS) {
                     if menu::row(ui, None, name, "").clicked() {
@@ -4002,8 +4030,8 @@ fn flow_row(
         .unwrap_or_else(|| "scale".into());
     let (rest, _) = row_title(ui, head, c, &format!("{} speed", prop_label(&prop)), pal, None);
     if let Some(n) = &next {
-        let g = elided(ui, &format!("→ {}", n.name), FontId::proportional(10.5), look::MUTED, head.width() - 30.0);
-        ui.painter_at(head).galley(pos2(head.left() + 22.0, rest.top()), g, look::MUTED);
+        let g = elided(ui, &format!("→ {}", n.name), FontId::proportional(10.5), look::muted(), head.width() - 30.0);
+        ui.painter_at(head).galley(pos2(head.left() + 22.0, rest.top()), g, look::muted());
     }
     let resp = ui.interact(body, ui.id().with(("an-flow", id)), Sense::click());
     let plot = Rect::from_min_max(body.min + vec2(0.0, 30.0), body.max - vec2(0.0, 46.0));
@@ -4110,7 +4138,7 @@ fn flow_row(
             .on_hover_cursor(CursorIcon::PointingHand)
             .on_hover_text(if s.smooth { "The speeds already match" } else { "Match the two speeds by easing" });
         let line = if r.hovered() { c2 } else { c2.gamma_multiply(0.6) };
-        p.rect(br, 10.0, look::CARD, Stroke::new(1.0, line), egui::StrokeKind::Inside);
+        p.rect(br, 10.0, look::card(), Stroke::new(1.0, line), egui::StrokeKind::Inside);
         p.galley(br.center() - g.size() / 2.0, g, c2);
         if r.clicked() {
             act = Some((s.left, s.right, s.t));
@@ -4245,7 +4273,7 @@ fn speed_row(
     let sy = |py: f32| 2f64.powf(l0 + ((plot.bottom() - py) / plot.height()) as f64 * (l1 - l0));
     let p = ui.painter_at(body);
     let span = Rect::from_min_max(pos2(x(0.0), body.top()), pos2(x(c.duration), body.bottom()));
-    p.rect_filled(span, 0.0, look::TEXT.gamma_multiply(0.03));
+    p.rect_filled(span, 0.0, look::text().gamma_multiply(0.03));
     for s in [0.25, 0.5, 1.0, 2.0, 4.0] {
         p.line_segment(
             [pos2(plot.left(), y(s)), pos2(plot.right(), y(s))],
@@ -4451,7 +4479,7 @@ fn trans_card(ui: &mut Ui, project: &mut Project, undo: &mut dyn FnMut(&Project)
         return false;
     }
     let mut edited = false;
-    egui::Frame::new().fill(look::CARD).corner_radius(10.0).inner_margin(12.0).show(ui, |ui| {
+    egui::Frame::new().fill(look::card()).corner_radius(10.0).inner_margin(12.0).show(ui, |ui| {
         ui.set_width(ui.available_width());
         edited = crate::ui::inspector::transition_section(ui, project, &[t], undo);
     });
@@ -4468,7 +4496,7 @@ fn block_card(ui: &mut Ui, project: &mut Project, pal: &Palette, undo: &mut dyn 
     let (kind, col) = block_kind(&b);
     let mut edited = false;
     // the preview's Inspector card: kind pill + name + Delete, "on <clip> · t - t", then the controls
-    egui::Frame::new().fill(look::CARD).corner_radius(10.0).inner_margin(12.0).show(ui, |ui| {
+    egui::Frame::new().fill(look::card()).corner_radius(10.0).inner_margin(12.0).show(ui, |ui| {
         ui.set_width(ui.available_width());
         ui.horizontal(|ui| {
             // say what it is: a transition (the clip arrives / leaves) or motion while it is on screen
@@ -4484,9 +4512,9 @@ fn block_card(ui: &mut Ui, project: &mut Project, pal: &Palette, undo: &mut dyn 
                 k => k,
             };
             kind_pill(ui, what, col);
-            ui.label(egui::RichText::new(&b.name).size(15.0).strong().color(look::TEXT));
+            ui.label(egui::RichText::new(&b.name).size(15.0).strong().color(look::text()));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let del = egui::Button::new(egui::RichText::new("Delete").size(12.0).color(look::MUTED)).frame(false);
+                let del = egui::Button::new(egui::RichText::new("Delete").size(12.0).color(look::muted())).frame(false);
                 if ui.add(del).on_hover_text("Delete this block and its keys").clicked() {
                     undo(project);
                     project.remove_key_block(id, i);
@@ -4504,7 +4532,7 @@ fn block_card(ui: &mut Ui, project: &mut Project, pal: &Palette, undo: &mut dyn 
                 b.t,
                 b.end(),
                 edits(&b.props).iter().map(|e| e.0).collect::<Vec<_>>().join(", ")
-            )).size(11.5).color(look::MUTED),
+            )).size(11.5).color(look::muted()),
         );
         ui.add_space(6.0);
         let mut toast = None;
@@ -4527,13 +4555,13 @@ fn span_section(ui: &mut Ui, project: &mut Project, undo: &mut dyn FnMut(&Projec
     let mut e = sp.clone();
     let mut g = crate::ui::Gesture::default();
     let mut del = false;
-    egui::Frame::new().fill(look::CARD).corner_radius(10.0).inner_margin(12.0).show(ui, |ui| {
+    egui::Frame::new().fill(look::card()).corner_radius(10.0).inner_margin(12.0).show(ui, |ui| {
         ui.set_width(ui.available_width());
         ui.horizontal(|ui| {
             kind_pill(ui, "Transition · Timeline", col);
-            ui.label(egui::RichText::new(sp.name()).size(15.0).strong().color(look::TEXT));
+            ui.label(egui::RichText::new(sp.name()).size(15.0).strong().color(look::text()));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let b = egui::Button::new(egui::RichText::new("Delete").size(12.0).color(look::MUTED)).frame(false);
+                let b = egui::Button::new(egui::RichText::new("Delete").size(12.0).color(look::muted())).frame(false);
                 del = ui.add(b).on_hover_text("Delete this span and the transitions it made").clicked();
             });
         });
@@ -4542,7 +4570,7 @@ fn span_section(ui: &mut Ui, project: &mut Project, undo: &mut dyn FnMut(&Projec
         ui.label(
             egui::RichText::new(format!("{:.2} – {:.2} s · {n} cut{}", sp.t, sp.t + sp.dur, if n == 1 { "" } else { "s" }))
                 .size(11.5)
-                .color(look::MUTED),
+                .color(look::muted()),
         );
         ui.add_space(6.0);
         egui::Grid::new(("anim-span", sp.id)).num_columns(2).spacing([12.0, 9.0]).min_col_width(70.0).show(ui, |ui| {
@@ -4609,7 +4637,7 @@ fn span_section(ui: &mut Ui, project: &mut Project, undo: &mut dyn FnMut(&Projec
 
 /// A label in the form's left column (muted, like the preview's).
 fn field(ui: &mut Ui, label: &str) {
-    ui.label(egui::RichText::new(label).size(12.0).color(look::MUTED));
+    ui.label(egui::RichText::new(label).size(12.0).color(look::muted()));
 }
 
 fn slider(ui: &mut Ui, label: &str, v: &mut f64, lo: f64, hi: f64, suffix: &str) -> egui::Response {
@@ -4623,9 +4651,9 @@ fn slider(ui: &mut Ui, label: &str, v: &mut f64, lo: f64, hi: f64, suffix: &str)
 fn section(ui: &mut Ui, title: &str) {
     ui.add_space(6.0);
     ui.horizontal(|ui| {
-        ui.label(egui::RichText::new(title.to_uppercase()).size(10.5).color(look::MUTED));
+        ui.label(egui::RichText::new(title.to_uppercase()).size(10.5).color(look::muted()));
         let r = ui.available_rect_before_wrap();
-        ui.painter().hline(r.x_range(), r.center().y, Stroke::new(1.0, look::LINE));
+        ui.painter().hline(r.x_range(), r.center().y, Stroke::new(1.0, look::line()));
     });
 }
 
@@ -4677,7 +4705,7 @@ fn phys_rows(ui: &mut Ui, g: Option<Gen>, keys: &[&str], ph: &mut Phys) -> (bool
 fn sim_preview(ui: &mut Ui, ctl: &BlockCtl, dur: f64) {
     let (r, _) = ui.allocate_exact_size(vec2(ui.available_width().min(280.0), 92.0), Sense::hover());
     let p = ui.painter_at(r);
-    p.rect(r, 6.0, look::DEEP, Stroke::new(1.0, look::LINE), egui::StrokeKind::Inside);
+    p.rect(r, 6.0, look::deep(), Stroke::new(1.0, look::line()), egui::StrokeKind::Inside);
     let plot = Rect::from_min_max(r.min + vec2(8.0, 22.0), r.max - vec2(8.0, 8.0));
     let mut lx = r.left() + 8.0;
     for t in &ctl.resolve(dur).tracks {
@@ -4940,8 +4968,8 @@ fn block_controls(
     }
     if ctl.edited {
         egui::Frame::new()
-            .fill(look::HANDLE.gamma_multiply(0.08))
-            .stroke(Stroke::new(1.0, look::HANDLE.gamma_multiply(0.4)))
+            .fill(look::handle().gamma_multiply(0.08))
+            .stroke(Stroke::new(1.0, look::handle().gamma_multiply(0.4)))
             .corner_radius(8.0)
             .inner_margin(8.0)
             .show(ui, |ui| {
@@ -5124,7 +5152,7 @@ fn block_controls(
                 "Put this move end to end with another one, or end it on a cut, to match their speeds.",
             )
             .size(11.5)
-            .color(look::MUTED),
+            .color(look::muted()),
         );
     }
     for s in seams {
@@ -5148,7 +5176,7 @@ fn block_controls(
             ))
             .size(11.0)
             .monospace()
-            .color(look::MUTED),
+            .color(look::muted()),
         );
         ui.horizontal(|ui| {
             let mut go = None;

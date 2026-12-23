@@ -2027,6 +2027,6 @@ mod tests {
         p.set_context_section("Rules", "- Never cut mid-word.");
         let t = external_text("cut the pauses".into(), &json!({"pinned": [1]}), &p);
         assert!(t.starts_with("cut the pauses\n\nPinned context: [1]"), "{t}");
-        assert!(t.contains("Project Context (") && t.contains("- Never cut mid-word."), "{t}");
+        assert!(t.contains("Project Notes (") && t.contains("- Never cut mid-word."), "{t}");
     }
 }

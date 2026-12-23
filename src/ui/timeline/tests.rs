@@ -763,6 +763,109 @@ fn headless_dnd_drops_asset_and_ctrl_wheel_zooms() {
     assert!(h.state.zoom > 40.0, "zoom {}", h.state.zoom);
 }
 
+/// #178: a plain wheel zooms around the pointer. On a Mac two fingers on the trackpad are the same egui event, and
+/// go on panning; with Command they zoom, and Option sizes the track as with a wheel.
+#[test]
+fn a_wheel_zooms_and_two_fingers_pan() {
+    let mut h = Harness::new();
+    let over = pos2(h.state.lanes_rect.left() + 200.0, h.state.lanes_rect.top() + 30.0);
+    h.frame(vec![Event::PointerMoved(over)]);
+    let roll = |h: &mut Harness, delta: egui::Vec2, mods: Modifiers| {
+        for _ in 0..4 {
+            h.frame_m(vec![Event::MouseWheel { unit: egui::MouseWheelUnit::Point, delta, modifiers: mods }], mods);
+        }
+        for _ in 0..12 {
+            h.frame(vec![]);
+        }
+    };
+    let (z0, t0) = (h.state.zoom, h.state.time_at(over.x));
+    roll(&mut h, vec2(0.0, 40.0), Modifiers::NONE);
+    assert!(h.state.zoom > z0 * 1.2 && (h.state.time_at(over.x) - t0).abs() < 0.05, "{} -> {}", z0, h.state.zoom);
+    h.state.wheel_zoom = false;
+    let z = h.state.zoom;
+    roll(&mut h, vec2(0.0, 40.0), Modifiers::NONE);
+    assert_eq!(h.state.zoom, z, "switched off in Settings");
+    h.state.wheel_zoom = true;
+    #[cfg(target_os = "macos")]
+    {
+        crate::mac::keys::set_touch_scroll(true);
+        let (x, y) = (h.state.scroll_x, h.project.tracks[0].height);
+        roll(&mut h, vec2(-40.0, 0.0), Modifiers::NONE);
+        assert!(h.state.zoom == z && h.state.scroll_x > x, "sideways");
+        h.state.scroll_y = 0.0;
+        roll(&mut h, vec2(0.0, -40.0), Modifiers::NONE);
+        assert_eq!(h.state.zoom, z, "up and down");
+        roll(&mut h, vec2(0.0, 40.0), Modifiers::ALT);
+        assert!(h.state.zoom == z && h.project.tracks[0].height > y, "Option sizes the track");
+        roll(&mut h, vec2(0.0, 40.0), Modifiers::CTRL | Modifiers::COMMAND);
+        assert!(h.state.zoom > z, "Command zooms");
+        crate::mac::keys::set_touch_scroll(false);
+        let (z, y) = (h.state.zoom, h.state.scroll_y);
+        roll(&mut h, vec2(0.0, -40.0), Modifiers::CTRL | Modifiers::COMMAND);
+        assert!(h.state.zoom == z && h.state.scroll_y >= y, "Command and a wheel scroll");
+    }
+}
+
+/// Z frames the span and goes back on the second press; with something else selected in between it frames that, and
+/// back is still the view from before.
+#[test]
+fn zoom_to_selection_goes_there_and_back() {
+    let mut h = Harness::new();
+    h.state.zoom_by(1.5, None);
+    let home = (h.state.zoom, h.state.scroll_x);
+    h.state.zoom_to_range(2.0, 4.0);
+    let (a, b) = h.state.visible_span();
+    assert!((a - 1.8).abs() < 0.05 && (b - 4.2).abs() < 0.05, "{a} {b}");
+    h.state.zoom_to_range(6.0, 7.0);
+    assert!((h.state.visible_span().0 - 5.9).abs() < 0.05);
+    h.state.zoom_to_range(6.0, 7.0);
+    assert_eq!((h.state.zoom, h.state.scroll_x), home);
+}
+
+/// The view follows a growing project until it is zoomed or scrolled by hand, and holds still under a drag.
+#[test]
+fn auto_fit_stops_where_the_user_starts() {
+    let mut h = Harness::new();
+    assert!(h.state.auto_fit_tick(20.0));
+    let z = h.state.zoom;
+    assert!(!h.state.auto_fit_tick(20.0) && h.state.auto_fit_tick(40.0) && h.state.zoom < z);
+    let over = pos2(h.state.lanes_rect.left() + 200.0, h.state.lanes_rect.top() + 30.0);
+    // a clip being dragged past the end makes the project longer: the ground stays under the pointer
+    let clip = pos2(h.state.lanes_rect.left() + 60.0, over.y);
+    h.press(clip);
+    h.frame(vec![Event::PointerMoved(clip + vec2(30.0, 0.0))]);
+    h.frame(vec![Event::PointerMoved(clip + vec2(60.0, 0.0))]);
+    assert!(!h.state.auto_fit_tick(60.0), "mid-drag");
+    h.release(clip + vec2(60.0, 0.0));
+    assert!(h.state.auto_fit_tick(60.0));
+    h.state.scroll_x = 1.0;
+    let wheel = Event::MouseWheel { unit: egui::MouseWheelUnit::Point, delta: vec2(-40.0, 0.0), modifiers: Modifiers::NONE };
+    h.frame(vec![Event::PointerMoved(over), wheel]);
+    h.frame(vec![]);
+    assert!(!h.state.auto_fit && !h.state.auto_fit_tick(80.0));
+}
+
+/// #178: a resting timeline is calm - fade handles and the volume line show on hover or selection. With "Keep
+/// controls visible" they are always there.
+#[test]
+fn clip_handles_show_when_near_or_asked_for() {
+    let mut h = Harness::new();
+    h.selection.clear();
+    let handles = |h: &mut Harness| {
+        h.frame(vec![Event::PointerMoved(pos2(400.0, 390.0))]);
+        h.frame(vec![]);
+        let small = |s: &egui::Shape| matches!(s, egui::Shape::Rect(r) if (r.rect.width() - 6.0).abs() < 0.01 && (r.rect.height() - 6.0).abs() < 0.01);
+        h.shapes.iter().filter(|c| small(&c.shape)).count()
+    };
+    let calm = handles(&mut h);
+    crate::ui::set_always_show(true);
+    let asked = handles(&mut h);
+    crate::ui::set_always_show(false);
+    h.selection = vec![h.project.tracks[0].clips[0].id];
+    let selected = handles(&mut h);
+    assert!(calm == 0 && selected == 2 && asked > selected, "{calm} {selected} {asked}");
+}
+
 #[test]
 fn volume_db_mapping_roundtrip() {
     assert!((db_frac(0.0) - 0.7).abs() < 1e-6, "0 dB sits at 70 % height");

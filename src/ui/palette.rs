@@ -209,20 +209,19 @@ pub fn keywords(a: Action) -> &'static str {
     }
 }
 
-/// `fuzzy_score` over an action's label, falling back to its search words (a word starting with the
-/// query, or the query starting with a word) at a lower score than a label hit.
+/// `fuzzy_score` over an action's label or its search words (a word starting with the query, or the query
+/// starting with a word), whichever is better: such a word comes right after a label word that starts with the
+/// query, and before a label that only has its letters somewhere ("slow" is Speed, not "Switch ... Follow").
 pub(crate) fn action_score(query: &str, a: Action) -> Option<u32> {
-    if let Some(s) = fuzzy_score(query, a.label()) {
-        return Some(s);
-    }
+    let label = fuzzy_score(query, a.label());
     let q = query.trim().to_lowercase();
     if q.len() < 2 {
-        return None;
+        return label;
     }
     let words = keywords(a);
     let hit = words.split(' ').any(|w| w.starts_with(&q) || (q.starts_with(w) && w.len() >= 3))
         || (q.contains(' ') && words.contains(&q));
-    hit.then(|| 4 + q.len() as u32)
+    label.max(hit.then(|| 3 + 5 * q.chars().count() as u32))
 }
 
 fn push_scored(rows: &mut Vec<(u32, Row)>, query: &str, label: &str, row: Row) {
@@ -1027,6 +1026,8 @@ mod tests {
         assert!(action_score("louder", Action::Normalize).is_some());
         assert!(action_score("bookmark", Action::AddMarker).is_some());
         assert!(action_score("x", Action::Split).is_none(), "one letter never matches a search word");
+        // letters scattered over a longer name are no match for the plain word
+        assert!(action_score("slow", Action::Retime) > action_score("slow", Action::ShuttleFwd));
         // a label hit outranks a search-word hit
         assert!(action_score("split", Action::Split).unwrap() > action_score("cut", Action::Split).unwrap());
     }

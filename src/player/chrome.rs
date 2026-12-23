@@ -51,7 +51,7 @@ pub mod icon {
     pub const UPSCALE: char = '\u{E740}'; // FullScreen arrows: bigger
     pub const TAG: char = '\u{E8EC}'; // Tag
     pub const VISUALIZER: char = '\u{E9E9}'; // Equalizer
-    pub const PHONE: char = '\u{E8EA}'; // CellPhone: the Platform Emulator
+    pub const PHONE: char = '\u{E8EA}'; // CellPhone: the Device Preview
     pub const ALL: [char; 34] = [
         EDIT, SHUFFLE, PREVIOUS, NEXT, PLAY, PAUSE, BACK10, FORWARD30, REPEAT_ALL, LOOP, CAPTIONS, VOLUME[0], VOLUME[1],
         VOLUME[2], VOLUME[3], MUTE, FULLSCREEN, EXIT_FULLSCREEN, MINI, UNMINI, MORE, MINIMIZE, MAXIMIZE, RESTORE, CLOSE, MUSIC,
@@ -1168,7 +1168,7 @@ fn more_flyout(app: &mut PlayerApp, ui: &mut Ui, pal: &Palette) {
         app.set_autoplay(!auto);
     }
     let emu = app.social.emulator;
-    if toggle_row(ui, pal, emu, icon::PHONE, "Platform Emulator").clicked() {
+    if toggle_row(ui, pal, emu, icon::PHONE, "Device Preview").clicked() {
         app.social.emulator = !emu;
     }
     ui.separator();

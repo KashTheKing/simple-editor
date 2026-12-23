@@ -1111,7 +1111,7 @@ fn clip_section(
         });
         mark(ui, "label_dot", &r);
         r.on_hover_text(format!("Label: {}", project.label_name(clip.label)));
-        let eye_w = 24.0 + ui.spacing().item_spacing.x + 4.0; // the eye button, its gap, a margin
+        let eye_w = crate::ui::tools::icon_size().x + ui.spacing().item_spacing.x + 8.0; // the eye button, its gap, the box's margins
         ui.add_enabled_ui(!multi, |ui| {
             let r = ui.add(egui::TextEdit::singleline(&mut clip.name).desired_width(ui.available_width() - eye_w));
             #[cfg(test)]
@@ -1165,7 +1165,7 @@ fn clip_section(
             egui::TextEdit::multiline(&mut clip.comment)
                 .hint_text("Comment")
                 .desired_rows(1)
-                .desired_width(ui.available_width()),
+                .desired_width(ui.available_width() - 8.0), // (its margins come on top)
         );
         mark(ui, "comment", &r);
         g.note_text(&r);

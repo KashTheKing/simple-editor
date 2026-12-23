@@ -109,7 +109,11 @@ pub fn show(
         let (rect, resp) = ui.allocate_exact_size(egui::vec2(56.0, 56.0), egui::Sense::click());
         let p = ui.painter();
         let red = egui::Color32::from_rgb(220, 50, 50);
-        let base = if can || recording { red } else { red.gamma_multiply(0.4) };
+        let base = match can || recording {
+            true => red,
+            false if crate::theme::aero() => crate::theme::lighten_pub(red, 0.55),
+            false => red.gamma_multiply(0.4),
+        };
         if crate::theme::aero() {
             crate::theme::gloss(p, rect, 28.0, base, resp.is_pointer_button_down_on());
         } else {

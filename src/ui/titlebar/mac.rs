@@ -122,8 +122,9 @@ pub fn viewport(title: impl Into<String>) -> egui::ViewportBuilder {
 pub fn window(ctx: &egui::Context, title: &str) {
     let pal = palette(ctx);
     let max = ctx.input(|i| i.viewport().maximized.unwrap_or(false));
+    crate::theme::aero_wallpaper(ctx);
     if !full(ctx) {
-        let frame = egui::Frame::side_top_panel(&ctx.style()).inner_margin(egui::Margin::ZERO);
+        let frame = super::bar_frame(egui::Frame::side_top_panel(&ctx.style()).inner_margin(egui::Margin::ZERO));
         egui::TopBottomPanel::top("titlebar").frame(frame).exact_height(BUTTON.y).show(ctx, |ui| {
             let bar = ui.max_rect();
             drag_area(ui, bar, max);

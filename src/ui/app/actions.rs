@@ -497,7 +497,7 @@ impl App {
                 } else {
                     guarded(|| self.prerender.clear());
                 }
-                self.toast(if self.settings.movie_mode { "Movie mode on" } else { "Movie mode off" });
+                self.toast(if self.settings.movie_mode { "Pre-render on" } else { "Pre-render off" });
             }
             ToggleInspector => self.toggle_pane(Pane::Inspector),
             // the Effects / Transitions panes became Gallery tabs: the old shortcuts open (or, a second time,

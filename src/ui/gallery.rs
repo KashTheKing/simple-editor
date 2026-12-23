@@ -3875,10 +3875,10 @@ mod tests {
         // the rest are one click further, and a tab picked from there shows beside the four while it is open
         g.click_text("More ▾");
         assert!(g.has_text("HTML") && g.has_text("Stock") && g.has_text("Blocks"), "{:?}", g.texts);
-        g.pick("LUTs");
-        assert!(g.state.tab == GalleryTab::Luts && g.has_text("LUTs"), "{:?}", g.texts);
+        g.pick("Luts");
+        assert!(g.state.tab == GalleryTab::Luts && g.has_text("Luts"), "{:?}", g.texts);
         g.click_text("Looks");
-        assert!(g.state.tab == GalleryTab::Looks && !g.has_text("LUTs"));
+        assert!(g.state.tab == GalleryTab::Looks && !g.has_text("Luts"));
         g.click_text("Audio");
         assert!(g.state.tab.is_audio() && g.settings.gallery_audio);
         assert!(g.has_text("Sounds") && !g.has_text("Looks") && !g.has_text("HTML"), "{:?}", g.texts);

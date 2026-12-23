@@ -507,6 +507,7 @@ pub fn apply_visuals(ctx: &egui::Context, pref: &str, ov: &PaletteOverride, look
     let cozy = look != "sharp";
     let is_aero = look == "aero";
     set_aero(is_aero);
+    ctx.add_plugin(Gel);
     if is_aero {
         // always the bright look: Aero is sky, glass and gel, never a navy dark mode
         ctx.set_visuals_of(Theme::Dark, aero_visuals(false, ov));
@@ -529,7 +530,11 @@ pub fn apply_visuals(ctx: &egui::Context, pref: &str, ov: &PaletteOverride, look
         (t, _) => t,
     };
     ctx.set_theme(theme);
-    ctx.style_mut(|s| {
+    // (of both themes: egui switches between them when the system does)
+    ctx.all_styles_mut(|s| {
+        // from egui's own sizes each time, so a look chosen after another one keeps nothing of it
+        let fresh = egui::Style::default();
+        (s.spacing, s.text_styles) = (fresh.spacing, fresh.text_styles);
         s.spacing.item_spacing = egui::vec2(6.0, 4.0);
         s.spacing.button_padding = if is_aero { egui::vec2(11.0, 5.0) } else { egui::vec2(6.0, 2.0) };
         if is_aero {
@@ -918,6 +923,43 @@ mod tests {
         // the icon family always ends in Segoe UI, whether or not an icon font is installed
         assert_eq!(fonts().families[&icons()].last().map(String::as_str), Some("Segoe UI"));
     }
+
+    /// Aero's words are readable: plain, strong and dim text on its panes, on a button at rest, under the pointer,
+    /// pressed and selected; text picked in a box too. Strong text once was white on white.
+    #[test]
+    fn aero_text_reads_on_every_surface() {
+        let ctx = egui::Context::default();
+        apply_visuals(&ctx, "dark", &preset("GitHub Dark").unwrap(), "aero");
+        let v = ctx.style().visuals.clone();
+        assert!(!v.dark_mode, "bright, whatever the theme");
+        let p = palette_with(&ctx, &preset("GitHub Dark").unwrap());
+        let rgb = |c: Color32| [c.r(), c.g(), c.b()];
+        let glass = [Color32::WHITE, Color32::from_rgb(220, 236, 250), p.bg, p.panel, p.header];
+        for (name, ink) in [("plain", v.text_color()), ("strong", v.strong_text_color()), ("pane", p.text)] {
+            for bg in glass.into_iter().chain([AERO_REST, AERO_HOVER, AERO_SELECT, AERO_BAR]) {
+                assert!(contrast(rgb(ink), rgb(bg)) >= 4.5, "{name} on {bg:?}");
+            }
+        }
+        assert!(contrast(rgb(p.text_dim), rgb(p.header)) >= 4.5, "dim");
+        assert!(contrast(rgb(v.widgets.active.text_color()), rgb(v.widgets.active.weak_bg_fill)) >= 4.5, "pressed");
+        apply_visuals(&ctx, "dark", &PaletteOverride::default(), "cozy");
+        assert!(!aero());
+    }
+
+    /// Looks can be tried one after the other: none keeps a size of the one before.
+    #[test]
+    fn a_look_leaves_nothing_behind() {
+        let style = |looks: &[&str]| {
+            let ctx = egui::Context::default();
+            looks.iter().for_each(|l| apply_visuals(&ctx, "dark", &PaletteOverride::default(), l));
+            let s = ctx.style();
+            (s.spacing.clone(), s.text_styles.clone())
+        };
+        assert!(style(&["cozy", "aero", "cozy"]) == style(&["cozy"]));
+        assert!(style(&["aero", "sharp", "aero"]) == style(&["aero"]));
+        assert!(style(&["aero"]) != style(&["cozy"]));
+        set_aero(false);
+    }
 }
 
 // ---- ws:simplicity: the Aero look (Settings ▸ Appearance ▸ Look ▸ Aero) ----
@@ -1068,7 +1110,6 @@ fn aero_visuals(dark: bool, ov: &PaletteOverride) -> Visuals {
     v.widgets.active.bg_fill = accent;
     v.widgets.active.weak_bg_fill = accent;
     v.widgets.active.bg_stroke = egui::Stroke::new(1.5, darken(accent, 0.6));
-    v.widgets.active.fg_stroke.color = Color32::WHITE;
     for w in [
         &mut v.widgets.noninteractive,
         &mut v.widgets.inactive,
@@ -1082,6 +1123,13 @@ fn aero_visuals(dark: bool, ov: &PaletteOverride) -> Visuals {
     v.selection.stroke = egui::Stroke::new(1.5, if dark { accent } else { darken(accent, 0.6) });
     if !dark {
         let ink = Color32::from_rgb(18, 38, 66);
+        // pressed, and egui's strong text everywhere: never white, on an accent it reads on
+        let strong = Color32::from_rgb(8, 24, 48);
+        let rgb3 = |c: Color32| [c.r(), c.g(), c.b()];
+        let pressed = (0..20).map(|k| lighten(accent, k as f32 * 0.05)).find(|c| contrast(rgb3(*c), rgb3(strong)) >= 4.5).unwrap_or(accent);
+        v.widgets.active.fg_stroke.color = strong;
+        v.widgets.active.bg_fill = pressed;
+        v.widgets.active.weak_bg_fill = pressed;
         v.widgets.noninteractive.fg_stroke.color = ink;
         v.widgets.inactive.fg_stroke.color = ink;
         v.widgets.hovered.fg_stroke.color = Color32::from_rgb(8, 30, 60);
@@ -1206,11 +1254,33 @@ fn gel(shape: &mut egui::Shape, buttons: &[Color32]) {
     }
 }
 
+/// Runs `aero_post_paint` at the end of every pass, of every window (a popped-out pane's too).
+struct Gel;
+
+impl egui::Plugin for Gel {
+    fn debug_name(&self) -> &'static str {
+        "aero_gel"
+    }
+    fn on_end_pass(&mut self, ctx: &egui::Context) {
+        aero_post_paint(ctx);
+    }
+}
+
+/// The fill of a strip a pane draws behind its own controls: the panel's, and in Aero nothing, for the pane is
+/// one sheet of glass there.
+pub fn strip(panel: Color32) -> Color32 {
+    if aero() {
+        Color32::TRANSPARENT
+    } else {
+        panel
+    }
+}
+
 /// Aero's finishing pass, run once at the end of every frame: every plain button-coloured rect painted
 /// this frame (buttons, combo boxes, checkboxes, tabs, selected items, slider knobs - egui's own widgets
 /// and ours alike) becomes a gel surface, and every bar-coloured rect a glossy bar. A walk over this
 /// frame's shapes with a colour compare each: no allocation for the shapes it leaves alone.
-pub fn aero_post_paint(ctx: &egui::Context) {
+fn aero_post_paint(ctx: &egui::Context) {
     if !aero() {
         return;
     }

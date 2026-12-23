@@ -145,7 +145,7 @@ pub(super) fn performance(ui: &mut egui::Ui, s: &mut Settings, gpu_name: &str, c
         });
         ui.end_row();
 
-        ui.label("Movie mode");
+        ui.label("Pre-render");
         ui.vertical(|ui| {
             changed |= ui.checkbox(&mut s.movie_mode, "Play back pre-rendered frames").changed();
             ui.weak("Renders the in/out range (or the whole timeline) at full quality in the background.");

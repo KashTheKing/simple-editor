@@ -303,7 +303,7 @@ impl App {
             let prerender = &mut self.prerender;
             if guarded(|| prerender.request(&view, a, b)).is_none() {
                 self.settings.movie_mode = false;
-                self.toast("Movie mode is not available in this build");
+                self.toast("Pre-render is not available in this build");
             }
         }
     }
@@ -322,7 +322,7 @@ impl App {
         let prerender = &mut self.prerender;
         if guarded(|| prerender.request(&view, a, b)).is_none() {
             self.settings.movie_mode = false;
-            return Err("Movie mode is not available in this build");
+            return Err("Pre-render is not available in this build");
         }
         Ok(())
     }

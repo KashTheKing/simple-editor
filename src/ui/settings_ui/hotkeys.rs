@@ -321,7 +321,7 @@ fn draw_qwerty(ui: &mut egui::Ui, hotkeys: &Hotkeys) {
                     egui::Align2::CENTER_CENTER,
                     key.name(),
                     egui::FontId::monospace(12.0),
-                    ui.visuals().strong_text_color(),
+                    crate::ui::tools::on_accent(fill),
                 );
                 if resp.hovered() {
                     let uses = uses_of(hotkeys, key);

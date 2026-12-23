@@ -246,6 +246,24 @@ fn a_zooming_wheel_is_capped() {
     assert!(zoom(MouseWheelUnit::Point, vec2(0.0, 40.0), CMD) > 1.0);
 }
 
+/// Fingers and a wheel are told apart by the phases only fingers have, and a wheel that zooms on its own moves one
+/// to three lines a notch whatever macOS made of it.
+#[test]
+fn fingers_are_not_a_wheel() {
+    assert!(is_touch(true, true, false), "fingers");
+    assert!(is_touch(true, false, true), "their momentum");
+    assert!(!is_touch(false, false, false), "a wheel");
+    assert!(!is_touch(true, false, false), "a wheel with a fine scale");
+    let notch = |y: f32, modifiers| {
+        let mut e = Event::MouseWheel { unit: MouseWheelUnit::Line, delta: vec2(0.0, y), modifiers };
+        one_notch(&mut e);
+        let Event::MouseWheel { delta, .. } = e else { unreachable!() };
+        delta.y
+    };
+    assert_eq!((notch(0.1, NONE), notch(-40.0, NONE), notch(2.0, NONE), notch(0.0, NONE)), (1.0, -3.0, 2.0, 0.0));
+    assert_eq!(notch(0.1, Modifiers::ALT), 0.1);
+}
+
 /// Momentum never zooms and never follows a zoom, but goes on after a plain scroll.
 #[test]
 fn momentum_is_for_plain_scrolling() {

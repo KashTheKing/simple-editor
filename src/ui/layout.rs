@@ -1489,7 +1489,20 @@ impl egui_tiles::Behavior<Pane> for Behaviour<'_> {
         self.panes.push((*pane, ui.max_rect()));
         // ws:simplicity: Aero gives every pane a softly shaded, clearly outlined frame
         crate::theme::aero_frame(ui.painter(), ui.max_rect(), ui.visuals().dark_mode);
-        (self.draw)(ui, *pane);
+        // (whose rounded edge the pane's own controls keep clear of; the pictures and the timeline fill it)
+        if crate::theme::aero() && !matches!(pane, Pane::Preview | Pane::Source | Pane::Timeline) {
+            let inner = ui.max_rect().shrink2(egui::vec2(9.0, 8.0));
+            let mut ui = ui.new_child(egui::UiBuilder::new().max_rect(inner).layout(*ui.layout()));
+            ui.shrink_clip_rect(inner.expand(3.0));
+            if inner.width() < 260.0 {
+                // a narrow pane has no width to give to roomy buttons
+                ui.spacing_mut().button_padding.x = 6.0;
+                ui.spacing_mut().item_spacing.x = 6.0;
+            }
+            (self.draw)(&mut ui, *pane);
+        } else {
+            (self.draw)(ui, *pane);
+        }
         // usability: several keys go to the pane under the pointer (Delete, Copy, Paste): mark it
         if crate::ui::always_show() && self.hovered == Some(*pane) {
             let accent = ui.visuals().selection.stroke.color.gamma_multiply(0.5);

@@ -202,7 +202,7 @@ mod retro_ctl; // feat-retro-2000s-pack: slideshow.make, the Make Slideshow card
 mod beats_ctl; // ws:beat-aligner
 mod music_ctl; // ws:music-burn
 mod emulator_ctl; // ws:device-emulator
-mod styles_ctl; // feat/styles-context: Project Context pane, Editing Styles, /style, Learn a style
+mod styles_ctl; // feat/styles-context: Project Notes pane, Editing Styles, /style, Learn a style
 mod audio_only; // ws:preview-audio-only
 mod media_api; // ws:assistant-luau
 mod script_ctl; // ws:assistant-luau
@@ -1847,7 +1847,7 @@ impl eframe::App for App {
                 }
                 None => {
                     self.settings.movie_mode = false;
-                    self.toast("Movie mode is not available in this build");
+                    self.toast("Pre-render is not available in this build");
                 }
             }
         }
@@ -1959,8 +1959,10 @@ impl eframe::App for App {
             actions.push(Action::Redo);
         }
         // ---- ws:simplicity (change 111): hold Alt alone for the radial menu ----
+        // (not over the Home page or a question: nothing in it applies there)
+        let on = self.settings.radial_menu && !home_ctl::showing(self) && !confirm::pauses_keys(&self.confirm_active) && self.onboarding.is_none();
         let nav = crate::ui::radial::Info { pal: &self.palette, pages: &self.settings.pages, page: &self.settings.page };
-        if let Some(a) = crate::ui::radial::tick(ctx, &mut self.radial, &nav, self.settings.radial_menu) {
+        if let Some(a) = crate::ui::radial::tick(ctx, &mut self.radial, &nav, on) {
             actions.push(a);
         }
         if self.fullscreen && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
@@ -1984,7 +1986,7 @@ impl eframe::App for App {
             // ---- ws:simplicity: the Aero desktop behind every panel ----
             crate::theme::aero_wallpaper(ctx);
             let aero = crate::theme::aero();
-            let bar = |f: egui::Frame| if aero { f.fill(crate::theme::AERO_BAR) } else { f };
+            let bar = crate::ui::titlebar::bar_frame;
             let frame = bar(egui::Frame::side_top_panel(&ctx.style()).inner_margin(egui::Margin { left: 8, ..Default::default() }));
             egui::TopBottomPanel::top("menu").frame(frame).exact_height(crate::ui::titlebar::BUTTON.y).show(ctx, |ui| {
                 ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
@@ -1992,7 +1994,7 @@ impl eframe::App for App {
                 });
             });
             // ---- ws:simplicity (change 51): the status line along the bottom ----
-            if self.settings.status_bar {
+            if self.settings.status_bar && !home_ctl::showing(self) {
                 let sb = bar(egui::Frame::side_top_panel(&ctx.style()).inner_margin(egui::Margin::symmetric(8, 0)));
                 egui::TopBottomPanel::bottom("status_bar").frame(sb).exact_height(crate::ui::status_bar::HEIGHT).show(ctx, |ui| {
                     let info = crate::ui::status_bar::Info {
@@ -2155,8 +2157,6 @@ impl eframe::App for App {
 
         // toasts: drawn by feedback::draw, a WINDOW_DRAWER (ws:forgiveness) - this used to be an inline
         // block here; see windows() -> WINDOW_DRAWERS.
-        // ---- ws:simplicity: Aero's finishing pass - every button becomes gel, every bar glass ----
-        crate::theme::aero_post_paint(ctx);
         let hits = self.player.cache_hits(); // ws:perf-baseline
         crate::perf::frame_trace_end(perf_t0, &self.settings.page); // ws:page-switch-freeze
         self.hud.end_frame(perf_t0, self.gpu.as_mut(), hits);
