@@ -1,6 +1,27 @@
 use super::*;
 
 impl App {
+    /// The imported timeline becomes the project, once unsaved work is settled.
+    fn use_import(&mut self) {
+        self.confirm_discard_then(move |app| {
+            if let Some(r) = app.import_ui.report.take() {
+                app.set_project(r.project, None);
+                app.toast("Imported timeline is now the project");
+            }
+            app.import_ui.open = false;
+        });
+    }
+
+    /// An import with nothing to report needs no click. Its report stays behind the unsaved-changes question, so
+    /// Cancel there throws nothing away.
+    pub(super) fn take_clean_import(&mut self) {
+        let clean = |r: &crate::engine::import::ImportReport| r.problems() == 0 && r.missing_media == 0;
+        if self.import_ui.open && !self.import_ui.taken && self.import_ui.report.as_ref().is_some_and(clean) {
+            self.import_ui.taken = true;
+            self.use_import();
+        }
+    }
+
     pub(super) fn name_window(ctx: &egui::Context, title: &str, field: &mut Option<String>) -> Option<String> {
         let mut name = field.take()?;
         let mut open = true;
@@ -261,15 +282,7 @@ impl App {
         // imported timeline report - "Use this project" swaps it in
         // ws:simplicity (change 83): a clean import (nothing missing, nothing skipped) skips the report
         // and goes straight to "Use this project"; the report opens only when something went wrong
-        if self.import_ui.open && self.import_ui.report.as_ref().is_some_and(|r| r.problems() == 0 && r.missing_media == 0) {
-            self.import_ui.open = false;
-            self.confirm_discard_then(move |app| {
-                if let Some(r) = app.import_ui.report.take() {
-                    app.set_project(r.project, None);
-                    app.toast("Imported timeline is now the project");
-                }
-            });
-        }
+        self.take_clean_import();
         if self.import_ui.open {
             let accept = {
                 let App { import_ui: st, palette, .. } = self;
@@ -278,13 +291,7 @@ impl App {
             // ask first: cancelling the unsaved-changes prompt must keep the report (and the ffprobes
             // that built it), not throw the whole import away
             if accept {
-                self.confirm_discard_then(move |app| {
-                    if let Some(r) = app.import_ui.report.take() {
-                        app.set_project(r.project, None);
-                        app.toast("Imported timeline is now the project");
-                    }
-                    app.import_ui.open = false;
-                });
+                self.use_import();
             }
         }
         // export progress and Export Frame: the Rendering pane (render_pane.rs, ws:panels-multiscreen)

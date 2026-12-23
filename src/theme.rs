@@ -944,6 +944,7 @@ mod tests {
         for (name, ink) in [("warning", v.warn_fg_color), ("error", v.error_fg_color), ("link", v.hyperlink_color)] {
             assert!(contrast(rgb(ink), rgb(p.header)) >= 4.5, "{name}");
         }
+        assert!(contrast(rgb(v.selection.stroke.color), rgb(AERO_SELECT)) >= 4.5, "the picked one of a row of names");
         assert!(contrast(rgb(v.widgets.active.text_color()), rgb(v.widgets.active.weak_bg_fill)) >= 4.5, "pressed");
         apply_visuals(&ctx, "dark", &PaletteOverride::default(), "cozy");
         assert!(!aero());
@@ -1123,7 +1124,7 @@ fn aero_visuals(dark: bool, ov: &PaletteOverride) -> Visuals {
         w.corner_radius = r;
     }
     v.selection.bg_fill = if dark { accent.linear_multiply(0.65) } else { AERO_SELECT };
-    v.selection.stroke = egui::Stroke::new(1.5, if dark { accent } else { darken(accent, 0.6) });
+    v.selection.stroke = egui::Stroke::new(1.5, if dark { accent } else { darken(accent, 0.5) });
     if !dark {
         let ink = Color32::from_rgb(18, 38, 66);
         // pressed, and egui's strong text everywhere: never white, on an accent it reads on

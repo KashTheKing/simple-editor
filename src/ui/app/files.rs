@@ -822,6 +822,7 @@ impl App {
                 self.toast(format!("Imported {} clips on {} tracks", report.clips, report.tracks));
                 self.import_ui.report = Some(report);
                 self.import_ui.open = true;
+                self.import_ui.taken = false;
             }
             Some(Err(e)) => self.toast(format!("Import failed: {e}")),
             None => self.toast("Timeline import is not available in this build"),

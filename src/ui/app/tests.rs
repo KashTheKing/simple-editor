@@ -1060,3 +1060,49 @@ fn a_take_that_ends_by_itself_is_taken_in() {
         assert_eq!(toasts(&app), ["The microphone was disconnected: the take ends at 1:02"]);
     }
 }
+
+/// #178: a timeline import with nothing to report becomes the project by itself, but not over unsaved work: the
+/// question comes first, and the report is still there when it is answered with Cancel.
+#[test]
+fn a_clean_import_needs_no_click_and_is_never_lost() {
+    let mut app = test_app("clean-import");
+    let report = |missing_media| crate::engine::import::ImportReport {
+        project: Project { name: "From elsewhere".into(), ..Project::new() },
+        issues: Vec::new(),
+        clips: 1,
+        tracks: 1,
+        missing_media,
+    };
+    let offer = |app: &mut App, r| {
+        (app.import_ui.report, app.import_ui.open, app.import_ui.taken) = (Some(r), true, false);
+        app.take_clean_import();
+    };
+    offer(&mut app, report(1));
+    assert!(app.import_ui.open && app.project.name != "From elsewhere", "a file is missing: the report asks");
+    app.act(Action::AddText);
+    offer(&mut app, report(0));
+    app.take_clean_import();
+    assert!(app.import_ui.open && app.import_ui.report.is_some() && app.project.name != "From elsewhere", "unsaved work is asked about");
+    app.dirty = false;
+    offer(&mut app, report(0));
+    assert!(!app.import_ui.open && app.project.name == "From elsewhere");
+}
+
+/// #178: M is a marker on the timeline, whatever is selected; the clip's own is Add Marker on Clip. No panel opens.
+#[test]
+fn m_marks_the_timeline_and_the_clip_has_its_own_row() {
+    let mut app = test_app("markers");
+    app.act(Action::AddText);
+    let clip = app.selection[0];
+    app.playhead = 1.0;
+    let shown = app.layout.is_visible(Pane::Markers);
+    app.act(Action::AddMarker);
+    assert_eq!((app.project.markers.len(), app.project.clip(clip).unwrap().markers.len()), (1, 0));
+    assert_eq!(app.layout.is_visible(Pane::Markers), shown);
+    assert!(toasts(&app).iter().any(|t| t.starts_with("Marker added")), "{:?}", toasts(&app));
+    app.act(Action::AddClipMarker);
+    assert_eq!((app.project.markers.len(), app.project.clip(clip).unwrap().markers.len()), (1, 1));
+    app.act(Action::Undo);
+    app.act(Action::Undo);
+    assert_eq!(app.project.markers.len(), 0);
+}

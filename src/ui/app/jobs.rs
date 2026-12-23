@@ -312,6 +312,7 @@ impl App {
             } else {
                 self.import_ui.report = Some(report);
                 self.import_ui.open = true;
+                self.import_ui.taken = false;
             }
         }
         self.animate_until(ctx, Instant::now() + Duration::from_millis(200));

@@ -1440,6 +1440,7 @@ impl Settings {
                     s.ui_look = look_now(&s.ui_look, false).into();
                     s.aero_migrated = true;
                     s.rename_panes();
+                    s.color_strip();
                 }
                 (s, None)
             }
@@ -1455,6 +1456,15 @@ impl Settings {
         for (old, new) in [("Platform Emulator", "Device Preview"), ("Rendering", "Export Progress"), ("Project Context", "Project Notes"), ("Find a Reference", "References")] {
             if let Some(icon) = self.icon_overrides.remove(&format!("pane.{old}")) {
                 self.icon_overrides.entry(format!("pane.{new}")).or_insert(icon);
+            }
+        }
+    }
+    /// ws:simplicity (change 42): the Color page as it was last left, if nobody rearranged its bottom row.
+    fn color_strip(&mut self) {
+        let now = (self.page == "Color").then_some(&mut self.layout);
+        for json in now.into_iter().chain(self.page_layouts.get_mut("Color")) {
+            if let Some(new) = crate::ui::layout::Layout::color_strip(json) {
+                *json = new;
             }
         }
     }

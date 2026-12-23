@@ -647,6 +647,33 @@ impl Layout {
         Self::new(egui_tiles::Tree::new("layout", root, tiles))
     }
 
+    /// A Color page saved while its wheels, curves and scopes were three tiles in a row: the same page with them in one
+    /// strip, as `color_layout` has it now. `None` when they are not in that row (somebody arranged them) or it can't be read.
+    pub fn color_strip(json: &str) -> Option<String> {
+        use egui_tiles::Container::{Linear, Tabs};
+        let mut l = Self::from_json(json)?;
+        let tiles = &l.tree.tiles;
+        // a pane's tile in the row: the tab group it has to itself
+        let slot = |p: Pane| {
+            let id = tiles.find_pane(&p)?;
+            let group = tiles.parent_of(id)?;
+            matches!(tiles.get_container(group)?, Tabs(t) if t.children == [id]).then_some((id, group))
+        };
+        let [grade, curves, scopes] = [slot(Pane::Grade)?, slot(Pane::Curves)?, slot(Pane::Scopes)?];
+        let row = tiles.parent_of(grade.1)?;
+        let Linear(lin) = tiles.get_container(row)? else { return None };
+        if lin.children != [grade.1, curves.1, scopes.1] {
+            return None;
+        }
+        for (id, _) in [curves, scopes] {
+            l.tree.move_tile_to_container(id, grade.1, usize::MAX, false);
+        }
+        if let Some(egui_tiles::Tile::Container(Tabs(t))) = l.tree.tiles.get_mut(grade.1) {
+            t.set_active(grade.0);
+        }
+        Some(l.to_json())
+    }
+
     /// The Audio page: [Library | Media Browser | Gallery (Audio side)] · [Preview] · [Voiceover |
     /// Transcript | Subtitles] · [Inspector] on top; [Timeline | Beat Aligner] · [Mixer | Audio Scopes] below (Timeline in front).
     /// `layout_ctl::switch_page` turns the Library to audio and the Gallery to its Audio side on the way in.
@@ -3192,5 +3219,29 @@ mod tests {
         let mut v: serde_json::Value = serde_json::from_str(&l.to_json()).unwrap();
         v.as_object_mut().unwrap().remove("popped_rects");
         assert!(Layout::from_json(&v.to_string()).unwrap().popped_rects.is_empty());
+    }
+
+    /// #178: a Color page saved with its three tiles comes back with one strip; one somebody rearranged stays.
+    #[test]
+    fn an_old_color_page_gets_its_strip() {
+        use egui_tiles::LinearDir::{Horizontal, Vertical};
+        let old = |bottom: &[Pane]| {
+            let mut tiles = egui_tiles::Tiles::default();
+            let t = &mut tiles;
+            let preview = Layout::tabs(t, &[Pane::Preview, Pane::Timeline, Pane::Inspector], 0);
+            let parts: Vec<_> = bottom.iter().map(|&p| (Layout::tabs(t, &[p], 0), 0.3)).collect();
+            let row = Layout::linear(t, Horizontal, &parts);
+            let root = Layout::linear(t, Vertical, &[(preview, 0.7), (row, 0.3)]);
+            Layout::stack_unplaced(t, preview);
+            Layout::new(egui_tiles::Tree::new("layout", root, tiles)).to_json()
+        };
+        let new = Layout::color_strip(&old(&[Pane::Grade, Pane::Curves, Pane::Scopes])).expect("three tiles in a row");
+        let l = Layout::from_json(&new).unwrap();
+        let group = |p| l.tree.tiles.parent_of(l.tree.tiles.find_pane(&p).unwrap());
+        assert!(group(Pane::Grade) == group(Pane::Curves) && group(Pane::Curves) == group(Pane::Scopes));
+        assert!(in_front(&l, Pane::Grade) && !in_front(&l, Pane::Scopes));
+        assert!(Layout::color_strip(&new).is_none(), "once");
+        assert!(Layout::color_strip(&old(&[Pane::Scopes, Pane::Grade, Pane::Curves])).is_none(), "another order is somebody's own");
+        assert!(Layout::color_strip(&Layout::color_layout().to_json()).is_none() && Layout::color_strip("{}").is_none());
     }
 }
