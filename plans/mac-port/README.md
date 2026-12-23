@@ -34,6 +34,9 @@ How it is built is in ARCHITECTURE.md ("Platforms"), how to work on it in agents
 | Encoders | VideoToolbox (H.264, HEVC, ProRes), then x264 / x265. |
 | Add-ons | `library/bin/<name>-mac-arm64.json` / `-mac-x64.json`, picked by `target_arch`. |
 | Shortcuts | Command does what Ctrl does on Windows; real Control keeps working. Command+M minimises, Command+H hides, Command+Q quits (after the unsaved-changes prompt), Command+W closes the tab / player. Shown as ⌃⌥⇧⌘. The delete key deletes. Control+click is a right click. |
+| Look | Aero, as #178 has it on Windows. The window's own appearance is light with it, so the lights and file panels match. |
+| Scrolling | A mouse wheel zooms the timeline; two fingers pan it, a pinch or ⌘ with two fingers zooms. |
+| Navigator | Hold Option alone. Not while a text box has the keyboard: Option types letters there. |
 | Window | Native traffic lights over the app's own title row (full-size content view), native full screen. |
 | Menu bar | App, Window and Help natively; the editor's own menu row stays. |
 | Icons | A subset of Fluent UI System Icons (MIT) remapped to the Segoe codepoints, embedded in the Mac build only. |

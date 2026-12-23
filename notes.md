@@ -1080,3 +1080,18 @@ A button that opens a panel/pane/window (e.g. the top-right Performance button) 
 - Linux checks: the app's test binary can't run in the cloud container, so the engine modules were tested in a
   scratch crate that `#[path]`-includes them with a stub `model`, and the panel Luau in a scratch mlua harness.
 
+
+## 2026-12-23 #178 (Aero, Navigator) merged into the Mac port
+- Aero's buttons are found by their fill: `theme::aero_post_paint` (an egui plugin, so popped-out windows and the player get
+  it too) turns rects of exactly `AERO_REST / HOVER / SELECT / BAR` and the accent into gel. A hand-painted button in
+  `AERO_SELECT` or the accent is gel for free; text on it stays ink. `widgets.active.fg_stroke` is egui's strong text as well
+  as a pressed button's: never white in a bright look.
+- A look sets ALL of spacing and text styles from egui's defaults first (`apply_visuals`), else sizes outlive a switch.
+- Panes other than Preview, Source and Timeline get an inner margin in Aero (`layout::pane_ui`): the frame is rounded.
+  `tools::icon_size()` is the icon button's box, never 24 x 22 by hand. The Animator's colours are `look::card()` etc.
+- Two fingers and a wheel are the same egui event: `mac::keys::touch_scroll()` tells them apart by the NSEvent's phases. Only
+  a wheel zooms the timeline by itself; `wheel_zooms_here` caps what macOS makes of a notch.
+- The Navigator's hold is spoiled by any key, wheel, button (also one already down) and 12 pt of travel, and on a Mac by a text
+  box with the keyboard (Option types letters). Closing it gives the keyboard back: it stayed on the search box and every
+  shortcut was dead.
+- Looking at it without a desktop: `SE_MAC_PROBE` steps `hold Option => 600`, `ui x.png` in a copy of `scripts/skydive-walk.sh`.
