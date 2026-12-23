@@ -29,26 +29,34 @@ fn unnamed_button(
 /// The toolbar's toggles by their names on the buttons, and Fit's.
 const NAMES: [&str; 5] = ["Snapping", "Linked", "Close Gaps", "Follow", "Fit"];
 
-/// What `toolbar` takes with its names on: the toggles, the warning (`over`) and the zoom.
-fn toolbar_w(ui: &egui::Ui, over: bool) -> f32 {
-    const ZOOM_W: f32 = 24.0 * 2.0 + 110.0 + 20.0;
-    NAMES.iter().map(|n| named_button_w(ui, n) + 2.0).sum::<f32>() - 2.0 + ZOOM_W + if over { 110.0 } else { 0.0 }
+/// The time on screen, as the zoom menu's button says it.
+fn span_text(view: (f64, f64, f32)) -> String {
+    format!("{}–{}", crate::ui::duration_text(view.0), crate::ui::duration_text(view.1))
 }
 
-/// The Timeline toolbar's right part: Snap, Auto Close Gaps, Assistant follows the selection, and zoom
-/// on the right (`tools::panel`'s tool groups lead the row). Returns the Actions its buttons ask for;
-/// the zoom slider edits `zoom`.
+/// What `toolbar` takes with its names on: the toggles, the flag, the warning (`over`) and the time on screen.
+fn toolbar_w(ui: &egui::Ui, view: (f64, f64, f32), over: bool) -> f32 {
+    let font = egui::TextStyle::Button.resolve(ui.style());
+    let span = ui.painter().layout_no_wrap(span_text(view), font, egui::Color32::WHITE).size().x;
+    let zoom = span + 2.0 * ui.spacing().button_padding.x + crate::ui::tools::icon_size().x + 26.0;
+    NAMES.iter().map(|n| named_button_w(ui, n) + 2.0).sum::<f32>() - 2.0 + zoom + if over { 110.0 } else { 0.0 }
+}
+
+/// The Timeline toolbar's right part: Snap, Auto Close Gaps, Assistant follows the selection, the marker
+/// flag, and the time on screen (`view`: from, to, the lanes' width) on the right (`tools::panel`'s tool groups lead the
+/// row). Returns the Actions its buttons ask for; a set length picked from that menu goes into `zoom`.
 fn toolbar(
     ui: &mut egui::Ui,
     pal: &crate::theme::Palette,
     snap: (bool, bool, bool, bool),
     zoom: &mut f32,
+    view: (f64, f64, f32),
     over: Option<f64>,
 ) -> Vec<Action> {
     let (snap, linked, gaps, follow) = snap;
     let mut out = Vec::new();
     // (as tall as its buttons from the start, so they are level with the edit tools before them)
-    let row = egui::vec2(ui.available_width(), 22.0);
+    let row = egui::vec2(ui.available_width(), crate::ui::tools::icon_size().y);
     ui.allocate_ui_with_layout(row, egui::Layout::left_to_right(egui::Align::Center), |ui| {
         ui.spacing_mut().item_spacing.x = 2.0;
         // (name on the button, name in the tooltip)
@@ -60,11 +68,17 @@ fn toolbar(
             ("tl_assistant", Glyph::Assistant, NAMES[3], "Assistant follows the selection", Action::ToggleAssistantFollow, follow),
         ];
         // the names (`always_show`) are the first to go when the row has no room for them and the zoom
-        let button = if toolbar_w(ui, over.is_some()) <= ui.available_width() { named_button } else { unnamed_button };
+        let button = if toolbar_w(ui, view, over.is_some()) <= ui.available_width() { named_button } else { unnamed_button };
         for (id, glyph, short, name, action, on) in toggles {
             if button(ui, pal, ui.id().with(id), glyph, short, &tip(name, action), on).clicked() {
                 out.push(action);
             }
+        }
+        // ws:simplicity (change 223): a flag adds a marker at the playhead, the same as M
+        ui.add_space(6.0);
+        let mtip = tip("Add Marker", Action::AddMarker);
+        if icon_button(ui, pal, ui.id().with("tl_marker"), Glyph::Flag, &mtip, false).clicked() {
+            out.push(Action::AddMarker);
         }
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             ui.add_space(4.0);
@@ -72,16 +86,24 @@ fn toolbar(
             if button(ui, pal, ui.id().with("tl_fit"), Glyph::Maximize, NAMES[4], &ztip, false).clicked() {
                 out.push(Action::ZoomFit);
             }
-            let zin = tip("Zoom In", Action::ZoomIn);
-            if icon_button(ui, pal, ui.id().with("tl_zin"), Glyph::Letter('+'), &zin, false).clicked() {
-                out.push(Action::ZoomIn);
-            }
-            ui.spacing_mut().slider_width = 110.0;
-            ui.add(egui::Slider::new(zoom, 0.5..=2000.0).logarithmic(true).show_value(false)).on_hover_text("Zoom");
-            let zout = tip("Zoom Out", Action::ZoomOut);
-            if icon_button(ui, pal, ui.id().with("tl_zout"), Glyph::Letter('−'), &zout, false).clicked() {
-                out.push(Action::ZoomOut);
-            }
+            // ---- ws:simplicity (change 6): what you are looking at, in plain time; click for spans.
+            // The slider and +/− went: the wheel zooms, Ctrl+= / Ctrl+- still do ----
+            let lanes_w = view.2;
+            let mr = menu::button(ui, span_text(view), |ui| {
+                if menu::row(ui, None, "Fit", &menu::shortcut(Action::ZoomFit)).clicked() {
+                    out.push(Action::ZoomFit);
+                }
+                if menu::row(ui, None, "Selection", &menu::shortcut(Action::ZoomToSelection)).clicked() {
+                    out.push(Action::ZoomToSelection);
+                }
+                ui.separator();
+                for (label, secs) in [("5 seconds", 5.0f32), ("30 seconds", 30.0), ("2 minutes", 120.0), ("10 minutes", 600.0)] {
+                    if menu::row(ui, None, label, "").clicked() {
+                        *zoom = (lanes_w.max(100.0) / secs).clamp(0.5, 2000.0);
+                    }
+                }
+            });
+            mr.response.on_hover_text("The time on screen. Click to show a set length; the mouse wheel zooms.");
             // ---- ws:max-duration: the content runs past the Max length ----
             if let Some(o) = over {
                 ui.add_space(6.0);
@@ -103,7 +125,9 @@ pub(super) fn draw(app: &mut App, ui: &mut egui::Ui) {
     let mut acts = Vec::new();
     ui.horizontal(|ui| {
         let over = app.project.over_by();
-        let rest = toolbar_w(ui, over.is_some()) + 10.0; // (the space between them)
+        let (va, vb) = app.timeline.visible_span();
+        let view = (va, vb, app.timeline.lanes_rect.width());
+        let rest = toolbar_w(ui, view, over.is_some()) + 10.0; // (the space between them)
         let (tool, crop) = (&mut app.tools.tool, &mut app.preview.crop_mode);
         if crate::ui::tools::panel(ui, tool, crop, &mut app.settings.hidden_tools, &app.palette, rest) {
             app.settings.save();
@@ -111,16 +135,20 @@ pub(super) fn draw(app: &mut App, ui: &mut egui::Ui) {
         ui.add_space(6.0);
         let s = &app.settings;
         let flags = (s.snap, s.linked_selection, s.auto_close_gaps, s.assistant_follow);
-        acts = toolbar(ui, &app.palette, flags, &mut zoom, over);
+        acts = toolbar(ui, &app.palette, flags, &mut zoom, view, over);
     });
     app.pending_actions.extend(acts);
     if zoom != app.timeline.zoom {
-        // the slider zooms around the playhead while it is on screen, like Ctrl+wheel around the pointer
+        // a set length zooms around the playhead while it is on screen, like Ctrl+wheel around the pointer
         let ph = app.timeline.x_at(app.playhead);
         let anchor = app.timeline.lanes_rect.x_range().contains(ph).then_some(ph);
         app.timeline.zoom_by(zoom / app.timeline.zoom, anchor);
     }
     app.timeline.show_kinds = app.settings.track_kinds();
+    // ---- ws:simplicity: plain wheel zooms (Settings ▸ General), and the view keeps fitting the whole
+    // project as it grows until the user zooms or scrolls by hand ----
+    app.timeline.wheel_zoom = app.settings.timeline_wheel_zoom;
+    app.timeline.auto_fit_tick(app.project.view_len());
     // ws:forum-ui: Settings ▸ Appearance's playhead width
     app.timeline.playhead_w = if app.settings.playhead_w > 0.0 { app.settings.playhead_w.clamp(1.0, 4.0) } else { 1.5 };
     // a Gallery card on its way over the lanes: measure the clip it would place, once per card (the hover ghost)
@@ -363,7 +391,7 @@ mod tests {
                 ..Default::default()
             };
             let _ = ctx.run(input, |ctx| {
-                egui::CentralPanel::default().show(ctx, |ui| out = toolbar(ui, &pal, (true, true, false, true), &mut zoom, None));
+                egui::CentralPanel::default().show(ctx, |ui| out = toolbar(ui, &pal, (true, true, false, true), &mut zoom, (0.0, 20.0, 600.0), None));
             });
             out
         };
@@ -385,6 +413,8 @@ mod tests {
         assert_eq!(click(egui::pos2(8.0 + 26.0 + 12.0, 19.0)), vec![Action::ToggleLinkedSelection]);
         assert_eq!(click(egui::pos2(8.0 + 52.0 + 12.0, 19.0)), vec![Action::ToggleAutoCloseGaps]);
         assert_eq!(click(egui::pos2(8.0 + 78.0 + 12.0, 19.0)), vec![Action::ToggleAssistantFollow]);
+        // the marker flag, a small gap after them
+        assert_eq!(click(egui::pos2(8.0 + 112.0 + 12.0, 19.0)), vec![Action::AddMarker]);
         // right-aligned from the 792 pt edge, 4 pt in: Zoom to Fit
         assert_eq!(click(egui::pos2(792.0 - 4.0 - 12.0, 19.0)), vec![Action::ZoomFit]);
     }
@@ -404,7 +434,7 @@ mod tests {
             };
             let out = ctx.run(input, |ctx| {
                 egui::CentralPanel::default().show(ctx, |ui| {
-                    toolbar(ui, &pal, (true, true, false, true), &mut 40.0, Some(1.0));
+                    toolbar(ui, &pal, (true, true, false, true), &mut 40.0, (0.0, 20.0, 600.0), Some(1.0));
                 });
             });
             crate::ui::set_always_show(false);
@@ -451,7 +481,7 @@ mod tests {
             out.shapes.into_iter().filter_map(text).filter(|t| t.1.top() < 30.0).collect()
         };
         let at = |t: &[(String, egui::Rect)], s: &str| t.iter().find(|x| x.0 == s).map(|x| x.1);
-        const TOOLS: [&str; 5] = ["Selection", "Ripple Edit", "Slip", "Razor", "Hand"];
+        const TOOLS: [&str; 3] = ["Selection", "Razor", "Ripple Edit"];
         let t = texts(1264.0, true);
         let (a, b) = (at(&t, "Selection").map(|r| r.center().y), at(&t, "Snapping").map(|r| r.center().y));
         assert_eq!(a, b, "one line of buttons");
@@ -463,7 +493,7 @@ mod tests {
         for w in (400..1300).step_by(10) {
             let t = texts(w as f32, true);
             assert!(at(&t, "Snapping").is_some() || at(&t, "Razor").is_none(), "{w} pt: the toggles keep theirs first");
-            let Some(zoom) = at(&t, "−") else { panic!("{w} pt: {t:?}") };
+            let Some(zoom) = t.iter().find(|x| x.0.contains('–')).map(|x| x.1) else { panic!("{w} pt: {t:?}") };
             for (name, r) in t.iter().filter(|x| TOOLS.contains(&x.0.as_str()) || x.0 == "Follow") {
                 assert!(r.right() < zoom.left(), "{w} pt: {name} runs into the zoom");
             }

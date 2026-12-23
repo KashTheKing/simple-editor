@@ -17,7 +17,7 @@ pub(super) fn appearance(ui: &mut egui::Ui, s: &mut Settings) -> bool {
             ui,
             "ui_look",
             &mut s.ui_look,
-            &[("cozy", "Cozy (rounded)"), ("sharp", "Sharp")],
+            &[("aero", "Aero (glossy)"), ("cozy", "Cozy (rounded)"), ("sharp", "Sharp")],
             Some(200.0),
         );
     });

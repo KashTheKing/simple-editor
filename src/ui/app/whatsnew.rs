@@ -11,13 +11,18 @@ use super::*;
 use crate::mcp::tools::{ToolDef, ToolKind, ToolOutcome};
 use crate::ui::markdown;
 
-/// Version-gate (opens the What's New window once per version bump) + the winpos window-rect debounce.
+/// Version-gate (offers What's New once per version bump) + the winpos window-rect debounce.
 pub(super) fn tick(app: &mut App, ctx: &egui::Context) {
     let current = env!("CARGO_PKG_VERSION");
     if app.settings.last_seen_version != current && !crate::winpos::quiet() {
-        app.whatsnew_open = should_show(&app.settings.last_seen_version, current);
+        let news = should_show(&app.settings.last_seen_version, current);
         app.settings.last_seen_version = current.to_string();
         app.settings.save();
+        // ws:simplicity (change 99): a toast with a button, not a window over the work
+        if news {
+            let t = super::feedback::Toast::new(format!("Updated to {current}")).action("What's new", Action::WhatsNew);
+            app.push_toast(t);
+        }
     }
     if let Some(at) = crate::winpos::tick(ctx, &mut app.settings, &mut app.winpos_pending) {
         app.animate_until(ctx, at);
@@ -46,7 +51,7 @@ fn changelog() -> &'static str {
 }
 
 /// Non-blocking "What's New" window: CHANGELOG.md rendered through the new in-house markdown painter
-/// (replaces `egui_commonmark`). Closable; opened by a version bump (`tick`, above) or `Action::WhatsNew`.
+/// (replaces `egui_commonmark`). Closable; opened by `Action::WhatsNew` (a version bump offers it in a toast: `tick`, above).
 pub(super) fn window(app: &mut App, ctx: &egui::Context) {
     if !app.whatsnew_open {
         return;

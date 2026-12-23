@@ -132,7 +132,15 @@ impl Rows {
         let v = ui.visuals();
         let painter = ui.painter_at(rect);
         let tint = v.selection.bg_fill.gamma_multiply(0.5);
-        if selected {
+        let aero = crate::theme::aero();
+        if aero && selected {
+            // ws:simplicity: Aero rows are glossy gels when selected or hovered, outlined at rest
+            crate::theme::gloss(&painter, rect.shrink(1.0), 5.0, v.selection.stroke.color.gamma_multiply(0.75), false);
+        } else if aero && body.hovered() {
+            crate::theme::gloss(&painter, rect.shrink(1.0), 5.0, v.widgets.hovered.weak_bg_fill, false);
+        } else if aero {
+            painter.rect_stroke(rect.shrink(1.0), 5.0, Stroke::new(1.0, v.widgets.noninteractive.bg_stroke.color.gamma_multiply(0.6)), egui::StrokeKind::Inside);
+        } else if selected {
             painter.rect_filled(rect, 3.0, tint);
         } else if body.hovered() {
             painter.rect_filled(rect, 3.0, v.widgets.hovered.weak_bg_fill);
@@ -140,6 +148,7 @@ impl Rows {
         // a selected row's label: white or black, whichever reads on the accent tint
         let ink = match () {
             _ if spec.dim => v.weak_text_color(),
+            _ if selected && aero => crate::ui::tools::on_accent(v.selection.stroke.color),
             _ if selected => crate::ui::tools::on_accent_over(tint, v.panel_fill),
             _ => v.text_color(),
         };
