@@ -2099,7 +2099,10 @@ pub fn show(
             }
             on_viewport(ctx);
             crate::ui::titlebar::window(ctx, &title);
-            egui::CentralPanel::default().show(ctx, |ui| draw(ui, pane));
+            egui::CentralPanel::default().show(ctx, |ui| {
+                crate::theme::aero_frame(ui.painter(), ui.max_rect().expand(7.0), ui.visuals().dark_mode);
+                draw(ui, pane)
+            });
         });
     }
     // ---- ws:panels-multiscreen ---- each screen window: its own tree, same chrome and pane drawing

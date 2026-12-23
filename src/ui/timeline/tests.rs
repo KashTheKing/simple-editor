@@ -750,7 +750,8 @@ fn headless_dnd_drops_asset_and_ctrl_wheel_zooms() {
     let start = h.project.tracks[0].clips[1].start;
     assert!((start - 12.0).abs() < 0.05, "start {start}");
     assert_eq!(h.project.tracks[1].clips.len(), 2);
-    // ctrl+wheel over the lanes zooms
+    // ctrl+wheel over the lanes zooms, where the plain wheel scrolls (Settings ▸ General; the other way round: below)
+    h.state.wheel_zoom = false;
     let over = pos2(lanes.left() + 200.0, lanes.top() + 30.0);
     h.frame(vec![Event::PointerMoved(over)]);
     for _ in 0..6 {
