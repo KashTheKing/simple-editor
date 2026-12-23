@@ -306,7 +306,7 @@ pub const TOOLS: &[ToolDef] = &[
     },
     ToolDef {
         name: "html.snapshot",
-        desc: "Snapshot a real web page by address (a private Edge opens it as a signed-out visitor sees it, keeps the                HTML and CSS, drops scripts) and add it as a linked HTML layer clip when done (a few seconds). The                page can then be edited, scrolled (html.set), animated with params and the fake mouse. To snapshot                the user's own browser (signed in), they use Add > Web Page Snapshot > From my browser.",
+        desc: concat!("Snapshot a real web page by address (", crate::paths::per_os!("a private Edge", "a private browser"), " opens it as a signed-out visitor sees it, keeps the                HTML and CSS, drops scripts) and add it as a linked HTML layer clip when done (a few seconds). The                page can then be edited, scrolled (html.set), animated with params and the fake mouse. To snapshot                the user's own browser (signed in), they use Add > Web Page Snapshot > From my browser."),
         args: &[
             "url:string:true:the page address (https:// optional)",
             "width:integer:false:layout width in CSS px (default: the frame's width)",
@@ -412,14 +412,14 @@ pub const TOOLS: &[ToolDef] = &[
     },
     ToolDef {
         name: "html.renderer",
-        desc: "Which program draws an HTML layer: auto (default: the fast renderer when it is installed and the layer only uses CSS it can draw, else Edge), blitz (always the fast one) or edge. Without renderer it only reports. Returns {renderer, engine (what draws it now), reason (why Edge, or what the fast path leaves out), blocks (CSS the fast renderer cannot draw), installed}.",
+        desc: concat!("Which program draws an HTML layer: auto (default: the fast renderer when it is installed and the layer only uses CSS it can draw, ", crate::paths::per_os!("else Edge)", "else a browser)"), ", blitz (always the fast one) ", crate::paths::per_os!("or edge.", "or edge (the browser)."), " Without renderer it only reports. Returns {renderer, engine (what draws it now), reason (", crate::paths::per_os!("why Edge,", "why a browser,"), " or what the fast path leaves out), blocks (CSS the fast renderer cannot draw), installed}."),
         args: &["clip:integer:true:an HTML layer clip id", "renderer:string:false:auto, blitz or edge"],
         kind: ToolKind::Mutate,
         run: set_renderer,
     },
     ToolDef {
         name: "html.helper",
-        desc: "Status of the fast HTML renderer (the se-html helper, about 11 MB, installed under %APPDATA%/SimpleEditor/bin): {installed, path, version, library}. install=true downloads and installs it from the library as a background job - ONLY when the user asked for it (nothing downloads on its own).",
+        desc: concat!("Status of the fast HTML renderer (the se-html helper, about 11 MB, installed under ", crate::paths::per_os!("%APPDATA%/SimpleEditor/bin", "~/Library/Application Support/SimpleEditor/bin"), "): {installed, path, version, library}. install=true downloads and installs it from the library as a background job - ONLY when the user asked for it (nothing downloads on its own)."),
         args: &["install:boolean:false:download and install it now (a job; poll again for the status)"],
         kind: ToolKind::Read,
         run: helper_status,

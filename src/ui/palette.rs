@@ -161,6 +161,69 @@ pub fn fuzzy_score(query: &str, text: &str) -> Option<u32> {
     Some(score)
 }
 
+/// ws:simplicity (change 231): the words people use for an action, so "cut", "slow motion" or "louder"
+/// find it even though its name says Split, Speed or Volume.
+pub fn keywords(a: Action) -> &'static str {
+    use Action::*;
+    match a {
+        Split => "cut razor blade chop slice divide",
+        Delete => "remove erase clear trash",
+        RippleDelete => "remove close gap erase",
+        Retime => "speed faster slower slow motion fast forward retime reverse",
+        FreezeFrame => "hold still pause frame",
+        Normalize => "volume louder quieter gain level loudness",
+        AutoDuck => "lower music volume voice ducking",
+        AddMarker => "flag bookmark note pin",
+        AddClipMarker => "flag bookmark note pin",
+        ExportVideo => "render save output mp4 share publish",
+        ImportMedia => "add open load bring in files video photo music",
+        ImportFolder => "add open load bring in",
+        Undo => "back revert oops",
+        Redo => "again forward",
+        PlayPause => "play stop start pause",
+        SelectAll => "everything all",
+        MarkIn => "start range begin",
+        MarkOut => "end range finish",
+        AddText => "title caption words type lettering",
+        ToggleEnabled => "disable enable hide mute switch off",
+        ToggleSnap => "magnet snapping stick",
+        Fullscreen => "big whole screen maximize",
+        AddTransition => "fade crossfade dissolve wipe blend",
+        AutoCut => "silence remove pauses trim jump cut",
+        NestSequence => "group compound combine",
+        AddShape => "rectangle circle box square",
+        AddMask => "cut out crop shape hide part",
+        CopyClips => "duplicate clipboard",
+        PasteClips => "clipboard put",
+        DuplicateClips => "copy clone double",
+        DetectBeats => "music rhythm tempo bpm",
+        AutoColor => "fix colour color correct white balance exposure",
+        AutoReframe => "crop vertical portrait tiktok shorts resize aspect",
+        GetCaptions => "subtitles transcribe speech words text",
+        ToggleMixer => "volume levels audio faders",
+        ToggleInspector => "properties settings details",
+        ToggleLibrary => "media files bin project assets",
+        ZoomToSelection => "zoom focus frame look closer",
+        ZoomFit => "zoom whole all overview",
+        _ => "",
+    }
+}
+
+/// `fuzzy_score` over an action's label or its search words (a word starting with the query, or the query
+/// starting with a word), whichever is better: such a word comes right after a label word that starts with the
+/// query, and before a label that only has its letters somewhere ("slow" is Speed, not "Switch ... Follow").
+pub(crate) fn action_score(query: &str, a: Action) -> Option<u32> {
+    let label = fuzzy_score(query, a.label());
+    let q = query.trim().to_lowercase();
+    if q.len() < 2 {
+        return label;
+    }
+    let words = keywords(a);
+    let hit = words.split(' ').any(|w| w.starts_with(&q) || (q.starts_with(w) && w.len() >= 3))
+        || (q.contains(' ') && words.contains(&q));
+    label.max(hit.then(|| 3 + 5 * q.chars().count() as u32))
+}
+
 fn push_scored(rows: &mut Vec<(u32, Row)>, query: &str, label: &str, row: Row) {
     if let Some(s) = fuzzy_score(query, label) {
         rows.push((s, row));
@@ -170,6 +233,43 @@ fn push_scored(rows: &mut Vec<(u32, Row)>, query: &str, label: &str, row: Row) {
 fn finish(mut rows: Vec<(u32, Row)>) -> Vec<Row> {
     rows.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.label.cmp(&b.1.label)));
     rows.into_iter().map(|(_, r)| r).collect()
+}
+
+/// Plain text names a command too ("trim"): the best `MAX` Actions with every typed word in their name, under
+/// "Commands" after the places to go. `taken`: the Actions a "Do" row already runs. `>` lists the rest.
+pub fn command_rows(snap: &MenuSnapshot, query: &str, taken: &[Row]) -> Vec<Row> {
+    const MAX: usize = 6;
+    let words: Vec<String> = query.split_whitespace().map(str::to_lowercase).collect();
+    if words.is_empty() {
+        return Vec::new();
+    }
+    let has = |label: &str| {
+        let label = label.to_lowercase();
+        words.iter().all(|w| label.contains(w.as_str()))
+    };
+    let runs = |r: &Row, a: Action| match r.cmd {
+        Command::Task(i) => crate::ui::tasks::TASKS[i].what == crate::ui::tasks::Do::Act(a),
+        _ => false,
+    };
+    let rows = Action::ALL
+        .iter()
+        .filter(|&&a| has(a.label()) && !taken.iter().any(|r| runs(r, a)))
+        .map(|&a| (fuzzy_score(query, a.label()).unwrap_or(0), Row { group: "Commands", ..action_row(snap, a) }))
+        .collect();
+    finish(rows).into_iter().take(MAX).collect()
+}
+
+fn action_row(snap: &MenuSnapshot, a: Action) -> Row {
+    let reason = snap.disabled.get(&a).copied();
+    Row {
+        cmd: Command::Action(a),
+        label: a.label().to_string(),
+        shortcut: snap.shortcuts.get(&a).map(Hotkeys::show).unwrap_or_default(),
+        glyph: menu::glyph_for(&snap.icons, a),
+        enabled: reason.is_none(),
+        reason,
+        ..Default::default()
+    }
 }
 
 /// The `>` row that exports with the Export pane's settings (`Command::QuickExport`).
@@ -200,27 +300,16 @@ pub fn rows(
     };
     for &a in Action::ALL {
         let label = a.label();
-        let Some(mut s) = fuzzy_score(query, label) else { continue };
+        let Some(mut s) = action_score(query, a) else { continue };
         s += boost(a.id());
-        let reason = snap.disabled.get(&a).copied();
+        let row = action_row(snap, a);
         // a pane's Show / Hide row wears the pane's icon, unless the user picked one for the action
         let pane = Pane::ALL.iter().copied().find(|&p| toggle_of(p) == Some(a));
-        let glyph = match (menu::glyph_for(&snap.icons, a), pane) {
+        let glyph = match (row.glyph, pane) {
             (None, Some(p)) if !snap.icons.contains_key(&format!("action.{}", a.id())) => pane_icon(&snap.icons, p),
             (g, _) => g,
         };
-        rows.push((
-            s,
-            Row {
-                cmd: Command::Action(a),
-                label: label.to_string(),
-                shortcut: snap.shortcuts.get(&a).map(Hotkeys::format).unwrap_or_default(),
-                glyph,
-                enabled: reason.is_none(),
-                reason,
-                ..Default::default()
-            },
-        ));
+        rows.push((s, Row { glyph, ..row }));
     }
     // ">Export" lists this first: the Export page's settings, straight to a file
     if let Some(s) = fuzzy_score(query, QUICK_EXPORT).or_else(|| fuzzy_score(query, "Export quick")) {
@@ -740,10 +829,15 @@ pub fn show(ctx: &egui::Context, state: &mut PaletteState, rows: &[Row]) -> Opti
                 }
                 ui.strong(format!(": {tool_name}"));
                 let mut fields = fields;
-                for (k, v) in fields.iter_mut() {
+                for (i, (k, v)) in fields.iter_mut().enumerate() {
                     ui.horizontal(|ui| {
                         ui.label(k.as_str());
-                        ui.text_edit_singleline(v);
+                        let id = ui.id().with(("tool-arg", tool_name, i));
+                        let first = i == 0 && ctx.read_response(id).is_none();
+                        let r = ui.add(egui::TextEdit::singleline(v).id(id));
+                        if first {
+                            r.request_focus(); // the form is typed into at once
+                        }
                     });
                 }
                 let enter = ui.input(|i| i.key_pressed(egui::Key::Enter));
@@ -811,7 +905,7 @@ pub fn show(ctx: &egui::Context, state: &mut PaletteState, rows: &[Row]) -> Opti
                     let right = match (row.enabled, row.reason) {
                         (false, Some(why)) if row.shortcut.is_empty() => why.to_string(),
                         (false, Some(why)) => format!("{why}  ·  {}", row.shortcut),
-                        _ if i == state.sel && row.alt.is_some() => format!("Alt+Enter: {}", row.alt.unwrap_or("")),
+                        _ if i == state.sel && row.alt.is_some() => format!("{}: {}", crate::hotkeys::words("Alt+Enter"), row.alt.unwrap_or("")),
                         _ => row.shortcut.clone(),
                     };
                     let icon_id = ui.id().with(("palette-icon", i));
@@ -879,8 +973,9 @@ pub fn show(ctx: &egui::Context, state: &mut PaletteState, rows: &[Row]) -> Opti
                 hint(ui, "text", "go to");
                 hint(ui, ">", "commands");
                 hint(ui, "/", "assistant");
+                hint(ui, ":", "tools");
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    ui.label(egui::RichText::new("↑↓ Tab  ·  Enter  ·  Alt+Enter  ·  Esc").small().weak());
+                    ui.label(egui::RichText::new(crate::hotkeys::words("↑↓ Tab  ·  Enter  ·  Alt+Enter  ·  Esc")).small().weak());
                 });
             });
         });
@@ -888,12 +983,8 @@ pub fn show(ctx: &egui::Context, state: &mut PaletteState, rows: &[Row]) -> Opti
         state.query = text;
         state.sel = 0;
         // the caret to the end of the new text
-        let id = egui::Id::new("command_palette_query");
-        if let Some(mut st) = egui::TextEdit::load_state(ctx, id) {
-            let end = egui::text::CCursor::new(state.query.chars().count());
-            st.cursor.set_char_range(Some(egui::text::CCursorRange::one(end)));
-            st.store(ctx, id);
-        }
+        let end = state.query.chars().count();
+        select_text(ctx, egui::Id::new("command_palette_query"), end..end);
     }
     if back_to_search {
         state.arg_form = None;
@@ -913,11 +1004,33 @@ pub fn show(ctx: &egui::Context, state: &mut PaletteState, rows: &[Row]) -> Opti
     result
 }
 
+/// Select `chars` of the text box `id` (an empty range = the caret there), once it has been drawn.
+pub(crate) fn select_text(ctx: &egui::Context, id: egui::Id, chars: std::ops::Range<usize>) {
+    let Some(mut st) = egui::TextEdit::load_state(ctx, id) else { return };
+    let at = egui::text::CCursor::new;
+    st.cursor.set_char_range(Some(egui::text::CCursorRange::two(at(chars.start), at(chars.end))));
+    st.store(ctx, id);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::scripting::ScriptMeta;
     use std::time::Duration;
+
+    #[test]
+    fn everyday_words_find_actions() {
+        // ws:simplicity (change 231)
+        assert!(action_score("cut", Action::Split).is_some(), "cut finds Split");
+        assert!(action_score("slow motion", Action::Retime).is_some(), "slow motion finds Speed");
+        assert!(action_score("louder", Action::Normalize).is_some());
+        assert!(action_score("bookmark", Action::AddMarker).is_some());
+        assert!(action_score("x", Action::Split).is_none(), "one letter never matches a search word");
+        // letters scattered over a longer name are no match for the plain word
+        assert!(action_score("slow", Action::Retime) > action_score("slow", Action::ShuttleFwd));
+        // a label hit outranks a search-word hit
+        assert!(action_score("split", Action::Split).unwrap() > action_score("cut", Action::Split).unwrap());
+    }
 
     #[test]
     fn fuzzy_score_prefers_word_starts() {
@@ -985,6 +1098,21 @@ mod tests {
         let has_args = crate::mcp::tools::all().find(|t| !t.args.is_empty()).expect("at least one tool takes args");
         assert!(!all.iter().any(|r| r.cmd == Command::Tool(has_args.name)));
         assert!(all.iter().any(|r| matches!(&r.cmd, Command::Script(p) if p.ends_with("my_script.luau"))));
+    }
+
+    /// "trim" without the `>`: the Trim commands, at most six, not one a "Do" row already runs, none for a name.
+    #[test]
+    fn plain_text_finds_commands_too() {
+        let s = snap(|a| if a == Action::TrimTop { Err("Nothing here") } else { Ok(()) });
+        let found = command_rows(&s, "trim", &[]);
+        assert_eq!(found.len(), 6);
+        assert!(found.iter().all(|r| r.label.contains("Trim") && r.group == "Commands"));
+        let top = found.iter().find(|r| r.cmd == Command::Action(Action::TrimTop)).expect("Trim Start");
+        assert!(!top.enabled && top.reason == Some("Nothing here") && !top.shortcut.is_empty());
+        let add = |t: &[Row]| command_rows(&s, "add text", t).iter().any(|r| r.cmd == Command::Action(Action::AddText));
+        assert!(add(&[]));
+        assert!(!add(&crate::ui::tasks::task_rows(&s, "add text")), "already the first row");
+        assert!(command_rows(&s, "Outro", &[]).is_empty() && command_rows(&s, " ", &[]).is_empty());
     }
 
     /// `>Export` (and its variants) lists "Quick export" first, with the Export page commands after it.
@@ -1325,8 +1453,25 @@ mod tests {
         let hk = Hotkeys::defaults();
         let ctrl_p = egui::KeyboardShortcut::new(egui::Modifiers::CTRL, egui::Key::P);
         assert_eq!(hk.conflict(ctrl_p), Some(Action::CommandPalette));
-        assert_eq!(hk.text(Action::CommandPalette), "Ctrl+P");
+        assert_eq!(hk.chord(Action::CommandPalette), "Ctrl+P");
         assert_eq!(hk.conflict(egui::KeyboardShortcut::new(egui::Modifiers::CTRL, egui::Key::K)), None);
+    }
+
+    /// A tool that takes arguments: its first field is typed into at once, Enter runs it.
+    #[test]
+    fn the_tool_form_starts_in_its_first_field() {
+        use crate::ui::menu::typed;
+        let ctx = egui::Context::default();
+        let form = Some(("markers.add", vec![("t".to_string(), String::new()), ("name".to_string(), String::new())]));
+        let mut st = PaletteState { open: true, arg_form: form, ..Default::default() };
+        let mut got = None;
+        let mut draw = |ctx: &egui::Context| got = got.take().or(show(ctx, &mut st, &[]));
+        typed::frame(&ctx, vec![], &mut draw);
+        typed::frame(&ctx, vec![], &mut draw);
+        typed::text(&ctx, "2.5", &mut draw);
+        typed::press(&ctx, egui::Key::Enter, &mut draw);
+        assert_eq!(got, Some((Command::Tool("markers.add"), false)));
+        assert_eq!(st.arg_form.unwrap().1[0].1, "2.5");
     }
 
     /// A user who never rebound the palette gets Ctrl+P; one who bound Ctrl+P to something else keeps
@@ -1334,15 +1479,15 @@ mod tests {
     #[test]
     fn ctrl_p_migration_respects_the_users_own_bindings() {
         let s = crate::settings::Settings::default();
-        assert_eq!(Hotkeys::from_settings(&s).text(Action::CommandPalette), "Ctrl+P");
+        assert_eq!(Hotkeys::from_settings(&s).chord(Action::CommandPalette), "Ctrl+P");
         let mut s = crate::settings::Settings::default();
         s.hotkeys.insert(Action::Undo.id().to_string(), "Ctrl+P".into());
         let hk = Hotkeys::from_settings(&s);
-        assert_eq!(hk.text(Action::Undo), "Ctrl+P");
-        assert_eq!(hk.text(Action::CommandPalette), "Ctrl+K");
+        assert_eq!(hk.chord(Action::Undo), "Ctrl+P");
+        assert_eq!(hk.chord(Action::CommandPalette), "Ctrl+K");
         // an explicit choice for the palette itself is kept as is
         s.hotkeys.insert(Action::CommandPalette.id().to_string(), String::new());
-        assert_eq!(Hotkeys::from_settings(&s).text(Action::CommandPalette), "");
+        assert_eq!(Hotkeys::from_settings(&s).chord(Action::CommandPalette), "");
     }
 
     /// Idle frames with the palette open in each mode (and rows from a real index) ask for no repaint.

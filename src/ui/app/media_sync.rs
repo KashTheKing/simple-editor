@@ -107,13 +107,32 @@ pub(crate) fn offline_set(project: &Project) -> HashSet<Id> {
 /// The 2 s rescan's answer from its thread: (id, path) of every asset it found missing. A stat is
 /// ~65 us on an idle disk and 0.3 ms+ while proxies build: 70 ms of UI thread every 2 s on a 216-asset
 /// project when it ran here.
-static OFFLINE_FOUND: Mutex<Option<Vec<(Id, String)>>> = Mutex::new(None);
-static OFFLINE_SCANNING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+struct Rescan {
+    found: Mutex<Option<Vec<(Id, String)>>>,
+    running: std::sync::atomic::AtomicBool,
+}
+impl Rescan {
+    const fn new() -> Self {
+        Self { found: Mutex::new(None), running: std::sync::atomic::AtomicBool::new(false) }
+    }
+}
+#[cfg(not(test))]
+fn rescan() -> &'static Rescan {
+    static ONE: Rescan = Rescan::new();
+    &ONE
+}
+/// One per test thread: an `App` drawn in another test must not take this one's answer.
+#[cfg(test)]
+fn rescan() -> &'static Rescan {
+    thread_local!(static ONE: &'static Rescan = Box::leak(Box::new(Rescan::new())));
+    ONE.with(|r| *r)
+}
 
 /// Start the rescan on a thread (one at a time); `take_offline_scan` applies what it found.
 fn start_offline_scan(project: &Project, ctx: &egui::Context) {
     use std::sync::atomic::Ordering::SeqCst;
-    if OFFLINE_SCANNING.swap(true, SeqCst) {
+    let scan = rescan();
+    if scan.running.swap(true, SeqCst) {
         return;
     }
     let list: Vec<(Id, String)> =
@@ -121,19 +140,19 @@ fn start_offline_scan(project: &Project, ctx: &egui::Context) {
     let ctx = ctx.clone();
     let spawned = std::thread::Builder::new().name("offline-scan".into()).spawn(move || {
         let missing: Vec<(Id, String)> = list.into_iter().filter(|(_, p)| !Path::new(p).exists()).collect();
-        *OFFLINE_FOUND.lock().unwrap_or_else(|e| e.into_inner()) = Some(missing);
-        OFFLINE_SCANNING.store(false, SeqCst);
+        *scan.found.lock().unwrap_or_else(|e| e.into_inner()) = Some(missing);
+        scan.running.store(false, SeqCst);
         ctx.request_repaint();
     });
     if spawned.is_err() {
-        OFFLINE_SCANNING.store(false, SeqCst);
+        scan.running.store(false, SeqCst);
     }
 }
 
 /// The finished rescan as the offline set of `project`: an asset counts only if its path is still the one
 /// that was found missing (a relink or another project in between: not offline).
 fn take_offline_scan(project: &Project) -> Option<HashSet<Id>> {
-    let found = OFFLINE_FOUND.lock().unwrap_or_else(|e| e.into_inner()).take()?;
+    let found = rescan().found.lock().unwrap_or_else(|e| e.into_inner()).take()?;
     Some(
         found
             .into_iter()
@@ -207,12 +226,13 @@ pub(super) fn tick(app: &mut App, ctx: &egui::Context) {
         start_offline_scan(&app.project, ctx);
     }
     // keyboard navigation over the hovered library - before Hotkeys::poll consumes the same keys
-    if app.library.hovered && !ctx.wants_keyboard_input() {
+    if app.library.hovered {
         let nav = library::keyboard(&mut app.library, ctx);
         if !nav.add_to_timeline.is_empty() {
-            app.push_undo();
-            app.place_assets(&nav.add_to_timeline, app.playhead, None, DropMode::Place);
-            app.after_edit();
+            app.add_in_order(nav.add_to_timeline, &[], app.playhead, library::PlaceAt::Playhead, false);
+        }
+        if nav.nothing {
+            app.toast("Nothing is selected in the Library");
         }
         if !nav.remove.is_empty() {
             let before = app.project.to_json();
@@ -227,7 +247,7 @@ pub(super) fn tick(app: &mut App, ctx: &egui::Context) {
         }
     }
     // the Media Browser only takes Ctrl+A (its rows are files, not assets: nothing to nav/remove)
-    if app.media_browser.hovered && !ctx.wants_keyboard_input() {
+    if app.media_browser.hovered {
         let _ = library::keyboard(&mut app.media_browser, ctx);
     }
     for job in take_done(&mut app.media_jobs) {
@@ -292,9 +312,22 @@ fn finish_consolidate(app: &mut App, prog: &Progress, results: &[(Id, PathBuf, R
 
 // ws:jobs-panel: the "Media" job window moved into the Jobs pane (jobs_pane.rs reads `media_jobs`).
 
+/// Why Add to Timeline can't run.
+pub(super) const NO_MEDIA: &str = "Select media in the Library first";
+
 /// ACT_HANDLERS entry.
 pub(super) fn act(app: &mut App, a: Action) -> bool {
     match a {
+        // Enter over the Library, from anywhere
+        Action::AddToTimeline => {
+            if app.library.has_media_selected() {
+                let ids = library::nav(&mut app.library, library::NavKey::Open).add_to_timeline;
+                app.add_in_order(ids, &[], app.playhead, library::PlaceAt::Playhead, false);
+            } else {
+                app.toast(NO_MEDIA);
+            }
+            true
+        }
         Action::RelinkMedia => {
             let sel: Vec<Id> =
                 app.library.sel_ids.iter().copied().filter(|id| app.library.offline.contains(id)).collect();
@@ -512,7 +545,7 @@ pub(super) fn start_import_sequence_in(
     let seq = detect_sequence(first_frame)
         .ok_or_else(|| format!("{} is not part of a numbered still sequence (3+ frames)", first_frame.display()))?;
     if media::ffpipe::ffmpeg_exe().is_none() {
-        return Err("ffmpeg.exe not found".into());
+        return Err(crate::media::ffpipe::missing("ffmpeg.exe not found").into());
     }
     let out = sequence_output(&seq);
     let fps = fps.filter(|f| *f > 0.0).unwrap_or(app.project.fps);
@@ -633,7 +666,7 @@ mod tests {
         };
         assert_eq!(found, HashSet::from([gone, moved]));
         // the same answer after `moved` was relinked: only `gone` is still offline
-        *OFFLINE_FOUND.lock().unwrap() = Some(vec![(gone, "Z:/gone/a.mp4".into()), (moved, "Z:/gone/b.mp4".into())]);
+        *rescan().found.lock().unwrap() = Some(vec![(gone, "Z:/gone/a.mp4".into()), (moved, "Z:/gone/b.mp4".into())]);
         p.asset_mut(moved).unwrap().path = "C:/found/b.mp4".into();
         assert_eq!(take_offline_scan(&p), Some(HashSet::from([gone])));
         let src = include_str!("media_sync.rs");

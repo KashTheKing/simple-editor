@@ -132,7 +132,15 @@ impl Rows {
         let v = ui.visuals();
         let painter = ui.painter_at(rect);
         let tint = v.selection.bg_fill.gamma_multiply(0.5);
-        if selected {
+        let aero = crate::theme::aero();
+        if aero && selected {
+            // ws:simplicity: Aero rows are glossy gels when selected or hovered, outlined at rest
+            crate::theme::gloss(&painter, rect.shrink(1.0), 5.0, crate::theme::AERO_SELECT, false);
+        } else if aero && body.hovered() {
+            crate::theme::gloss(&painter, rect.shrink(1.0), 5.0, v.widgets.hovered.weak_bg_fill, false);
+        } else if aero {
+            painter.rect_stroke(rect.shrink(1.0), 5.0, Stroke::new(1.0, v.widgets.noninteractive.bg_stroke.color.gamma_multiply(0.6)), egui::StrokeKind::Inside);
+        } else if selected {
             painter.rect_filled(rect, 3.0, tint);
         } else if body.hovered() {
             painter.rect_filled(rect, 3.0, v.widgets.hovered.weak_bg_fill);
@@ -140,6 +148,7 @@ impl Rows {
         // a selected row's label: white or black, whichever reads on the accent tint
         let ink = match () {
             _ if spec.dim => v.weak_text_color(),
+            _ if selected && aero => v.text_color(),
             _ if selected => crate::ui::tools::on_accent_over(tint, v.panel_fill),
             _ => v.text_color(),
         };
@@ -153,7 +162,7 @@ impl Rows {
             ui.ctx().set_cursor_icon(if g.dragged() { egui::CursorIcon::Grabbing } else { egui::CursorIcon::Grab });
         }
         if !self.fixed {
-            g.clone().on_hover_text("Drag to reorder. Select a row, then Alt+Shift+Up / Down (or Alt+Up / Down) moves it, Alt+Left / Right nests it.");
+            g.clone().on_hover_text(crate::hotkeys::words("Drag to reorder. Select a row, then Alt+Shift+Up / Down (or Alt+Up / Down) moves it, Alt+Left / Right nests it."));
             for (dx, dy) in [(-2.0, -5.0), (2.0, -5.0), (-2.0, 0.0), (2.0, 0.0), (-2.0, 5.0), (2.0, 5.0)] {
                 painter.circle_filled(grip.center() + vec2(dx, dy), 1.3, dot);
             }
@@ -178,9 +187,9 @@ impl Rows {
         out.ctrl_x = ctrl_x0;
         for (k, c) in self.ctrls.iter().enumerate().filter(|(k, _)| spec.blank & (1 << k) == 0) {
             let r = Rect::from_min_size(Pos2::new(ctrl_x0 + CTRL_W * k as f32, rect.top()), vec2(CTRL_W, ROW_H));
-            let resp = ui.interact(r, self.id.with(("ctrl", spec.key, k)), Sense::click()).on_hover_text(c.hint);
+            let resp = ui.interact(r, self.id.with(("ctrl", spec.key, k)), Sense::click()).on_hover_text(crate::hotkeys::words(c.hint));
             if resp.hovered() {
-                painter.rect_filled(r.shrink(1.0), 3.0, v.widgets.hovered.bg_fill);
+                painter.rect_filled(r.shrink(1.0), 3.0, v.widgets.hovered.weak_bg_fill);
             }
             painter.text(r.center(), Align2::CENTER_CENTER, c.glyph, font.clone(), if resp.hovered() { v.strong_text_color() } else { ink });
             if resp.clicked() {
@@ -267,7 +276,7 @@ impl Rows {
         // keys on the selected row (not while a text box is being typed in)
         let sel = ui.data(|d| d.get_temp::<u64>(self.sel_id()))?;
         let from = self.keys.iter().position(|k| *k == sel)?;
-        if ui.ctx().wants_keyboard_input() {
+        if crate::ui::typing(ui.ctx()) {
             return None;
         }
         // Alt+arrow, or Alt+Shift+arrow where an app shortcut already owns Alt+Up (Back to Parent Timeline)

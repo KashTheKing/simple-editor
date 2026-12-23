@@ -556,6 +556,7 @@ fn import_one(root: &Path, p: &Path, out: &mut Imported, depth: usize) {
 }
 
 /// Extract a `.zip` into a fresh temp folder with the PowerShell that ships with Windows (no new crate).
+#[cfg(windows)]
 fn unzip(zip: &Path) -> Result<PathBuf, String> {
     let dir = std::env::temp_dir().join(format!("simple-editor-gallery-import-{}-{}", std::process::id(), now()));
     let _ = std::fs::remove_dir_all(&dir);
@@ -572,6 +573,20 @@ fn unzip(zip: &Path) -> Result<PathBuf, String> {
         c.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
     }
     let st = c.output().map_err(|e| format!("could not run PowerShell: {e}"))?;
+    if st.status.success() && dir.exists() {
+        Ok(dir)
+    } else {
+        Err(format!("could not open the zip: {}", String::from_utf8_lossy(&st.stderr).lines().next().unwrap_or("")))
+    }
+}
+
+/// The same with macOS's own `ditto` (Finder's unzipper: it makes the folder, and reads its odd file names).
+#[cfg(target_os = "macos")]
+fn unzip(zip: &Path) -> Result<PathBuf, String> {
+    let dir = std::env::temp_dir().join(format!("simple-editor-gallery-import-{}-{}", std::process::id(), now()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let st = std::process::Command::new("/usr/bin/ditto").args(["-x", "-k"]).arg(zip).arg(&dir).output();
+    let st = st.map_err(|e| format!("could not run ditto: {e}"))?;
     if st.status.success() && dir.exists() {
         Ok(dir)
     } else {

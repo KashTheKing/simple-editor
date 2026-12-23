@@ -212,6 +212,8 @@ pub(super) struct ClipMenu<'a> {
     pub audio: bool,
     /// Video / image / sequence: something with a frame size.
     pub native_size: bool,
+    /// The playhead is on the clip (or another selected one): where a marker on it would go.
+    pub under_playhead: bool,
     pub sequence: bool,
     /// The one Library-selected asset, if exactly one: what "Replace with Library Selection" swaps in.
     pub library_selected: Option<Id>,
@@ -259,7 +261,8 @@ pub(super) fn clip_menu(
         acts(ui, &[Some(CutClips), Some(CopyClips), Some(PasteClips)]);
         menu::sub(ui, None, "Attributes", |ui| acts(ui, &[Some(CopyAttributes), Some(PasteAttributes)]));
         acts(ui, &[Some(Delete), Some(RippleDelete), None]);
-        acts(ui, &[Some(Split), Some(JoinThroughEdit), Some(DuplicateClips), Some(ToggleEnabled)]);
+        acts(ui, &[Some(Split), Some(JoinThroughEdit), Some(DuplicateClips)]);
+        acts(ui, &[Some(MoveEarlier), Some(MoveLater), Some(ToggleEnabled)]);
         // ws:gap-group-sync: linking, grouping and audio sync are one family
         menu::sub(ui, None, "Group", |ui| {
             acts(ui, &[Some(LinkToggle), None, Some(GroupClips), Some(UngroupClips), None, Some(SyncByAudio)])
@@ -320,7 +323,8 @@ pub(super) fn clip_menu(
             });
         }
         menu::sub(ui, None, "Add", |ui| {
-            acts(ui, &[Some(AddMarker), Some(AddTransition), Some(AddTransitionEnd)]);
+            menu::action_item_if(ui, AddClipMarker, m.under_playhead, "Move the playhead over the clip first");
+            acts(ui, &[Some(AddTransition), Some(AddTransitionEnd)]);
             // a mask means nothing on audio
             if !m.audio {
                 acts(ui, &[Some(AddMask)]);

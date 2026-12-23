@@ -7,7 +7,7 @@ or add a dependency), flag the conflict instead of silently proceeding.
 
 ## What this project is
 
-A fast, native Windows video trimmer/editor written in Rust (eframe/egui). See
+A fast, native video trimmer/editor for Windows and macOS written in Rust (eframe/egui). See
 [ARCHITECTURE.md](ARCHITECTURE.md) for the technical contracts (module layout, project format,
 render pipeline) and [CHANGELOG.md](CHANGELOG.md) for what's shipped. This file is about *how
 to work on it*, not what it does.
@@ -17,7 +17,10 @@ to work on it*, not what it does.
 - egui/eframe is pinned to **0.33** because the installed rustc is 1.89 (egui ≥0.34 needs
   1.92+). Don't bump egui without bumping the toolchain first, and don't do that silently.
 - Decode is Windows Media Foundation (`windows` crate) primary, `ffmpeg.exe` child process
-  fallback/export. No libclang on the machine — no ffmpeg-sys, no bindgen-based crates.
+  fallback/export. No libclang on the machine — no ffmpeg-sys, no bindgen-based crates. On a Mac: AVFoundation through
+  objc2 (already in the tree through eframe), the same `ffmpeg` fallback.
+- One source tree for both systems. A new Windows API call needs its macOS twin and the other way round
+  (ARCHITECTURE.md, "Platforms"); see "Working on macOS" below for checking the system you are not on.
 - New dependencies are a last resort — see [goals.md](goals.md) for the size/dependency budget.
   If you think one is justified, say so explicitly and why the stdlib/existing deps don't cover it.
 
@@ -35,6 +38,7 @@ to work on it*, not what it does.
    dumps a Chrome-trace JSON of the instrumented spans (`src/perf.rs`).
 6. No size check here: **release builds and the size gate happen only in the release step** (see "Size
    gate" and "Releasing"), once, after every branch for that release is merged together.
+   On a Mac every script here has a `.sh` twin (see "Working on macOS").
 7. Structural parity, enforced by the build itself but worth checking by eye before you push: every
    new `Action`/`Gesture`/`Pane`/`pub fn ...(&mut self)` on `Project` has a matching `ToolDef` row;
    every new pane/overlay/window has its own `assert_no_idle_repaint_<context>` test; every new Luau
@@ -46,6 +50,36 @@ Known test-harness gotchas that look like product bugs but aren't (modifier stat
 `RawInput` vs. per-event, double-click timing in synthetic clocks, `consume_shortcut` logical
 matching, `cargo fmt` reformatting the whole crate): see the `simple-editor-test-pitfalls`
 memory, or ask — don't re-debug these from scratch.
+
+### Working on macOS
+
+- **Toolchain**: Rust 1.89 there too: `rustup toolchain install 1.89`, then `cargo +1.89 …` (a Mac's default is usually
+  newer; the `.sh` scripts pick 1.89 through `scripts/mac-env.sh`). Xcode's command line tools give the SDK and the C++
+  compiler. If Xcode and the Command Line Tools are of different versions and the build fails in the SDK or the linker:
+  `export DEVELOPER_DIR=/Library/Developer/CommandLineTools`.
+- **Scripts**: `perf-bench.sh --synthetic`, `launch-bench.sh`, `size.sh`, `library-index.sh`, `docs-shots.sh` and
+  `release.sh` are the twins of the `.ps1` ones (options at the top of each). Rows they add to the shared CSVs start with
+  `macos-` and are compared only with each other. `scripts/bundle-mac.sh` makes a debug `dist/Simple Editor.app`: use the
+  bundle for anything about Finder, the Dock or permissions, `cargo run` for the rest.
+- **A scratch profile**: `APPDATA=<dir> LOCALAPPDATA=<dir>` work on macOS too. Use one for every test launch, and another
+  one for `cargo test`: the suite fails on a profile the app has run in (`connecting_loads_the_index_once`).
+- **Somebody else's desktop: `SE_BACKGROUND=1`, always.** The app then never becomes active, takes no keys and stays behind
+  the user's windows (`mac::launch`, `mac::window`), makes no sound and asks no first-run questions. File panels don't open in such a
+  run. Never move the user's mouse, type into their session, write their clipboard or trigger a permission prompt; full
+  screen, real drags and the prompts are for a person (or Skydive) to try. Don't wrap the app in `/usr/bin/timeout`, and end
+  your instance by PID.
+- **Driving the window from inside** (debug builds): `SE_MAC_PROBE='wait 1000; dump start; tap Import media…; quit'`
+  sends events to our own windows only and writes what AppKit says to `SE_MAC_PROBE_OUT`; the steps are listed at the top of
+  `src/mac/probe.rs` and `src/mac/walk.rs` (a control is found by the words painted on it).
+  `scripts/skydive-walk.sh` runs the main flows this way in a throw-away profile, saves a picture of each step and checks
+  the files: run it after a change to import, timeline, Inspector, export or dialogs, and look at the pictures. The same
+  cases for a real mouse are in `plans/mac-port/skydive-tests.md`; keep both in step.
+- **Windows code must still type-check**, and a Mac can do that: `scripts/check-windows.sh` (and `--tests`), about a minute
+  the first time. It is `cargo check --target x86_64-pc-windows-gnu` with a fake C++ compiler: checking never links, and the
+  only C++ in the tree (Luau) is not looked at, so its "compiler" writes empty files. Needs
+  `rustup target add x86_64-pc-windows-gnu --toolchain 1.89`; builds into `target/check-windows`. It says nothing about
+  linking or behaviour, and runs no test: `.github/workflows/ci.yml` builds and tests on both systems, and is the only check
+  of the Mac side for somebody on Windows.
 
 ### Build performance
 
@@ -181,6 +215,7 @@ Read this before searching the tree. Longer map: [ARCHITECTURE.md](ARCHITECTURE.
 5. The user prefers **tasks and scripts over chat** and vendor-neutral wording in the app's own text.
 6. Never launch the app with a file argument to test (it starts a full-screen player), and never
    `taskkill /IM simple-editor.exe`: that closes the user's own editor. Kill a test instance by PID.
+   On a Mac likewise: no `killall`, no `pkill`.
 
 ## Reporting bugs and triage
 
@@ -190,7 +225,8 @@ GitHub with the version prefilled; feature ideas use `feature_request.yml`; ques
 `website/docs/report-a-bug.mdx`. When you triage an issue:
 
 - Reproduce it with the steps given before changing anything; a crash report's `crash.log`
-  (`%APPDATA%\SimpleEditor\crash.log`) holds the panic and the last autosave.
+  (`%APPDATA%\SimpleEditor\crash.log`, on a Mac `~/Library/Application Support/SimpleEditor/crash.log`) holds the panic
+  and the last autosave. A dev build's folder is `SimpleEditor-Dev`.
 - Fix it with a regression test named after the report (see the Verification list above), then
   `/se-fix`. Reference the issue (`Fixes #N`) in the PR so it closes on merge.
 - `crash.log` can contain a user's clip names and paths: don't paste it into public comments.
@@ -216,7 +252,20 @@ reference.
    line, the docs link, then the changelog sections). The app asset must be named exactly
    `simple-editor.exe`: the installer and `update.exe` look for that name and verify it against the
    digest GitHub shows for the asset.
-6. Write the Discord announcement from the changelog (short, plain, emoji headings).
+6. The Mac download, on a Mac with the certificate (needs `rustup target add x86_64-apple-darwin --toolchain 1.89`):
+   `SIGN_ID="Developer ID Application: …" NOTARY_PROFILE=<name> scripts/release.sh` writes
+   `dist/SimpleEditor-X.Y.Z-macos.dmg` (one app for both kinds of Mac) and prints its size and SHA-256. Make the profile
+   once with `xcrun notarytool store-credentials`. Without the two variables the signature is ad hoc: good to try, but
+   macOS refuses a downloaded copy until the user allows it. (Signing and notarising have not been run yet.) Attach the
+   `.dmg` to the SAME release as `simple-editor.exe`: `gh release upload vX.Y.Z dist/*.dmg`. Log the sizes with
+   `scripts/size.sh --bin … --arch arm64 "release X.Y.Z"`, and the same for x64.
+7. The Mac add-on programs (`se-html`, `se-matte`, `se-sam2`, `demucs`), when they changed or were never published: this
+   order, or users get a 404. (a) `SIGN_ID=… scripts/build-helpers-mac.sh` builds both architectures and writes manifests
+   with the hashes of the signed files; (b) upload exactly those files to the release each manifest names, never
+   `--clobber` a Windows file, and make a new helper release with `--latest=false` (the Windows updater takes the newest
+   release and looks for `simple-editor.exe` in it); (c) only then copy the manifests to `library/bin/`, add their rows to
+   `BUNDLED_MAC` in `src/engine/library.rs` and commit. The manifest on `main` is the switch.
+8. Write the Discord announcement from the changelog (short, plain, emoji headings).
 
 ## Live co-editing (MCP)
 

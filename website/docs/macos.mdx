@@ -1,0 +1,116 @@
+---
+title: Simple Editor on a Mac
+description: Install it on macOS, and what differs from the Windows pictures and keys in this guide - shortcuts, FFmpeg, permissions, folders and add-ons.
+---
+
+The Mac app has the same pages, panels and tools as the Windows one. The screenshots and keys in this guide are from
+Windows; this page has everything that differs.
+
+## Install
+
+You need **macOS 13 or later**, on Apple silicon or Intel.
+
+1. Download `SimpleEditor-<version>-macos.dmg` from the
+   [releases](https://github.com/KashTheKing/simple-editor/releases). (A release without that file has no Mac version.)
+2. Open it and drag **Simple Editor** to **Applications**.
+3. Start it. If macOS says it can't check the app, open **System Settings ▸ Privacy & Security** and allow it there, once.
+
+To update, download the new disk image and replace the app: your settings stay. To remove it, drag the app to the Trash;
+your settings are in the [folders below](#where-things-are).
+
+Projects (`.sedit`) open with a double-click. For a video, a song or a picture use Finder's **Open With ▸ Simple Editor**, or
+drop it on the Dock icon: a video or song plays in the [media player](media-player.mdx).
+
+## FFmpeg and yt-dlp
+
+Export, proxies and some formats need **FFmpeg**. The app offers to download it (about 57 MB) when it is first needed;
+**Settings ▸ Add-ons** has it too, with **yt-dlp** for **Import from URL**. Both are checked before they are used, and
+**Uninstall** removes them again.
+
+A copy from Homebrew or MacPorts is found by itself. Homebrew's plain `ffmpeg` can't export HDR or WebP: the row in Settings
+then says so, and **Install** (or `brew install ffmpeg-full`) solves it.
+
+## Shortcuts
+
+Read **Ctrl** as **⌘** and **Alt** as **⌥** anywhere in this guide. The app itself shows the Mac signs, and the real Control key
+works too. These are different:
+
+| Command | Windows | Mac |
+|---|---|---|
+| Delete and Leave Gap | <kbd>Backspace</kbd> | <kbd>⌫</kbd> |
+| Delete and Close Gap | <kbd>Delete</kbd> | <kbd>⇧⌫</kbd> |
+| Ripple Delete In / Out | <kbd>Ctrl+Shift+Delete</kbd> | <kbd>⇧⌘⌫</kbd> |
+| Go to Start / End | <kbd>Home</kbd> / <kbd>End</kbd> | <kbd>⌘←</kbd> / <kbd>⌘→</kbd> |
+| Play to Out | <kbd>Ctrl+Space</kbd> | <kbd>⌥Space</kbd> |
+| Quick Export | <kbd>Ctrl+M</kbd> | <kbd>⌘⏎</kbd> |
+| Keyboard Shortcuts | <kbd>F1</kbd> | <kbd>⌘/</kbd> |
+| Full screen | <kbd>F11</kbd> | <kbd>⌃⌘F</kbd> |
+| Stop a screen recording | <kbd>Ctrl+Shift+F9</kbd> | <kbd>⌘⇧9</kbd> |
+| Close the panel, tab, project, then the window | - | <kbd>⌘W</kbd> |
+| Minimize, hide, quit | - | <kbd>⌘M</kbd>, <kbd>⌘H</kbd>, <kbd>⌘Q</kbd> |
+
+The Windows key works as well while nothing else uses it. **Control+click** is a right click, a pinch zooms the timeline and
+two fingers pan it. Every key can be changed in **Settings ▸ Hotkeys**, which also imports the shortcuts of Final Cut Pro,
+Premiere, Resolve and CapCut.
+
+## Permissions
+
+macOS asks before an app may record. Simple Editor asks only when you press **Allow…** or **Record**, and the
+[Screen Recording](screen-recording.mdx) panel shows what is allowed:
+
+| Permission | Needed for |
+|---|---|
+| **Screen Recording** | A screen, region, window or app, and the computer's or an app's sound. After you allow it, press **Restart** in the panel: macOS applies it on the next start |
+| **Microphone** | The microphone track, voiceover and dictation |
+| **Camera** | The webcam and its bubble |
+
+Said no by mistake? The panel's button opens the right page of System Settings. macOS may also ask whether Simple Editor may
+read a folder such as Downloads the first time a file there is used.
+
+## HTML layers need a Chromium browser
+
+Windows brings Microsoft Edge along; a Mac doesn't. [HTML layers](html-layers.mdx), web page imports and snapshots are drawn by
+the Chrome, Edge, Brave, Chromium or Vivaldi you have installed. Safari and Firefox can't do it. Where this guide says Edge,
+read that browser.
+
+## Add-ons
+
+**Settings ▸ Add-ons** installs them (the video describer: [Editing styles](editing-styles.mdx)).
+
+| Add-on | On a Mac |
+|---|---|
+| AI enhancer, Speech denoise | Yes |
+| faster-whisper (captions, dictation) | macOS 13.4 or later. whisper.cpp works too: `brew install whisper-cpp` |
+| Kokoro voices | Yes |
+| Chatterbox voices | macOS 13.4 or later. It runs on the processor and is slow |
+| Video describer | macOS 13.3 or later |
+| Background removal, Object masks, Stem Separation, the fast HTML renderer | Not available for macOS yet |
+
+The built-in [text to speech](audio.mdx#text-to-speech) voices are macOS's own. **System Settings ▸ Accessibility ▸ Spoken
+Content** adds more.
+
+## Where things are
+
+| | Windows | Mac |
+|---|---|---|
+| Settings, presets, library, scripts, `crash.log` | `%APPDATA%\SimpleEditor` | `~/Library/Application Support/SimpleEditor` |
+| Autosaves | `%LOCALAPPDATA%\SimpleEditor\autosave` | `~/Library/Application Support/SimpleEditor/autosave` |
+| Cache | `%LOCALAPPDATA%\SimpleEditor\cache` | `~/Library/Caches/SimpleEditor/cache` |
+| Recordings, unless you pick a folder | Videos | Movies |
+| API keys | Windows Credential Manager | your login keychain |
+
+The Library folder in the Finder is hidden: choose **Go ▸ Go to Folder…** and paste the path.
+
+## Small differences
+
+- **Exports** use the Mac's own video encoder (VideoToolbox) for H.264, HEVC and ProRes, with the software encoder as the
+  way out. A transparent MOV can also be HEVC with alpha, a smaller file than ProRes 4444.
+- **Screen recordings** can be paused.
+- **Burn to Disc** needs a USB burner; without one, write a disc image. The gap between songs is exactly the one you choose, none
+  included.
+- macOS picks the graphics chip, so **Settings ▸ Performance ▸ GPU** has no choice to make.
+- **File ▸ Quit** is in the **Simple Editor** menu at the top of the screen, and a house button stands where Windows shows the
+  app icon.
+
+Projects move both ways between Windows and a Mac. Keep the media in the project's folder (or a folder beside it) and it is found
+by itself; a title in a font the other computer lacks gets its closest one.

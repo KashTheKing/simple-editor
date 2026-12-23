@@ -430,6 +430,7 @@ pub(super) fn windows(app: &mut App, ctx: &egui::Context) {
                 }
             });
         });
+        crate::ui::esc_closes(ctx, &mut open);
         if go && app.plugins.job.is_none() {
             let url = app.plugins.url.clone();
             if let Err(e) = start_install(app, &url, Some(ctx)) {
@@ -501,10 +502,10 @@ pub(super) fn windows(app: &mut App, ctx: &egui::Context) {
                 }
             }
             if declared.run_programs {
-                ui.checkbox(&mut c.grant.run_programs, "Run programs on this PC")
+                ui.checkbox(&mut c.grant.run_programs, crate::paths::per_os!("Run programs on this PC", "Run programs on this Mac"))
                     .on_hover_text("Off by default. A plugin that runs programs can do anything you can: only allow it for plugins you fully trust.");
                 if c.grant.run_programs {
-                    ui.colored_label(ui.visuals().warn_fg_color, "⚠ It will be able to run any program, with your access to this PC.");
+                    ui.colored_label(ui.visuals().warn_fg_color, concat!("⚠ It will be able to run any program, with your access to ", crate::paths::per_os!("this PC", "this Mac"), "."));
                 }
             }
         }
@@ -587,8 +588,8 @@ fn manager_ui(ui: &mut egui::Ui, list: &[Plugin], open: &[String], url_open: boo
     let mut a = Asked::default();
     ui.horizontal(|ui| {
         a.url = ui.add(egui::Button::new("Install from URL…").selected(url_open)).on_hover_text("Install a plugin from a GitHub link").clicked();
-        a.folder = ui.button("Install from Folder…").on_hover_text("Install a plugin folder from this PC (for plugin authors)").clicked();
-        a.zip = ui.button("Install from Zip…").on_hover_text("Install a plugin .zip from this PC").clicked();
+        a.folder = ui.button("Install from Folder…").on_hover_text(concat!("Install a plugin folder from ", crate::paths::per_os!("this PC", "this Mac"), " (for plugin authors)")).clicked();
+        a.zip = ui.button("Install from Zip…").on_hover_text(concat!("Install a plugin .zip from ", crate::paths::per_os!("this PC", "this Mac"))).clicked();
         a.reload = ui.button("Reload").on_hover_text("Read the plugins folder again and restart open plugin panels").clicked();
         // ---- ws:visualizer-helper ----
         let r = crate::ui::menu::button(ui, "From the Library", |ui| {
@@ -716,7 +717,7 @@ fn body(app: &mut App, ui: &mut egui::Ui, p: &Plugin) {
             ui.label(&p.manifest.description);
         }
         if let Some(Some(tag)) = app.plugins.update_found.get(&p.manifest.id) {
-            ui.colored_label(app.palette.accent, format!("Update available: {tag}"));
+            ui.colored_label(crate::theme::accent_ink(app.palette.accent), format!("Update available: {tag}"));
         }
         if app.plugins.updates.contains_key(&p.manifest.id) {
             ui.horizontal(|ui| {

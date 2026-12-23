@@ -34,9 +34,15 @@ use std::sync::mpsc::{channel, Receiver, RecvTimeoutError};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
+#[cfg(windows)]
 pub const EXE: &str = "se-sam2.exe";
+#[cfg(target_os = "macos")]
+pub const EXE: &str = "se-sam2";
 /// The library file that lists the download.
+#[cfg(windows)]
 pub const MANIFEST: &str = "bin/sam2.json";
+#[cfg(target_os = "macos")]
+pub const MANIFEST: &str = crate::mac_manifest!("sam2");
 /// Longest side of a cached mask frame (the model's own output is 1024²).
 pub const MAX_SIDE: u32 = 1024;
 const FORMAT: &str = "se-matte";
@@ -70,7 +76,7 @@ pub fn exe() -> Option<PathBuf> {
 /// The exe, the runtime and every model file are in `root`.
 fn complete(root: &Path) -> bool {
     root.join(EXE).is_file()
-        && root.join("onnxruntime.dll").is_file()
+        && root.join(if cfg!(windows) { "onnxruntime.dll" } else { "libonnxruntime.dylib" }).is_file()
         && MODEL_FILES.iter().all(|f| root.join("models").join(f).is_file())
 }
 
@@ -162,7 +168,7 @@ pub fn parse_manifest(text: &str) -> Result<Manifest, String> {
 /// Fetch `url` into `dest` with curl, keeping `prog` between `lo` and `hi` by the bytes on disk;
 /// killed on cancel.
 fn fetch(url: &str, dest: &Path, size: u64, prog: &Progress, (lo, hi): (f32, f32), what: &str) -> Result<(), String> {
-    let curl = ffpipe::find_exe("curl.exe", "").ok_or("curl.exe not found")?;
+    let curl = ffpipe::find_exe("curl.exe", "").ok_or(ffpipe::missing("curl.exe not found"))?;
     let mut child = ffpipe::command(&curl)
         .args(["--fail", "--location", "--silent", "--show-error", "--max-time", "3600", "-o"])
         .arg(dest)
@@ -201,10 +207,13 @@ fn fetch(url: &str, dest: &Path, size: u64, prog: &Progress, (lo, hi): (f32, f32
 
 /// Windows' own tar (bsdtar reads zip; git's GNU tar on PATH does not).
 fn unzip(zip: &Path, into: &Path) -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    let tar = PathBuf::from("/usr/bin/tar"); // bsdtar too
+    #[cfg(windows)]
     let tar = std::env::var_os("SystemRoot")
         .map(|r| PathBuf::from(r).join("System32").join("tar.exe"))
         .filter(|p| p.is_file())
-        .ok_or("tar.exe not found")?;
+        .ok_or(ffpipe::missing("tar.exe not found"))?;
     std::fs::create_dir_all(into).map_err(|e| e.to_string())?;
     let out = ffpipe::command(&tar)
         .arg("-xf")
@@ -297,6 +306,9 @@ pub fn install_from(src: &crate::engine::library::Source, bin: &Path, prog: &Pro
         }
         prog.set(0.9, "Checking the helper starts…");
         if !complete(&fresh) {
+            #[cfg(target_os = "macos")]
+            return Err("the download is missing se-sam2, libonnxruntime.dylib or a model file".into());
+            #[cfg(windows)]
             return Err("the download is missing se-sam2.exe, onnxruntime.dll or a model file".into());
         }
         check_runs(&fresh.join(EXE))?;
@@ -316,6 +328,8 @@ pub fn install_from(src: &crate::engine::library::Source, bin: &Path, prog: &Pro
 
 /// It starts and is the helper (`--version` prints "se-sam2 x.y.z").
 fn check_runs(exe: &Path) -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    crate::mac::addons::ready(exe);
     let out = ffpipe::command(exe)
         .arg("--version")
         .stdin(Stdio::null())
@@ -397,12 +411,18 @@ impl Drop for Helper {
 }
 
 /// Below normal priority while the timeline or the Source monitor plays (`media::bg::playing`).
+#[cfg(windows)]
 fn set_low(child: &Child, low: bool) -> bool {
     use std::os::windows::io::AsRawHandle;
     use windows::Win32::System::Threading::{SetPriorityClass, BELOW_NORMAL_PRIORITY_CLASS, NORMAL_PRIORITY_CLASS};
     let class = if low { BELOW_NORMAL_PRIORITY_CLASS } else { NORMAL_PRIORITY_CLASS };
     // SAFETY: the handle belongs to `child`, which outlives this call; a failure leaves the class as it was.
     unsafe { SetPriorityClass(windows::Win32::Foundation::HANDLE(child.as_raw_handle()), class).is_ok() }
+}
+
+#[cfg(target_os = "macos")]
+fn set_low(child: &Child, low: bool) -> bool {
+    crate::mac::sys::set_child_low(child, low)
 }
 
 impl Helper {
@@ -427,6 +447,10 @@ impl Helper {
             for line in std::io::BufReader::new(out).lines() {
                 let Ok(line) = line else { break };
                 let Ok(v) = serde_json::from_str::<Value>(&line) else { continue };
+                #[cfg(target_os = "macos")] // it starts on the processor and moves to the GPU when CoreML is ready
+                if let Some(d) = v["device"].as_str() {
+                    *lock(&DEVICE) = Some(d.to_string());
+                }
                 let msg = match (v["progress"].as_u64(), v["of"].as_u64()) {
                     (Some(i), Some(n)) => Line::Progress(i as usize, n as usize),
                     _ => Line::Reply(v),
@@ -593,7 +617,7 @@ pub fn matte_size(w: u32, h: u32) -> (u32, u32) {
 /// `time` unless the helper already holds it, then decodes the points. Returns the mask and the
 /// helper's reply (iou, score, area, ms).
 pub fn segment(video: &str, time: f64, points: &[Point], size: (u32, u32), cancel: &dyn Fn() -> bool) -> Result<(Matte, Value), String> {
-    let ffmpeg = ffpipe::ffmpeg_exe().ok_or("ffmpeg.exe not found")?;
+    let ffmpeg = ffpipe::ffmpeg_exe().ok_or(ffpipe::missing("ffmpeg.exe not found"))?;
     let out = crate::settings::Settings::cache_dir().join("masks").join(format!("pick-{}.png", std::process::id()));
     std::fs::create_dir_all(out.parent().unwrap_or(Path::new("."))).map_err(|e| e.to_string())?;
     let reply = with_helper(cancel, |h, seed| {
@@ -709,7 +733,7 @@ pub fn read_meta(dir: &Path) -> Result<Meta, String> {
 /// Propagate `r` (blocking; a background job): the meta first (done = false), the frames as the helper
 /// writes them, the meta again with done = true. Cancel kills the helper (the frames so far stay).
 pub fn track(r: &TrackReq, prog: &Progress) -> Result<Value, String> {
-    let ffmpeg = ffpipe::ffmpeg_exe().ok_or("ffmpeg.exe not found")?;
+    let ffmpeg = ffpipe::ffmpeg_exe().ok_or(ffpipe::missing("ffmpeg.exe not found"))?;
     if r.count == 0 || !(r.fps > 0.0) {
         return Err("nothing to track".into());
     }

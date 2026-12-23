@@ -37,6 +37,20 @@ pub fn ffprobe_exe() -> Option<PathBuf> {
     find("ffprobe.exe")
 }
 
+/// The error for a helper program that is not there: on a Mac without the ".exe", and with where to get it.
+pub fn missing(e: &'static str) -> &'static str {
+    #[cfg(target_os = "macos")]
+    let e = crate::mac::programs::missing(e);
+    e
+}
+
+/// Every FFmpeg found, in lookup order (`mac::programs::with` picks the first that has a filter).
+#[cfg(target_os = "macos")]
+pub fn ffmpeg_all() -> Vec<PathBuf> {
+    let dir = DIR.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    find_all_exe("ffmpeg", &dir)
+}
+
 fn find(name: &str) -> Option<PathBuf> {
     let dir = DIR.lock().unwrap().clone();
     find_exe(name, &dir)
@@ -51,6 +65,9 @@ pub(crate) fn find_exe(name: &str, dir: &str) -> Option<PathBuf> {
 /// Every place `name` exists, in lookup order. `ytdlp` needs this because a PATH entry can hold a
 /// broken shim (a pip launcher for an uninstalled Python) that must be skipped for the next one.
 pub(crate) fn find_all_exe(name: &str, dir: &str) -> Vec<PathBuf> {
+    // callers name the Windows file ("ffmpeg.exe", "curl.exe"); here programs have no extension
+    #[cfg(target_os = "macos")]
+    let name = name.strip_suffix(".exe").unwrap_or(name);
     let mut candidates: Vec<PathBuf> = Vec::new();
     if !dir.is_empty() {
         candidates.push(PathBuf::from(&dir).join(name));
@@ -61,9 +78,20 @@ pub(crate) fn find_all_exe(name: &str, dir: &str) -> Vec<PathBuf> {
             candidates.push(d.join("ffmpeg").join(name));
         }
     }
+    // the app's own download comes before the user's: it is the complete one (Homebrew's FFmpeg has no zscale),
+    // and it is there because they asked for it. Then Homebrew's complete one, which it keeps off PATH.
+    #[cfg(target_os = "macos")]
+    if matches!(name, "ffmpeg" | "ffprobe" | "yt-dlp") {
+        candidates.extend(crate::mac::programs::own(name));
+        candidates.extend(["/opt/homebrew", "/usr/local"].map(|d| PathBuf::from(d).join("opt/ffmpeg-full/bin").join(name)));
+    }
+    #[cfg(windows)]
     if let Some(path) = std::env::var_os("PATH") {
         candidates.extend(std::env::split_paths(&path).map(|p| p.join(name)));
     }
+    // PATH, the login shell's (an app opened from Finder gets one without Homebrew, npm, ...), the usual folders
+    #[cfg(target_os = "macos")]
+    candidates.extend(crate::mac::shellpath::dirs(false).into_iter().map(|d| d.join(name)));
     let mut out: Vec<PathBuf> = Vec::new();
     for c in candidates {
         if c.is_file() && !out.contains(&c) {
@@ -74,11 +102,18 @@ pub(crate) fn find_all_exe(name: &str, dir: &str) -> Vec<PathBuf> {
 }
 
 /// A Command for `exe` that never opens a console window.
+#[cfg(windows)]
 pub fn command(exe: &std::path::Path) -> Command {
     use std::os::windows::process::CommandExt;
     let mut c = Command::new(exe);
     c.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
     c
+}
+
+/// A Command for `exe` (macOS opens no console window for a child).
+#[cfg(target_os = "macos")]
+pub fn command(exe: &std::path::Path) -> Command {
+    Command::new(exe)
 }
 
 // ---------------------------------------------------------------- probe
@@ -99,7 +134,7 @@ fn parse_rate(s: &str) -> f64 {
 }
 
 pub fn probe(path: &str) -> Result<Asset, String> {
-    let exe = ffprobe_exe().ok_or("ffprobe.exe not found")?;
+    let exe = ffprobe_exe().ok_or(missing("ffprobe.exe not found"))?;
     let out = command(&exe)
         .args(["-v", "error", "-print_format", "json", "-show_streams", "-show_format", path])
         .stdin(Stdio::null())
@@ -243,7 +278,18 @@ thread_local!(static SPAWNS: std::cell::Cell<usize> = const { std::cell::Cell::n
 fn spawn(args: &[String]) -> Result<(Child, ChildStdout), String> {
     #[cfg(test)]
     SPAWNS.with(|c| c.set(c.get() + 1));
-    let exe = ffmpeg_exe().ok_or("ffmpeg.exe not found")?;
+    let exe = ffmpeg_exe().ok_or(missing("ffmpeg.exe not found"))?;
+    #[cfg(target_os = "macos")]
+    let mut args = args.to_vec();
+    #[cfg(target_os = "macos")]
+    let exe = match args.iter().position(|a| a.contains("zscale=")) {
+        Some(i) => {
+            let (exe, vf) = crate::mac::programs::for_tonemap(exe, &args[i]);
+            args[i] = vf;
+            exe
+        }
+        None => exe,
+    };
     let mut child = command(&exe)
         .args(["-nostdin", "-loglevel", "error"])
         .args(args)
@@ -555,7 +601,7 @@ pub fn bake_sequence(
 ) -> Result<(), String> {
     use crate::engine::export;
     use std::io::BufRead;
-    let ffmpeg = ffmpeg_exe().ok_or("ffmpeg.exe not found")?;
+    let ffmpeg = ffmpeg_exe().ok_or(missing("ffmpeg.exe not found"))?;
     let n = seq.frames.len();
     if n == 0 {
         return Err("empty sequence".into());
@@ -565,7 +611,7 @@ pub fn bake_sequence(
     // its display duration; the last frame is listed twice, the demuxer's documented way to keep it
     let mut list = String::new();
     let mut push = |p: &std::path::Path| {
-        let p = p.to_string_lossy().replace('\\', "/").replace('\'', "'\\''");
+        let p = crate::paths::slashes(&p.to_string_lossy()).replace('\'', "'\\''");
         list.push_str(&format!("file '{p}'\nduration {}\n", 1.0 / fps));
     };
     for f in &seq.frames {

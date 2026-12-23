@@ -71,7 +71,7 @@ fn muted(p: &Project) -> bool {
 /// What a clone would copy: the selected Library item, else a selected clip with sound, else the last
 /// voiceover take. (path, start seconds, shown name).
 fn clone_source(app: &App) -> Option<(PathBuf, f64, String)> {
-    let named = |path: &str| Path::new(path).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let named = |path: &str| crate::paths::of(path).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     if let Some(a) = app.library.selected.and_then(|id| app.project.asset(id)).filter(|a| !a.audio_streams.is_empty()) {
         return Some((PathBuf::from(&a.path), a.range.map(|r| r.0).unwrap_or(0.0), named(&a.path)));
     }
@@ -299,7 +299,10 @@ pub(crate) fn addon_row(ui: &mut egui::Ui, addon: Addon) {
         let mb = m.download_size() as f64 / 1048576.0;
         let tip = match addon {
             Addon::Kokoro => "Natural voices for Speak in the Voiceover pane, on the processor. Downloaded once.",
+            #[cfg(windows)]
             Addon::Chatterbox => "Expressive voices and voice cloning for Speak in the Voiceover pane, fastest with a graphics card. Downloaded once.",
+            #[cfg(target_os = "macos")]
+            Addon::Chatterbox => "Expressive voices and voice cloning for Speak in the Voiceover pane, on the processor. Downloaded once.",
         };
         if ui.button("Install").on_hover_text(format!("{tip}\n{}", m.license)).clicked() {
             tts_addon::start_install(addon);
@@ -314,7 +317,7 @@ pub(crate) fn addon_row(ui: &mut egui::Ui, addon: Addon) {
 fn engine_arg(args: &Value) -> Result<Option<Engine>, String> {
     match arg_str(args, "engine") {
         None => Ok(None),
-        Some(s) => Engine::parse(s).map(Some).ok_or_else(|| format!("unknown engine '{s}' (windows | kokoro | chatterbox)")),
+        Some(s) => Engine::parse(s).map(Some).ok_or_else(|| format!("unknown engine '{s}' ({} | kokoro | chatterbox)", crate::paths::per_os!("windows", "macos"))),
     }
 }
 
@@ -332,14 +335,14 @@ fn status_json(a: Addon) -> Value {
 pub(super) const TOOLS: &[ToolDef] = &[
     ToolDef {
         name: "tts.voices",
-        desc: "Voices for text to speech: engine windows | kokoro | chatterbox (default: the one picked in the Voiceover pane). Returns [{id, label}]; pass an id as tts.speak's voice. Chatterbox lists Default plus the voices the user cloned.",
-        args: &["engine:string:false:windows|kokoro|chatterbox"],
+        desc: concat!("Voices for text to speech: engine ", crate::paths::per_os!("windows | kokoro", "macos | kokoro"), " | chatterbox (default: the one picked in the Voiceover pane). Returns [{id, label}]; pass an id as tts.speak's voice. Chatterbox lists Default plus the voices the user cloned."),
+        args: &[concat!("engine:string:false:", crate::paths::per_os!("windows|kokoro", "macos|kokoro"), "|chatterbox")],
         kind: ToolKind::Read,
         run: |app, args| {
             let engine = engine_arg(args)?.unwrap_or(app.settings.tts_engine);
             // Windows lists through powershell (about a second, cached after the first call)
             let voices = tts::voice_list(engine);
-            Ok(ToolOutcome::Done(json!({"engine": engine.id(), "installed": engine.available(), "voices": voices})))
+            Ok(ToolOutcome::Done(json!({"engine": if engine == Engine::Windows { crate::paths::per_os!("windows", "macos") } else { engine.id() }, "installed": engine.available(), "voices": voices})))
         },
     },
     ToolDef {

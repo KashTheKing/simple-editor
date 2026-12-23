@@ -14,8 +14,13 @@
 //! {"ok": false, "panic": true, "error": ...} and the page it happened on is dropped. The app then draws that
 //! layer with Edge. A hang is the app's business (a per-command timeout that kills this process).
 
+#[cfg(target_os = "macos")]
+mod mac;
 mod page;
 mod proto;
+
+#[cfg(target_os = "macos")]
+use mac::memory_mb;
 
 use page::Page;
 use serde_json::{json, Value};
@@ -26,6 +31,7 @@ use std::sync::Mutex;
 
 static PANIC: Mutex<String> = Mutex::new(String::new());
 
+#[cfg(not(target_os = "macos"))]
 #[repr(C)]
 #[derive(Default)]
 struct Pmc {
@@ -35,6 +41,7 @@ struct Pmc {
     ws: usize,
     rest: [usize; 6],
 }
+#[cfg(not(target_os = "macos"))]
 #[link(name = "psapi")]
 extern "system" {
     fn GetCurrentProcess() -> isize;
@@ -42,6 +49,7 @@ extern "system" {
 }
 
 /// (working set, peak working set) of this process in MB, for the app's status line and the benchmarks.
+#[cfg(not(target_os = "macos"))]
 fn memory_mb() -> (f64, f64) {
     let mut m = Pmc { cb: std::mem::size_of::<Pmc>() as u32, ..Default::default() };
     unsafe { K32GetProcessMemoryInfo(GetCurrentProcess(), &mut m, m.cb) };

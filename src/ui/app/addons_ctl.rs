@@ -11,6 +11,8 @@ thread_local! {
 
 /// FRAME_HOOK: toast a newly failed install.
 pub(super) fn tick(app: &mut App, _ctx: &egui::Context) {
+    #[cfg(target_os = "macos")]
+    programs_ctl::tick(app, _ctx);
     let now = [
         ("Stem Separation", demucs::install_error()),
         ("Speech denoise", deepfilter::install_error()),
@@ -21,6 +23,10 @@ pub(super) fn tick(app: &mut App, _ctx: &egui::Context) {
         ("Image understanding", vlm::install_error()),
         ("Kokoro voices", tts_addon::install_error(tts_addon::Addon::Kokoro)),
         ("Chatterbox voices", tts_addon::install_error(tts_addon::Addon::Chatterbox)),
+        #[cfg(target_os = "macos")]
+        ("FFmpeg", crate::mac::programs::install_error(crate::mac::programs::Program::Ffmpeg)),
+        #[cfg(target_os = "macos")]
+        ("yt-dlp", crate::mac::programs::install_error(crate::mac::programs::Program::YtDlp)),
     ];
     let fresh: Vec<String> = SHOWN.with(|s| {
         let mut s = s.borrow_mut();

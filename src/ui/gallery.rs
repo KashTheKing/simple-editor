@@ -123,6 +123,9 @@ impl GalleryTab {
     ];
     pub const AUDIO: [GalleryTab; 5] =
         [Self::AudioAnimate, Self::AudioTransitions, Self::AudioEffects, Self::Visualizers, Self::Sounds];
+    /// ws:simplicity (change 30): the four tabs each side shows up front; the rest are under More ▾.
+    pub const VIDEO_FIRST: [GalleryTab; 4] = [Self::Effects, Self::Transitions, Self::Titles, Self::Looks];
+    pub const AUDIO_FIRST: [GalleryTab; 4] = [Self::Sounds, Self::AudioEffects, Self::AudioTransitions, Self::Visualizers];
     /// On the Audio side of the switch.
     pub fn is_audio(self) -> bool {
         Self::AUDIO.contains(&self)
@@ -154,6 +157,7 @@ impl GalleryTab {
         match self {
             Self::SpeedRamps => "Speed", // short, so every tab fits a ~350 pt pane
             Self::Animate => "Blocks",
+            Self::Luts => "LUTs", // (`name` is what settings files and tools know)
             Self::AudioAnimate => "Animate",
             Self::AudioTransitions => "Transitions",
             Self::AudioEffects => "Effects",
@@ -1576,11 +1580,19 @@ pub(crate) fn card(
     } else {
         ui.painter().clone()
     };
-    p.rect_filled(tile, 2.0, ui.visuals().extreme_bg_color);
+    let aero = crate::theme::aero();
+    let cr = if aero { 6.0 } else { 2.0 };
+    if aero {
+        // ws:simplicity: a glassy backdrop behind the picture
+        let base = ui.visuals().widgets.inactive.weak_bg_fill;
+        crate::theme::gloss(&p, tile, cr, base, false);
+    } else {
+        p.rect_filled(tile, cr, ui.visuals().extreme_bg_color);
+    }
     picture(&p, tile);
     let accent = ui.visuals().selection.stroke.color;
     let border = if r.hovered() || selected { accent } else { ui.visuals().widgets.noninteractive.bg_stroke.color };
-    p.rect_stroke(tile, 2.0, Stroke::new(if r.hovered() || selected { 2.0 } else { 1.0 }, border), StrokeKind::Inside);
+    p.rect_stroke(tile, cr, Stroke::new(if r.hovered() || selected { 2.0 } else { 1.0 }, border), StrokeKind::Inside);
     let g = clipped(&p, name, font, ui.visuals().text_color(), cw - 4.0, 1);
     let tx = (rect.left() + (cw - g.size().x) / 2.0).max(rect.left());
     p.galley(egui::pos2(tx, tile.bottom() + 2.0), g, ui.visuals().text_color());
@@ -2023,29 +2035,64 @@ pub fn show(
     // the tabs wrap onto a second row in a narrow pane (a sideways-scrolling row hid the library tabs)
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing.x = 4.0;
+        // ws:simplicity (change 30): four tabs up front, the rest under More ▾ (a tab picked from there
+        // shows beside the four while it is open)
+        let first: &[GalleryTab] = if audio { &GalleryTab::AUDIO_FIRST } else { &GalleryTab::VIDEO_FIRST };
         let tabs: &[GalleryTab] = if audio { &GalleryTab::AUDIO } else { &GalleryTab::VIDEO };
-        for &tab in tabs {
-            if ui.selectable_label(!state.stock && state.lib.is_none() && state.tab == tab, tab.label()).clicked() {
-                state.tab = tab;
-                state.lib = None;
-                state.picked = tab != GalleryTab::Animate;
-                state.stock = false;
-                remember_tab(settings, tab);
+        let mut pick: Option<GalleryTab> = None;
+        let mut pick_lib = None;
+        let mut pick_stock = false;
+        let on_own = |t: GalleryTab| !state.stock && state.lib.is_none() && state.tab == t;
+        for &tab in first {
+            if ui.selectable_label(on_own(tab), tab.label()).clicked() {
+                pick = Some(tab);
             }
         }
-        // ---- ws:online-library ----
-        if !audio {
-            for (kind, label) in LIB_TABS {
-                if ui.selectable_label(!state.stock && state.lib == Some(kind), label).clicked() {
-                    state.lib = Some(kind);
-                    state.picked = true;
-                    state.stock = false;
+        let extra = tabs.iter().copied().find(|t| !first.contains(t) && on_own(*t));
+        if let Some(tab) = extra {
+            let _ = ui.selectable_label(true, tab.label());
+        }
+        if let Some((_, label)) = LIB_TABS.iter().find(|(k, _)| !state.stock && state.lib == Some(*k)) {
+            let _ = ui.selectable_label(true, *label);
+        }
+        if state.stock {
+            let _ = ui.selectable_label(true, "Stock");
+        }
+        menu::button(ui, "More ▾", |ui| {
+            for &tab in tabs.iter().filter(|t| !first.contains(t)) {
+                if menu::check(ui, on_own(tab), tab.label(), "").clicked() {
+                    pick = Some(tab);
                 }
             }
+            // ---- ws:online-library ----
+            if !audio {
+                ui.separator();
+                for (kind, label) in LIB_TABS {
+                    if menu::check(ui, !state.stock && state.lib == Some(kind), label, "").clicked() {
+                        pick_lib = Some(kind);
+                    }
+                }
+            }
+            // ---- ws:gallery-stock ----
+            ui.separator();
+            let r = menu::check(ui, state.stock, "Stock", "").on_hover_text("Free stock video, pictures, music and sound effects online");
+            if r.clicked() {
+                pick_stock = true;
+            }
+        });
+        if let Some(tab) = pick {
+            state.tab = tab;
+            state.lib = None;
+            state.picked = tab != GalleryTab::Animate;
+            state.stock = false;
+            remember_tab(settings, tab);
         }
-        // ---- ws:gallery-stock ----
-        let r = ui.selectable_label(state.stock, "Stock").on_hover_text("Free stock video, pictures, music and sound effects online");
-        if r.clicked() {
+        if let Some(kind) = pick_lib {
+            state.lib = Some(kind);
+            state.picked = true;
+            state.stock = false;
+        }
+        if pick_stock {
             state.stock = true;
         }
     });
@@ -2107,7 +2154,7 @@ pub fn show(
             .drain(..)
             .map(|n| {
                 let short = if tab == GalleryTab::Luts {
-                    std::path::Path::new(&n).file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or(n.clone())
+                    crate::paths::of(&n).file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or(n.clone())
                 } else {
                     n.clone()
                 };
@@ -2246,7 +2293,7 @@ pub fn show(
                     }
                     GalleryTab::Luts => {
                         let thumb = thumbnail(&ThumbSource::Lut(std::path::PathBuf::from(name)));
-                        let short = std::path::Path::new(name)
+                        let short = crate::paths::of(name)
                             .file_stem()
                             .map(|s| s.to_string_lossy().into_owned())
                             .unwrap_or_else(|| name.clone());
@@ -3825,7 +3872,14 @@ mod tests {
         let mut g = Gx::new(GalleryTab::Looks);
         g.frame(vec![]);
         assert!(g.has_text("Video") && g.has_text("Audio"));
-        assert!(g.has_text("Looks") && g.has_text("Titles") && g.has_text("HTML") && !g.has_text("Sounds"));
+        assert!(g.has_text("Looks") && g.has_text("Titles") && !g.has_text("HTML") && !g.has_text("Sounds"));
+        // the rest are one click further, and a tab picked from there shows beside the four while it is open
+        g.click_text("More ▾");
+        assert!(g.has_text("HTML") && g.has_text("Stock") && g.has_text("Blocks"), "{:?}", g.texts);
+        g.pick("LUTs");
+        assert!(g.state.tab == GalleryTab::Luts && g.has_text("LUTs"), "{:?}", g.texts);
+        g.click_text("Looks");
+        assert!(g.state.tab == GalleryTab::Looks && !g.has_text("LUTs"));
         g.click_text("Audio");
         assert!(g.state.tab.is_audio() && g.settings.gallery_audio);
         assert!(g.has_text("Sounds") && !g.has_text("Looks") && !g.has_text("HTML"), "{:?}", g.texts);

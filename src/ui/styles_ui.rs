@@ -78,7 +78,7 @@ const CTRLS: &[Ctrl] = &[
 
 /// The Project Context pane's toggle (lit while it is open), shared by the tab and the Assistant's top bar.
 pub fn context_button(ui: &mut egui::Ui, pal: &Palette, open: bool) -> bool {
-    let tip = if open { "Close Project Context" } else { "Project Context: what the assistant knows about this project" };
+    let tip = if open { "Close Project Notes" } else { "Project Notes: what the assistant knows about this project" };
     icon_button(ui, pal, ui.id().with("ctx_toggle"), Glyph::Notepad, tip, open).clicked()
 }
 
@@ -141,7 +141,7 @@ fn preview(ui: &mut egui::Ui, st: &mut StylesState, s: &Style, v: &View, pal: &P
     }
     ui.horizontal_wrapped(|ui| {
         if v.applied == Some(s.name.as_str()) {
-            if ui.button("Remove").on_hover_text("Take this style back out of Project Context (what you wrote stays)").clicked() {
+            if ui.button("Remove").on_hover_text("Take this style back out of Project Notes (what you wrote stays)").clicked() {
                 *out = Out::Remove;
             }
         } else if ui.button("Apply").on_hover_text("Write it into this project's Style guide and Rules (one undo step)").clicked() {
@@ -240,7 +240,7 @@ pub fn learn_window(ctx: &egui::Context, l: &mut Learn, v: &LearnView) -> LearnO
                 if ui.add_enabled(!running, egui::Button::new("Choose…")).on_hover_text("The file is only read, never changed").clicked() {
                     out = LearnOut::Pick;
                 }
-                let name = std::path::Path::new(&l.path).file_name().map(|f| f.to_string_lossy().to_string()).unwrap_or_default();
+                let name = crate::paths::of(&l.path).file_name().map(|f| f.to_string_lossy().to_string()).unwrap_or_default();
                 ui.add(egui::Label::new(if name.is_empty() { "None".to_string() } else { name }).truncate()).on_hover_text(&l.path);
             });
             ui.end_row();
@@ -348,7 +348,7 @@ pub fn learn_window(ctx: &egui::Context, l: &mut Learn, v: &LearnView) -> LearnO
                 if ui.button("Save to styles").clicked() {
                     out = LearnOut::Save(false);
                 }
-                if ui.button("Save and apply").on_hover_text("Save it, then write it into this project's Project Context").clicked() {
+                if ui.button("Save and apply").on_hover_text("Save it, then write it into this project's Project Notes").clicked() {
                     out = LearnOut::Save(true);
                 }
             });
@@ -357,6 +357,7 @@ pub fn learn_window(ctx: &egui::Context, l: &mut Learn, v: &LearnView) -> LearnO
             }
         }
     });
+    crate::ui::esc_closes(ctx, &mut open);
     if !open {
         out = LearnOut::Close;
     }
@@ -520,7 +521,7 @@ mod tests {
         run(&ctx, 30, |ui| {
             let _ = context_pane(ui, &mut st, &v);
         });
-        assert!(!ctx.has_requested_repaint(), "an idle Project Context pane must request no repaint");
+        assert!(!ctx.has_requested_repaint(), "an idle Project Notes pane must request no repaint");
         assert!(st.buf.contains("<!-- style: vlog -->"), "the buffer follows the project");
         st.digest_open = true;
         st.preview = true;

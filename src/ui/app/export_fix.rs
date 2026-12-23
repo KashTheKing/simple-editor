@@ -12,7 +12,7 @@
 use super::*;
 use crate::engine::export_doctor::{self as doctor, Culprit, Fix};
 use crate::mcp::tools::{ToolDef, ToolKind, ToolOutcome};
-use crate::ui::jobs_ui::JobKind;
+use crate::ui::jobs_ui::{JobKind, JobState};
 
 type Found = Arc<Mutex<Option<Option<Culprit>>>>;
 
@@ -28,9 +28,67 @@ pub(super) struct ExportFix {
     last_error: Option<String>,
     /// The last finished export (Play on its toast).
     last_done: Option<PathBuf>,
+    /// How the last export ended, on screen until the next one starts (`outcome`).
+    outcome: Option<Outcome>,
     /// The project file whose remembered preset card the Export pane was last opened on (applied once
     /// per project, so a card picked since then is not undone by reopening the pane).
     tile_for: Option<PathBuf>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Ended {
+    Done,
+    Failed,
+    Cancelled,
+}
+
+/// What the Rendering and Jobs panes show of the last export (`render_pane::outcome_row`).
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct Outcome {
+    pub file: PathBuf,
+    pub state: Ended,
+    /// One sentence; empty for a cancel.
+    pub sentence: String,
+    /// The one button a failure offers.
+    pub fix: Option<Fix>,
+}
+
+fn file_name(p: &Path) -> String {
+    p.file_name().unwrap_or_default().to_string_lossy().into_owned()
+}
+
+/// `finish_export` says how the export ended, once per export.
+pub(super) fn note(app: &mut App, state: Ended, file: &Path, sentence: impl Into<String>, fix: Option<Fix>) {
+    let sentence = sentence.into();
+    // the Jobs snapshot still has it running, and would log whatever leaves the list as done
+    let logged = match state {
+        Ended::Done => JobState::Done,
+        Ended::Failed => JobState::Failed(sentence.clone()),
+        Ended::Cancelled => JobState::Cancelled,
+    };
+    for r in app.jobs.last.iter_mut().filter(|r| r.kind == JobKind::Export) {
+        r.state = logged.clone();
+    }
+    if state == Ended::Done {
+        app.export_fix.last_done = Some(file.to_path_buf());
+    }
+    app.export_fix.outcome = Some(Outcome { file: file.to_path_buf(), state, sentence, fix });
+}
+
+/// How the last export ended, while none runs.
+pub(super) fn outcome(app: &App) -> Option<Outcome> {
+    app.export_fix.outcome.clone().filter(|_| app.export.is_none())
+}
+
+/// The outcome row's buttons.
+pub(super) fn answer(app: &mut App, asked: &render_pane::Asked) {
+    if asked.play {
+        app.pending_actions.push(Action::PlayLastExport);
+    }
+    if let Some(o) = app.export_fix.outcome.as_ref().filter(|_| asked.open_folder) {
+        crate::contextmenu::reveal(&o.file);
+    }
+    app.pending_actions.extend(asked.fix.map(action_for));
 }
 
 fn action_for(fix: Fix) -> Action {
@@ -52,7 +110,12 @@ pub(super) fn failed(app: &mut App, prog: &Arc<Progress>, kind: &ExportKind, err
         Fix::RetrySoftware | Fix::FindProblem if app.export_fix.failed.is_none() => Fix::ChangeSettings,
         f => f,
     };
-    let t = feedback::Toast::new(format!("Export failed. {}", d.sentence))
+    let file = match kind {
+        ExportKind::File { path } => path,
+        ExportKind::Overwrite { original, .. } => original,
+    };
+    note(app, Ended::Failed, file, d.sentence.clone(), Some(fix));
+    let t = feedback::Toast::new(format!("Export failed: {}. {}", file_name(file), d.sentence))
         .kind(feedback::ToastKind::Error)
         .action(fix.label(), action_for(fix));
     app.push_toast(t);
@@ -77,7 +140,8 @@ pub(super) fn succeeded(app: &mut App, prog: &Arc<Progress>, path: &Path, t: fee
         }
     }
     app.export_fix.failed = None;
-    app.export_fix.last_done = Some(path.to_path_buf());
+    let took = crate::ui::duration_text(prog.elapsed().as_secs_f64());
+    note(app, Ended::Done, path, format!("Finished in {took}"), None);
     t.action("Play", Action::PlayLastExport)
 }
 

@@ -115,7 +115,7 @@ pub(super) fn start(app: &mut App, clip: Id, quality: BgQuality, ep: &str) -> Re
         ));
     }
     if media::ffpipe::ffmpeg_exe().is_none() {
-        return Err("ffmpeg.exe not found".into());
+        return Err(crate::media::ffpipe::missing("ffmpeg.exe not found").into());
     }
     let req = request(&app.project, clip, quality, ep).ok_or("no such clip")?;
     let (have, total) = bgremove::coverage(&req.src, quality, req.frames.0, req.frames.1);
@@ -197,6 +197,12 @@ pub(super) fn tick(app: &mut App, ctx: &egui::Context) {
     ctx.request_repaint_after(Duration::from_millis(250));
 }
 
+#[cfg(target_os = "macos")]
+fn ep_name(ep: &str) -> &'static str {
+    if ep == "coreml" { "GPU" } else { "CPU" }
+}
+
+#[cfg(windows)]
 fn ep_name(ep: &str) -> &'static str {
     if ep == "dml" {
         "GPU"
@@ -373,7 +379,7 @@ fn status_json(app: &App, clip: Option<Id>) -> Value {
 
 pub(crate) const TOOLS: &[ToolDef] = &[ToolDef {
     name: "clip.remove_background",
-    desc: "Remove a video / picture clip's background without a green screen (optional add-on: MODNet = fast, people; BiRefNet = best, any subject; ONNX Runtime on the GPU via DirectML, else the CPU). Sets the clip's background removal (one undo step) and computes a cached matte per frame of what it shows as a job; the clip draws unkeyed until its frames are ready. status=true only reports (installed parts, jobs, this clip's ready frames). install=true installs the add-on for that quality first (a job). off=true turns it off. edge / show_matte only change how the matte is drawn.",
+    desc: concat!("Remove a video / picture clip's background without a green screen (optional add-on: MODNet = fast, people; BiRefNet = best, any subject; ONNX Runtime ", crate::paths::per_os!("on the GPU via DirectML, else the CPU", "on the CPU or GPU"), "). Sets the clip's background removal (one undo step) and computes a cached matte per frame of what it shows as a job; the clip draws unkeyed until its frames are ready. status=true only reports (installed parts, jobs, this clip's ready frames). install=true installs the add-on for that quality first (a job). off=true turns it off. edge / show_matte only change how the matte is drawn."),
     args: &[
         "clip:integer:false:needed for anything but status / install",
         "quality:string:false:fast (MODNet, default) | best (BiRefNet)",

@@ -258,7 +258,7 @@ fn esc(s: &str) -> String {
 
 /// `C:\a b\v.mp4` → `file://localhost/C:/a%20b/v.mp4`; UNC `\\host\share\v.mp4` → `file://host/share/v.mp4`
 fn pathurl(path: &str) -> String {
-    let p = path.replace('\\', "/");
+    let p = crate::paths::slashes(path);
     let (mut o, p) = match p.strip_prefix("//") {
         Some(unc) => (String::from("file://"), unc),
         None => (String::from("file://localhost/"), p.trim_start_matches('/')),

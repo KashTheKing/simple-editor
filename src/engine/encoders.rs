@@ -21,6 +21,7 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant, UNIX_EPOCH};
 
 /// Probe order = auto preference: NVENC, then QSV, then AMF.
+#[cfg(windows)]
 pub const CANDIDATES: [&str; 9] = [
     "h264_nvenc",
     "hevc_nvenc",
@@ -32,6 +33,25 @@ pub const CANDIDATES: [&str; 9] = [
     "hevc_amf",
     "av1_amf",
 ];
+
+/// VideoToolbox, the system's own encoders.
+#[cfg(target_os = "macos")]
+pub const CANDIDATES: [&str; 3] = ["h264_videotoolbox", "hevc_videotoolbox", "prores_videotoolbox"];
+
+/// Kept in the working set beside the encoders: VideoToolbox refused a constant quality (`-q:v`) and took a
+/// bitrate. That is an Intel Mac, and also an Intel build of ffmpeg on Apple silicon, so it is asked, not
+/// guessed from the processor.
+#[cfg(target_os = "macos")]
+const BITRATE_ONLY: &str = "videotoolbox-bitrate-only";
+
+/// Does VideoToolbox take `-q:v` here? Until the probe has run: yes on Apple silicon.
+#[cfg(target_os = "macos")]
+pub fn constant_quality() -> bool {
+    match lock().as_ref().filter(|s| s.working.iter().any(|w| w.ends_with("_videotoolbox"))) {
+        Some(s) => !s.working.iter().any(|w| w == BITRATE_ONLY),
+        None => cfg!(target_arch = "aarch64"),
+    }
+}
 
 struct State {
     key: String,
@@ -91,9 +111,11 @@ pub fn driver_key() -> String {
     parts.join(",")
 }
 
-#[cfg(not(windows))]
+/// The Mac's model and the macOS build: VideoToolbox's encoders come with the system.
+#[cfg(target_os = "macos")]
 pub fn driver_key() -> String {
-    String::new()
+    let get = |name| crate::mac::sys::sysctl_string(name).unwrap_or_default();
+    format!("{}:{}", get(c"hw.model"), get(c"kern.osversion"))
 }
 
 /// What the cache file knows for `key`: the working encoders, the ones already tested, and whether
@@ -171,6 +193,13 @@ pub fn start() {
                 test_encode(&exe, enc)
             };
             k.tested.push(enc.to_string());
+            #[cfg(target_os = "macos")] // H.264 is asked first; what it says holds for HEVC
+            if ok && *enc == "h264_videotoolbox" && !test_encode_with(&exe, enc, &["-q:v", "60"]) {
+                k.working.push(BITRATE_ONLY.into());
+                if let Some(s) = lock().as_mut().filter(|s| s.key == key) {
+                    s.working.push(BITRATE_ONLY.into());
+                }
+            }
             if ok {
                 k.working.push(enc.to_string());
             }
@@ -196,9 +225,15 @@ pub fn start() {
 
 /// One-frame null encode; a hung driver is killed after 15 s and counts as broken.
 fn test_encode(exe: &Path, enc: &str) -> bool {
+    test_encode_with(exe, enc, &[])
+}
+
+fn test_encode_with(exe: &Path, enc: &str, extra: &[&str]) -> bool {
     let child = ffpipe::command(exe)
         .args(["-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", "color=c=black:s=256x144:r=30"])
-        .args(["-frames:v", "1", "-c:v", enc, "-f", "null", "-"])
+        .args(["-frames:v", "1", "-c:v", enc])
+        .args(extra)
+        .args(["-f", "null", "-"])
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
@@ -260,7 +295,7 @@ pub fn pick<'a>(ext: &str, working: &'a [String]) -> Option<&'a str> {
     if !matches!(ext, "mp4" | "mov" | "m4v" | "mkv") {
         return None;
     }
-    ["h264_nvenc", "h264_qsv", "h264_amf"]
+    ["h264_nvenc", "h264_qsv", "h264_amf", "h264_videotoolbox"]
         .into_iter()
         .find_map(|c| working.iter().find(|w| w.as_str() == c).map(String::as_str))
 }
@@ -283,6 +318,7 @@ mod tests {
         assert_eq!(pick("gif", &v(&["h264_nvenc"])), None);
         assert_eq!(pick("avi", &v(&["h264_nvenc"])), None);
         assert_eq!(pick("mp4", &[]), None, "probe not finished = software");
+        assert_eq!(pick("mp4", &v(&["hevc_videotoolbox", "h264_videotoolbox"])), Some("h264_videotoolbox"));
     }
 
     #[test]

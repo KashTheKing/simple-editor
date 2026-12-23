@@ -43,7 +43,7 @@ fn meta(ctx: &egui::Context, path: &str) -> Option<Meta> {
 /// The first call for a path starts one background `ffprobe` and answers with the file name; `ctx`
 /// repaints once when the tags land.
 pub fn title(ctx: &egui::Context, path: &str) -> String {
-    let stem = std::path::Path::new(path).file_stem().map_or_else(|| path.to_string(), |s| s.to_string_lossy().into_owned());
+    let stem = crate::paths::of(path).file_stem().map_or_else(|| path.to_string(), |s| s.to_string_lossy().into_owned());
     meta(ctx, path).and_then(|m| m.title).unwrap_or(stem)
 }
 

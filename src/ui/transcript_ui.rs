@@ -266,7 +266,7 @@ pub fn show(
                         let selected = st.sel.is_some_and(|(a, b)| i >= a && i <= b);
                         let active = ph >= w.0 && ph < w.1;
                         let text = if active {
-                            RichText::new(&w.2).color(palette.accent).strong()
+                            RichText::new(&w.2).color(crate::theme::accent_ink(palette.accent)).strong()
                         } else {
                             RichText::new(&w.2)
                         };
@@ -276,15 +276,17 @@ pub fn show(
                         }
                         if r.is_pointer_button_down_on() {
                             pressed = Some(i);
+                            r.request_focus(); // (on the press: a sweep over words is no click)
                         }
                         if r.clicked() {
                             clicked = Some(i);
-                            r.request_focus();
                         }
                         if r.secondary_clicked() && !selected {
                             st.sel = Some((i, i));
                             st.anchor = Some(i);
+                            r.request_focus();
                         }
+                        crate::ui::owns_keys(&r);
                         any_focus |= r.has_focus();
                         let r = r.on_hover_text(format!("{} – {}", duration_text(w.0), duration_text(w.1)));
                         all = Some(match all.take() {
@@ -343,9 +345,8 @@ pub fn show(
             }
         }
     }
-    // Delete while a word has keyboard focus (focus keeps the timeline's own Delete hotkey quiet -
-    // `Hotkeys::poll` yields nothing while `wants_keyboard_input`)
-    if any_focus && st.sel.is_some() && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Delete)) {
+    // Delete while a word has keyboard focus (`owns_keys` keeps the timeline's own Delete away from it)
+    if any_focus && st.sel.is_some() && ui.input_mut(|i| crate::hotkeys::take_delete(i)) {
         do_cut = true;
     }
     if do_cut {
@@ -584,6 +585,69 @@ mod tests {
         assert_eq!(text, vec!["Welcome", "to", "the", "show"]);
         assert!((p.transcript(id).unwrap().words[1].0 - 1.6).abs() < 1e-6, "'to' moved up by 0.4 s");
         assert!(st.sel.is_none());
+    }
+
+    /// The review's WIN-1: with a word picked, its keys are the word's. The selected clip on the timeline stays, as
+    /// `Hotkeys::poll` runs before the pane is drawn. A sweep over words picks them as a click does.
+    #[test]
+    fn a_picked_word_keeps_its_keys_from_the_timeline() {
+        use crate::hotkeys::{Action, Hotkeys};
+        use egui::Key;
+        let shift = Modifiers::SHIFT;
+        let ctrl = Modifiers { ctrl: true, command: true, ..Modifiers::NONE };
+        for (key, m, words_left) in [
+            (Some(Key::Delete), Modifiers::NONE, 4),
+            (Some(Key::Backspace), Modifiers::NONE, if cfg!(target_os = "macos") { 4 } else { 5 }),
+            (Some(Key::Delete), shift, 4),
+            (Some(Key::Backspace), shift, if cfg!(target_os = "macos") { 4 } else { 5 }),
+            (None, ctrl, 5), // Ctrl+X, which arrives as `Event::Cut`
+            (Some(Key::S), ctrl, 5),
+        ] {
+            for sweep in [false, true] {
+                let (mut p, id) = project();
+                let (mut st, mut playhead, hotkeys) = (state(), 0.0, Hotkeys::defaults());
+                let palette = Palette::new(true, egui::Color32::WHITE);
+                let ctx = egui::Context::default();
+                ctx.set_fonts(crate::theme::test_fonts());
+                let mut frame = |events: Vec<Event>, modifiers| {
+                    let mut acts = Vec::new();
+                    let full = ctx.run(RawInput { events, modifiers, ..screen() }, |ctx| {
+                        acts.extend(hotkeys.poll(ctx));
+                        egui::CentralPanel::default().show(ctx, |ui| {
+                            show(ui, &mut |_| {}, &mut st, &mut p, &mut playhead, &[id], &palette, &mut false, &mut |_| {});
+                        });
+                        acts.extend(hotkeys.poll_late(ctx));
+                    });
+                    (acts, full)
+                };
+                let (_, full) = frame(vec![], Modifiers::NONE);
+                let at = |word: &str| {
+                    full.shapes.iter().find_map(|cs| match &cs.shape {
+                        Shape::Text(t) if t.galley.text() == word => Some(t.pos + vec2(3.0, 4.0)),
+                        _ => None,
+                    })
+                };
+                let (from, to) = (at("um").unwrap(), at(if sweep { "to" } else { "um" }).unwrap());
+                let button = |pos, pressed| Event::PointerButton {
+                    pos,
+                    button: PointerButton::Primary,
+                    pressed,
+                    modifiers: Modifiers::NONE,
+                };
+                frame(vec![Event::PointerMoved(from), button(from, true)], Modifiers::NONE);
+                frame(vec![Event::PointerMoved(to)], Modifiers::NONE);
+                frame(vec![button(to, false)], Modifiers::NONE);
+                let ev = match key {
+                    Some(key) => Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers: m },
+                    None => Event::Cut,
+                };
+                let acts = frame(vec![ev], m).0;
+                let want = if key == Some(Key::S) { vec![Action::Save] } else { vec![] };
+                assert_eq!(acts, want, "{key:?} {m:?}, sweep {sweep}");
+                let left = words_left - (words_left < 5 && sweep) as usize;
+                assert_eq!(p.transcript(id).unwrap().words.len(), left, "{key:?} {m:?}, sweep {sweep}");
+            }
+        }
     }
 
     /// Mark-instead-first: "Mark fillers" drops a range marker per hit and only then does "Remove

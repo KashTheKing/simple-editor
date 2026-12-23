@@ -21,7 +21,7 @@ pub fn bad_name(name: &str) -> Option<&'static str> {
     let base = n.split('.').next().unwrap_or("").to_ascii_uppercase();
     let reserved = ["CON", "PRN", "AUX", "NUL"].contains(&base.as_str())
         || (base.len() == 4 && (base.starts_with("COM") || base.starts_with("LPT")) && base.as_bytes()[3].is_ascii_digit());
-    reserved.then_some("That name is reserved by Windows")
+    reserved.then_some(crate::paths::per_os!("That name is reserved by Windows", "Some systems keep that name for themselves"))
 }
 
 /// The path `path` gets renamed to `stem` (the extension kept), or why not.

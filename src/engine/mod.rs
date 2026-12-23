@@ -18,7 +18,13 @@ pub mod capture;
 pub mod screen_grab; // the Screen Recording pane: live preview + window list
 pub mod webcam; // parity-webcam: webcam source, devices / formats, the bubble
 pub mod rec_pill; // Hide on Record: the Stop pill + the global stop hotkey
+#[cfg(windows)]
 pub mod wgc; // application / game capture (Windows Graphics Capture)
+#[cfg(target_os = "macos")]
+#[path = "sck.rs"]
+pub mod wgc; // the same API on ScreenCaptureKit
+#[cfg(target_os = "macos")]
+pub mod rec_pause; // pause / resume of a screen recording
 pub mod compose;
 pub mod convert;
 // ---- ws:interchange ----

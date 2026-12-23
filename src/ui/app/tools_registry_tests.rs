@@ -203,7 +203,9 @@ const OP_INTERNAL: &[(&str, &str)] = &[
     ("main_bus", "accessor (ensures bus 0 exists), not a user edit"),
     ("bus_mut", "accessor; edits go through audio.add_filter/audio.route"),
     ("remove_bus", "no MCP tool removes a bus yet (UI-only)"),
+    ("ripple_trim_linked", "the edge drag, Q / W and Inspector ▸ Timing; an agent trims with timeline.ripple_trim"),
     ("tidy", "internal cleanup pass run after every op, not itself a user edit"),
+    ("transform_clip", "right-click ▸ Transform; clip.fit, clip.rotate and clip.add_effect (Flip) are its tools"),
     ("freeze_at", "Action::FreezeFrame is a hotkey/UI action, not an MCP tool"),
     ("ripple_delete_range", "Action::RippleDeleteInOut is a hotkey/UI action, not an MCP tool"),
     ("ripple_open", "internal helper used by the ripple ops above, no direct tool"),
@@ -503,7 +505,7 @@ fn action_enabled_toasts_reason() {
     // nothing copied blocks PasteAttributes
     assert_eq!(
         App::enabled_for(Action::PasteAttributes, false, false, true),
-        Err("Copy attributes from a clip first (Ctrl+Alt+C)")
+        Err(crate::hotkeys::words("Copy attributes from a clip first (Ctrl+Alt+C)"))
     );
     assert_eq!(App::enabled_for(Action::PasteAttributes, false, false, false), Ok(()));
     // and act()'s prelude must actually call this - not just have it exist unused

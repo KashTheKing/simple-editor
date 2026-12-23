@@ -33,7 +33,7 @@ pub(super) fn stock_tab(ui: &mut egui::Ui, s: &mut Settings) -> bool {
                 changed = true;
             }
             if src.needs_key() {
-                let have = keys::get(src).is_some();
+                let have = keys::has(src);
                 ui.horizontal(|ui| {
                     let mut draft: String = ui.ctx().data(|d| d.get_temp(draft_id(src))).unwrap_or_default();
                     let hint = if have { "Key saved" } else { "Paste your free API key" };
@@ -42,7 +42,7 @@ pub(super) fn stock_tab(ui: &mut egui::Ui, s: &mut Settings) -> bool {
                         ui.ctx().data_mut(|d| d.insert_temp(draft_id(src), draft.clone()));
                     }
                     let save = ui.add_enabled(!draft.trim().is_empty(), egui::Button::new("Save"));
-                    if save.on_hover_text("Kept in Windows Credential Manager on this PC").clicked() {
+                    if save.on_hover_text(crate::paths::per_os!("Kept in Windows Credential Manager on this PC", "Kept in the login keychain of this Mac")).clicked() {
                         if keys::set(src, &draft).is_ok() {
                             ui.ctx().data_mut(|d| d.remove::<String>(draft_id(src)));
                             if !s.stock_on.contains(&id) {
@@ -76,6 +76,9 @@ pub(super) fn stock_tab(ui: &mut egui::Ui, s: &mut Settings) -> bool {
     if ui.button("Open Stock Footage folder").clicked() {
         let d = Settings::dir().join("Stock Footage");
         let _ = std::fs::create_dir_all(&d);
+        #[cfg(target_os = "macos")]
+        crate::mac::workspace::open(&d.to_string_lossy());
+        #[cfg(windows)]
         let _ = std::process::Command::new("explorer").arg(&d).spawn();
     }
     changed |= ui.checkbox(&mut s.stock_preview, "Preview on hover").on_hover_text("A few frames of a video, or a quiet snippet of a sound").changed();

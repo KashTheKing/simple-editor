@@ -7,10 +7,11 @@
 
 use eframe::egui;
 
-/// One monitor, in physical pixels.
+/// One monitor, in desktop units: physical pixels on Windows, points on macOS (`mac::screen` - displays of
+/// different scales only line up in points), y down from the primary's top-left on both.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Monitor {
-    /// The device name (`\\.\DISPLAY2`): how a window remembers its monitor.
+    /// The device name (`\\.\DISPLAY2`, on macOS made of the display's model and serial number): how a window remembers its monitor.
     pub name: String,
     /// `[x, y, w, h]` of the whole monitor.
     pub rect: [i32; 4],
@@ -26,7 +27,19 @@ impl Monitor {
     }
 }
 
+/// The monitors connected now, primary first then left to right.
+#[cfg(target_os = "macos")]
+pub fn monitors() -> Vec<Monitor> {
+    let mut out: Vec<Monitor> = crate::mac::screen::displays()
+        .into_iter()
+        .map(|d| Monitor { name: d.name, rect: d.rect, work: d.work, primary: d.main })
+        .collect();
+    out.sort_by_key(|m| (!m.primary, m.rect[0], m.rect[1]));
+    out
+}
+
 /// The monitors connected now, primary first then left to right (a microsecond call, no cache needed).
+#[cfg(windows)]
 pub fn monitors() -> Vec<Monitor> {
     use windows::core::BOOL;
     use windows::Win32::Foundation::{LPARAM, RECT};
@@ -208,6 +221,7 @@ pub fn window(ctx: &egui::Context, st: &mut ScreensUi, monitors: usize, current:
             ui.add_space(4.0);
             ui.weak("Each page keeps its own arrangement for each screen count. Window ▸ Screens… changes it later.");
         });
+    crate::ui::esc_closes(ctx, &mut open);
     if pick.is_some() || !open {
         st.open = false;
         if pick.is_none() && st.asked {
@@ -268,7 +282,8 @@ mod tests {
     fn monitors_are_listed() {
         let ms = monitors();
         assert!(!ms.is_empty(), "a desktop session has at least one monitor");
-        assert!(ms.iter().all(|m| m.rect[2] > 0 && m.name.starts_with("\\\\.\\")), "{ms:?}");
+        let name = if cfg!(windows) { "\\\\.\\" } else { "display-" };
+        assert!(ms.iter().all(|m| m.rect[2] > 0 && m.name.starts_with(name)), "{ms:?}");
     }
 
     /// The setup window (as the prompt and as Window ▸ Screens…) lays out and picks nothing by itself.

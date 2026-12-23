@@ -221,6 +221,7 @@ pub fn show(
                     filter_body(ui, f, bus_id, i, time, palette, state, &mut g, bi);
                 }
             });
+        crate::ui::esc_closes(ui.ctx(), &mut open);
         if open {
             still.push((bus_id, i));
         }

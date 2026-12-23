@@ -50,15 +50,19 @@ print("Project: " .. tostring(s.duration or "?") .. " s, " .. tostring(#(s.track
 // takes the folder or file it works on, so the tests run against a scratch folder, never the user's.
 
 /// What Add Script writes into a new file: a header the Scripts menu reads, and a small working body.
-pub const TEMPLATE: &str = r#"-- @desc What this script does, in one line (the Scripts menu shows it as a tooltip).
+pub const TEMPLATE: &str = concat!(
+    r#"-- @desc What this script does, in one line (the Scripts menu shows it as a tooltip).
 -- A Simple Editor script: it runs against the open project as ONE undo step.
 --   tool(name, args)  calls any tool the MCP server lists (tools() lists them)
 --   print(...)        shows a toast; warn(...) shows a warning; error(...) stops the script
--- Optional header lines above the code: -- @icon bolt, -- @hotkey Ctrl+Alt+1, -- @on selection_changed
+-- Optional header lines above the code: -- @icon bolt, -- @hotkey "#,
+    crate::paths::per_os!("Ctrl+Alt+1", "Cmd+Option+1"),
+    r#", -- @on selection_changed
 
 local summary = tool("project.summary", {})
 print("The project is " .. tostring(summary.duration or 0) .. " s long")
-"#;
+"#
+);
 
 /// The name Add Script starts from.
 pub const NEW_NAME: &str = "New Script";
@@ -80,6 +84,10 @@ pub fn valid_stem(name: &str) -> Result<String, String> {
     if let Some(c) = s.chars().find(|c| r#"<>:"/\|?*"#.contains(*c) || c.is_control()) {
         return Err(format!("A name can't contain {c}"));
     }
+    #[cfg(target_os = "macos")]
+    if s.starts_with('.') {
+        return Err("A name can't start with a dot: Finder would hide the file".into());
+    }
     if s.ends_with('.') {
         return Err("A name can't end with a dot".into());
     }
@@ -89,7 +97,7 @@ pub fn valid_stem(name: &str) -> Result<String, String> {
             && (upper.starts_with("COM") || upper.starts_with("LPT"))
             && upper.as_bytes()[3].is_ascii_digit());
     if reserved {
-        return Err(format!("{s} is a name Windows keeps for itself"));
+        return Err(format!(crate::paths::per_os!("{} is a name Windows keeps for itself", "{} can't be used: some systems keep that name for themselves"), s));
     }
     Ok(s.to_string())
 }
@@ -136,7 +144,8 @@ pub fn rename(path: &Path, new_name: &str) -> Result<PathBuf, String> {
     Ok(to)
 }
 
-/// Delete the script at `path`. On Windows it goes to the Recycle Bin (it can be restored from there);
+/// Delete the script at `path`. On Windows it goes to the Recycle Bin (it can be restored from there), on
+/// macOS to the Trash;
 /// elsewhere (the tests) it is removed.
 pub fn delete(path: &Path) -> Result<(), String> {
     if !path.is_file() {
@@ -148,6 +157,11 @@ pub fn delete(path: &Path) -> Result<(), String> {
     }
     #[cfg(not(windows))]
     {
+        // (a test's files don't belong in the user's Trash)
+        #[cfg(target_os = "macos")]
+        if !cfg!(test) {
+            return crate::mac::workspace::trash(path);
+        }
         std::fs::remove_file(path).map_err(|e| e.to_string())
     }
 }
@@ -180,6 +194,7 @@ pub fn check(src: &str, chunk_name: &str) -> Result<(), String> {
 
 /// Open `path` in the app Windows uses for its extension, or Notepad when none is registered (a fresh PC
 /// has nothing for `.luau`). Returns the app's name for the toast.
+#[cfg(windows)]
 pub fn open_external(path: &Path) -> Result<String, String> {
     #[cfg(windows)]
     {
@@ -197,6 +212,14 @@ pub fn open_external(path: &Path) -> Result<String, String> {
     }
     std::process::Command::new("notepad.exe").arg(path).spawn().map_err(|e| format!("Couldn't start Notepad: {e}"))?;
     Ok("Notepad".into())
+}
+
+#[cfg(target_os = "macos")]
+pub fn open_external(path: &Path) -> Result<String, String> {
+    let file = path.to_string_lossy();
+    let app = crate::mac::workspace::app_for(&file).unwrap_or_else(|| "/System/Applications/TextEdit.app".into());
+    crate::mac::workspace::open_with(&app, &file)?;
+    Ok(app.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| "TextEdit".into()))
 }
 
 /// The program registered to open files with extension `ext` (".luau"), or `None`.
@@ -234,6 +257,9 @@ fn associated_app(ext: &str) -> Option<String> {
 /// to 250 ms - see `ScriptMeta::budget`/`DEFAULT_HOOK_BUDGET`). The globals are bound in `run_own`.
 fn setup_vm(budget: Duration) -> Result<mlua::Lua, String> {
     let lua = mlua::Lua::new();
+    // (Luau looks for native modules through this on Unix alone: scripts are the same everywhere)
+    #[cfg(not(windows))]
+    lua.globals().get::<mlua::Table>("package").and_then(|p| p.raw_remove("cpath")).map_err(|e| e.to_string())?;
     lua.sandbox(true).map_err(|e| e.to_string())?;
     let start = Instant::now();
     lua.set_interrupt(move |_| {

@@ -1,6 +1,6 @@
 //! ---- ws:gallery-stock ----
 //! The user's own API keys for the keyed stock sites (Pexels, Pixabay, Freesound), in Windows Credential
-//! Manager under `SimpleEditor/stock/<source>`: never in settings.json, never sent anywhere but that site's API.
+//! Manager (macOS: the login keychain) under `SimpleEditor/stock/<source>`: never in settings.json, never sent anywhere but that site's API.
 //! Tests never touch the real credential store.
 
 use super::Source;
@@ -17,6 +17,22 @@ pub fn get(s: Source) -> Option<String> {
     let mut g = KEYS.lock().unwrap_or_else(|e| e.into_inner());
     let m = g.get_or_insert_with(HashMap::new);
     m.entry(s).or_insert_with(|| store::load(s)).clone()
+}
+
+/// Is there a key for `s`? (On a Mac without reading it: the system may ask the user before it hands one out.)
+pub fn has(s: Source) -> bool {
+    #[cfg(target_os = "macos")]
+    if !cfg!(test) && s.needs_key() && KEYS.lock().unwrap_or_else(|e| e.into_inner()).as_ref().is_none_or(|m| !m.contains_key(&s)) {
+        static FOUND: Mutex<Vec<(Source, bool)>> = Mutex::new(Vec::new()); // (asked every frame: once per run)
+        let mut f = FOUND.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((_, y)) = f.iter().find(|(x, _)| *x == s) {
+            return *y;
+        }
+        let y = crate::mac::keychain::exists(&format!("SimpleEditor/stock/{}", s.id()));
+        f.push((s, y));
+        return y;
+    }
+    get(s).is_some()
 }
 
 /// Save (or with "" remove) the key of `s`.
@@ -90,7 +106,33 @@ mod store {
     }
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "macos")]
+mod store {
+    use super::super::Source;
+    use crate::mac::keychain;
+    fn target(s: Source) -> String {
+        format!("SimpleEditor/stock/{}", s.id())
+    }
+    pub fn load(s: Source) -> Option<String> {
+        if cfg!(test) {
+            return None; // never the user's real keychain from a test
+        }
+        keychain::load(&target(s))
+    }
+    pub fn save(s: Source, key: &str) -> Result<(), String> {
+        if cfg!(test) {
+            return Ok(());
+        }
+        keychain::save(&target(s), key)
+    }
+    pub fn delete(s: Source) {
+        if !cfg!(test) {
+            keychain::delete(&target(s));
+        }
+    }
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
 mod store {
     use super::super::Source;
     pub fn load(_: Source) -> Option<String> {

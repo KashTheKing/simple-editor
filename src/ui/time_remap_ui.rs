@@ -6,6 +6,7 @@
 
 use crate::model::*;
 use crate::theme::Palette;
+use crate::ui::{edit_start, num, time_field};
 use eframe::egui::{self, pos2, vec2, Align2, Color32, FontId, Pos2, Rect, Sense, Stroke, Ui};
 
 /// What a lane did this frame.
@@ -190,7 +191,7 @@ pub fn section(ui: &mut Ui, project: &mut Project, id: Id, playhead: f64, pal: &
             undo(project);
             changed |= project.time_remap_hold(id, ph, hold).is_ok();
         }
-        if ui.add(egui::DragValue::new(&mut hold).range(0.05..=60.0).speed(0.02).suffix(" s")).on_hover_text("Hold length").changed() {
+        if num(ui, &mut hold, |v| egui::DragValue::new(v).range(0.05..=60.0).speed(0.02).suffix(" s")).on_hover_text("Hold length").changed() {
             ui.ctx().data_mut(|dd| dd.insert_temp(hold_id, hold));
         }
         let r = ui.button("Reverse").on_hover_text(
@@ -216,13 +217,13 @@ pub fn section(ui: &mut Ui, project: &mut Project, id: Id, playhead: f64, pal: &
             ui.label("Hold").on_hover_text("A freeze: the same frame for the whole segment");
         } else {
             let mut pct = v.abs() * 100.0;
-            let r = ui.add(egui::DragValue::new(&mut pct).range(5.0..=1600.0).speed(1.0).suffix(" %")).on_hover_text(if v < 0.0 {
+            let r = num(ui, &mut pct, |v| egui::DragValue::new(v).range(5.0..=1600.0).speed(1.0).suffix(" %")).on_hover_text(if v < 0.0 {
                 "Backwards. Its length follows the speed; the rest of the track moves with it"
             } else {
                 "Its length follows the speed; the rest of the track moves with it"
             });
             super::inspector::mark(ui, "time_remap_speed", &r);
-            if r.drag_started() || (r.changed() && !r.dragged()) {
+            if edit_start(&r) {
                 undo(project);
             }
             if r.changed() {
@@ -234,8 +235,9 @@ pub fn section(ui: &mut Ui, project: &mut Project, id: Id, playhead: f64, pal: &
         ui.end_row();
         ui.label("Length");
         let mut len = b.t - a.t;
-        let r = ui.add(egui::DragValue::new(&mut len).range(MIN_SEG..=3600.0).speed(0.01).max_decimals(3).suffix(" s"));
-        if r.drag_started() || (r.changed() && !r.dragged()) {
+        let r = time_field(ui, &mut len, project.fps, MIN_SEG..=3600.0);
+        super::inspector::mark(ui, "time_remap_len", &r);
+        if edit_start(&r) {
             undo(project);
         }
         if r.changed() {
@@ -269,4 +271,32 @@ pub fn section(ui: &mut Ui, project: &mut Project, id: Id, playhead: f64, pal: &
         }
     });
     changed
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A segment's Length takes a timecode and its Speed a number: one undo step each.
+    #[test]
+    fn segment_values_are_typed_once() {
+        let a: Asset =
+            serde_json::from_str(r#"{"id":0,"path":"C:/v.mp4","kind":"Video","duration":10.0,"width":64,"height":64,"fps":30.0}"#)
+                .unwrap();
+        let mut p = Project::from_media(a);
+        p.fps = 30.0;
+        let id = p.tracks[0].clips[0].id;
+        assert!(p.time_remap_enable(id));
+        let mut b = crate::ui::tests::Bench::new((p, id, 0), |s, ui| {
+            let pal = Palette::new(true, Color32::WHITE);
+            section(ui, &mut s.0, s.1, 0.0, &pal, &mut |_| s.2 += 1);
+        });
+        let at = b.text_at("00:00:10:00");
+        b.type_into(at, "00:00:05:00");
+        let dur = |s: &(Project, Id, usize)| (s.0.clip(s.1).unwrap().duration, s.2);
+        assert!((dur(&b.st).0 - 5.0).abs() < 1e-9 && dur(&b.st).1 == 1, "{:?}", dur(&b.st));
+        let at = b.text_at("200 %");
+        b.type_into(at, "100");
+        assert!((dur(&b.st).0 - 10.0).abs() < 1e-6 && dur(&b.st).1 == 2, "{:?}", dur(&b.st));
+    }
 }

@@ -41,6 +41,13 @@ The CLI the app relies on (checked by `engine::demucs` tests and its install che
 and exits 1; progress lines are `[THREAD i] ( 41.250%) …` on stdout; the output is
 `target_0_drums.wav`, `target_1_bass.wav`, `target_2_other.wav`, `target_3_vocals.wav` (32-bit float).
 
+## macOS
+
+`build-mac.sh` builds the same program with Apple's clang, one archive per kind of Mac: `se-demucs-macos-arm64.tar.gz` and
+`-x64.tar.gz` (AVX2: every Mac that runs macOS 13 has it, so there is no second Intel build). Eigen hands its matrix
+products to the system's Accelerate framework. `scripts/build-helpers-mac.sh demucs` runs it and writes
+`library/bin/demucs-mac-<arch>.json`; the header of that script has the publishing steps.
+
 ## Publish
 
 1. Build as above (or take the zip from the build that made the manifest's hash).

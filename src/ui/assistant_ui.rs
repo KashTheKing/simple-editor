@@ -607,7 +607,7 @@ fn more_menu(ui: &mut egui::Ui, state: &mut AssistantState, v: &View, out: &mut 
             state.tab = Tab::Styles;
         }
         let ctx_tip = "The project's notes, rules and style guide the assistant reads with every request";
-        if menu::check(ui, v.context_open, "Project Context", "").on_hover_text(ctx_tip).clicked() {
+        if menu::check(ui, v.context_open, "Project Notes", "").on_hover_text(ctx_tip).clicked() {
             *out = Out::Styles(crate::ui::styles_ui::Out::ToggleContext);
         }
         let external = v.backend == "external";
@@ -1087,6 +1087,7 @@ pub fn skill_window(ctx: &egui::Context, state: &mut AssistantState, running: bo
                 }
             });
         });
+    crate::ui::esc_closes(ctx, &mut open);
     if !open || cancel {
         state.skill_draft = None;
     }
@@ -1468,6 +1469,7 @@ pub fn preview_window(ctx: &egui::Context, state: &mut AssistantState) {
                 }
             }
         });
+    crate::ui::esc_closes(ctx, &mut open);
     if !open {
         state.preview = None;
         state.preview_tex = None;

@@ -13,7 +13,7 @@ use crate::hotkeys::Action;
 use crate::model::{AnimLink, Animated, AudioRole, BlendMode, Clip, ClipKind, Id, Project, TrackKind};
 use crate::theme::Palette;
 use crate::ui::inspector::{fold, luau_highlight, mark, set_pending_action, Folds};
-use crate::ui::{menu, Gesture};
+use crate::ui::{menu, num, Gesture};
 use eframe::egui::{self, DragValue};
 
 pub(super) fn gain_to_db(g: f64) -> f64 {
@@ -91,20 +91,24 @@ fn prop_line(
                 "opacity" | "crop_left" | "crop_right" | "crop_top" | "crop_bottom" => v * 100.0,
                 _ => v,
             };
-            let dv = DragValue::new(&mut shown);
-            let dv = match p {
-                "volume" => dv.range(-60.0..=12.0).suffix(" dB").fixed_decimals(1).speed(0.1),
-                "pan" => dv.range(-1.0..=1.0).fixed_decimals(2).speed(0.01),
-                "scale_x" | "scale_y" => dv.range(0.01..=20.0).speed(0.01),
-                "opacity" => dv.range(0.0..=100.0).suffix(" %").max_decimals(0).speed(1.0),
-                "crop_left" | "crop_right" | "crop_top" | "crop_bottom" => {
-                    dv.range(0.0..=50.0).suffix(" %").max_decimals(1).speed(0.2)
-                }
-                _ => dv.speed(1.0),
-            };
             // the range limits what is typed or dragged, not what is shown: a Pop In starts at scale 0, and
             // clamping that on sight counted as an edit written to every selected clip (ws:animator-templates)
-            let r = crate::ui::fill(ui, dv.clamp_existing_to_range(false));
+            let r = crate::ui::fill(ui, |ui: &mut egui::Ui| {
+                num(ui, &mut shown, |v| {
+                    let dv = DragValue::new(v);
+                    let dv = match p {
+                        "volume" => dv.range(-60.0..=12.0).suffix(" dB").fixed_decimals(1).speed(0.1),
+                        "pan" => dv.range(-1.0..=1.0).fixed_decimals(2).speed(0.01),
+                        "scale_x" | "scale_y" => dv.range(0.01..=20.0).speed(0.01),
+                        "opacity" => dv.range(0.0..=100.0).suffix(" %").max_decimals(0).speed(1.0),
+                        "crop_left" | "crop_right" | "crop_top" | "crop_bottom" => {
+                            dv.range(0.0..=50.0).suffix(" %").max_decimals(1).speed(0.2)
+                        }
+                        _ => dv.speed(1.0),
+                    };
+                    dv.clamp_existing_to_range(false)
+                })
+            });
             if r.changed() {
                 let v = match p {
                     "volume" => db_to_gain(shown),
@@ -130,7 +134,7 @@ fn prop_line(
     // a linked expression is edited right under its property
     if let Animated { link: AnimLink::Expr(src), link_err, .. } = a {
         ui.horizontal(|ui| {
-            ui.add_space(crate::ui::PROP_LABEL_W + ui.spacing().item_spacing.x);
+            ui.add_space(crate::ui::prop_label_w(ui) + ui.spacing().item_spacing.x);
             let mut layouter = |ui: &egui::Ui, buf: &dyn egui::TextBuffer, wrap_width: f32| {
                 let mut job = luau_highlight(ui, buf.as_str());
                 job.wrap.max_width = wrap_width;
@@ -203,7 +207,7 @@ pub(super) fn speed_rows(
     }
     let lt = c.local(playhead);
     let (mut curve, mut reverse) = (c.speed_curve.clone(), c.reverse);
-    let mut constant: Option<f64> = None;
+    let (mut constant, mut dragged): (Option<f64>, bool) = (None, false);
     let mut g = Gesture::default();
     // wide enough that "Freeze Frame at Playhead" + its shortcut stays on one line
     let retime_menu = |ui: &mut egui::Ui| {
@@ -215,8 +219,12 @@ pub(super) fn speed_rows(
         menu::context(&name, retime_menu);
         let (r, _) = crate::ui::prop_value(ui, &mut curve, lt, palette, &mut g, "Speed", &[], |ui, a| {
             let mut pct = a.at(lt) * 100.0;
-            let dv = DragValue::new(&mut pct).range(1.0..=10000.0).suffix(" %").max_decimals(0).speed(1.0);
-            let r = crate::ui::fill(ui, dv.clamp_existing_to_range(false));
+            let r = crate::ui::fill(ui, |ui: &mut egui::Ui| {
+                num(ui, &mut pct, |v| {
+                    let dv = DragValue::new(v).range(1.0..=10000.0).suffix(" %").max_decimals(0).speed(1.0);
+                    dv.clamp_existing_to_range(false)
+                })
+            });
             if r.changed() {
                 if a.is_animated() {
                     a.set_at(lt, pct / 100.0);
@@ -226,8 +234,10 @@ pub(super) fn speed_rows(
             }
             r
         });
+        dragged = r.dragged();
         mark(ui, "speed", &r);
     });
+    crate::ui::inspector_timing::show_speed_note(ui, project, c.id);
     crate::ui::prop_field(ui, "Reverse", |ui| g.note(&ui.checkbox(&mut reverse, "")));
     let mut keep_pitch = c.keep_pitch;
     crate::ui::prop_field(ui, "Keep pitch", |ui| {
@@ -242,15 +252,30 @@ pub(super) fn speed_rows(
             ui.weak(format!("holds the frame at source {}", crate::ui::duration_text(f)));
         });
     }
+    let mut next = None;
+    if constant.is_some() || reverse != c.reverse {
+        // on a copy: a length that does not fit changes nothing, takes no undo step and says so
+        let mut p = project.clone();
+        let fits = p.set_speed(ids, constant.unwrap_or(c.speed), reverse);
+        crate::ui::inspector_timing::speed_refused(ui, project, c.id, !fits);
+        if !fits {
+            ui.ctx().request_repaint();
+            if g.start && dragged {
+                undo(project); // the drag's step: it may fit further on
+            }
+            return false;
+        }
+        next = Some(p);
+    }
     if g.start {
         undo(project);
     }
     if !g.changed {
         return false;
     }
-    let mut changed = false;
-    if constant.is_some() || reverse != c.reverse {
-        changed |= project.set_speed(ids, constant.unwrap_or(c.speed), reverse);
+    let mut changed = next.is_some();
+    if let Some(p) = next {
+        *project = p;
     }
     if keep_pitch != c.keep_pitch {
         // the sound's setting: a video clip's linked audio takes it too
@@ -521,13 +546,13 @@ fn fades(ui: &mut egui::Ui, clip: &mut Clip, g: &mut Gesture) {
     let r = crate::ui::prop_field_val(
         ui,
         "Fade in",
-        DragValue::new(&mut clip.fade_in).range(0.0..=dur).speed(0.05).suffix(" s"),
+        |ui: &mut egui::Ui| num(ui, &mut clip.fade_in, |v| DragValue::new(v).range(0.0..=dur).speed(0.05).suffix(" s")),
     );
     g.note(&r);
     let r = crate::ui::prop_field_val(
         ui,
         "Fade out",
-        DragValue::new(&mut clip.fade_out).range(0.0..=dur).speed(0.05).suffix(" s"),
+        |ui: &mut egui::Ui| num(ui, &mut clip.fade_out, |v| DragValue::new(v).range(0.0..=dur).speed(0.05).suffix(" s")),
     );
     g.note(&r);
 }

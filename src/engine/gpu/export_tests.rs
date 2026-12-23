@@ -212,3 +212,33 @@ fn a_transparent_export_frame_keeps_alpha_on_the_gpu() {
     // edge pixel can differ by ~18/255; the corners-clear / shape-opaque checks above are the real gate
     assert!(worst <= 24, "gpu and cpu coverage differ by {worst}");
 }
+
+/// The Preview keeps painting its last canvas while nothing changes, so what an export (or the Export page's size
+/// estimate) renders in between, at the same size, must never land in it.
+#[test]
+fn an_export_never_draws_over_the_preview() {
+    let Some(gl) = gl() else { return };
+    let gl = Arc::new(gl);
+    let mut r = GpuRenderer::new(gl.clone()).expect("renderer");
+    let mut p = Project::new();
+    (p.width, p.height) = (64, 64);
+    let layers = LayerSet::default();
+    p.preview_bg = crate::model::BackgroundMode::Custom([255, 0, 0, 255]);
+    let (tex, w, h) = r.render_preview_texture(&p, 0.0, 64, 64, &layers).expect("preview");
+    p.preview_bg = crate::model::BackgroundMode::Custom([0, 0, 255, 255]);
+    let mut out = Frame::default();
+    for t in 0..4 {
+        assert!(r.render_export_sync(&p, t as f64, 64, 64, &layers, Readout::Rgba, &mut out));
+    }
+    assert_eq!(out.rgba[..3], [0, 0, 255], "the export itself is blue");
+    let mut px = [0u8; 4];
+    unsafe {
+        let fbo = gl.create_framebuffer().unwrap();
+        gl.bind_framebuffer(glow::FRAMEBUFFER, Some(fbo));
+        gl.framebuffer_texture_2d(glow::FRAMEBUFFER, glow::COLOR_ATTACHMENT0, glow::TEXTURE_2D, Some(tex), 0);
+        gl.read_pixels(w as i32 / 2, h as i32 / 2, 1, 1, glow::RGBA, glow::UNSIGNED_BYTE, glow::PixelPackData::Slice(Some(&mut px)));
+        gl.bind_framebuffer(glow::FRAMEBUFFER, None);
+        gl.delete_framebuffer(fbo);
+    }
+    assert_eq!(px[..3], [255, 0, 0], "the Preview's picture is still its own");
+}

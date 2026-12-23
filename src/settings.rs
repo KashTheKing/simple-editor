@@ -122,7 +122,10 @@ impl Default for TextPreset {
     fn default() -> Self {
         Self {
             name: String::new(),
+            #[cfg(windows)]
             font: "Segoe UI".into(),
+            #[cfg(target_os = "macos")]
+            font: crate::engine::text::mac::DEFAULT_FAMILY.into(),
             size: 72.0,
             bold: false,
             italic: false,
@@ -198,6 +201,13 @@ pub const APP_DIR: &str = if cfg!(debug_assertions) { "SimpleEditor-Dev" } else 
 /// The window / taskbar identity, separate per build for the same reason.
 pub const APP_ID: &str = if cfg!(debug_assertions) { "SimpleEditorDev" } else { "SimpleEditor" };
 
+/// `~/Library/<name>`: where macOS keeps what Windows has under %APPDATA% ("Application Support") and, for
+/// caches, %LOCALAPPDATA% ("Caches"). Those two variables still win when set (tests point them at a scratch
+/// folder). Windows: none.
+fn os_library(name: &str) -> Option<PathBuf> {
+    cfg!(target_os = "macos").then(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join("Library").join(name))).flatten()
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
@@ -227,6 +237,21 @@ pub struct Settings {
     /// Preview is rendered at most this wide (pixels) to keep CPU low.
     pub preview_max_width: u32,
     pub snap: bool,
+    // ---- ws:simplicity ----
+    /// The plain mouse wheel over the timeline zooms around the pointer (Ctrl+wheel scrolls up and down,
+    /// Shift+wheel sideways). Off = the old way: the wheel scrolls, Ctrl+wheel zooms.
+    pub timeline_wheel_zoom: bool,
+    /// ws:simplicity (change 202): with nothing selected the Inspector shows a short empty state (and a
+    /// Project settings button) instead of the project's fields. Off: the project card, as before.
+    pub inspector_auto: bool,
+    /// ws:simplicity (change 51): the status line along the bottom of the window.
+    pub status_bar: bool,
+    /// ws:simplicity (change 119): hold Alt alone to open the radial menu at the pointer.
+    pub radial_menu: bool,
+    /// ws:simplicity (change 137): the assistant bubble over the Preview while clips are selected.
+    pub assistant_bubble: bool,
+    /// It is folded to its Ask button (its × does that, the button brings it back).
+    pub assistant_bubble_small: bool,
     /// Linked Selection (the timeline toolbar's chain): a click selects the clip's whole link group (its
     /// audio with its video). Off, a click selects just that clip; Alt+click inverts either way.
     pub linked_selection: bool,
@@ -370,8 +395,12 @@ pub struct Settings {
     pub guides_keep_aspect: bool,
     /// User-saved project formats, applied from the inspector's Presets section.
     pub project_templates: Vec<ProjectTemplate>,
-    /// UI look: "cozy" (rounded corners, soft button borders) or "sharp" (the old flat look).
+    /// UI look: "aero" (glossy gradients, clear outlines), "cozy" (rounded corners, soft button
+    /// borders) or "sharp" (the old flat look).
     pub ui_look: String,
+    /// ws:simplicity: "cozy" settings were moved to "aero" once (a missing field reads false).
+    #[serde(default)]
+    pub aero_migrated: bool,
     /// Editor background image (empty = none), its tint (RGBA over the image) and load-time blur radius.
     pub bg_image: String,
     pub bg_tint: [u8; 4],
@@ -402,6 +431,8 @@ pub struct Settings {
     /// `env!("CARGO_PKG_VERSION")` last seen at startup - compared on the next launch to gate the
     /// What's New window (a version bump opens it once).
     pub last_seen_version: String,
+    /// The graphics card the preview last ran on: a different one is said once.
+    pub last_gpu: String,
     // ---- ws:split-god-files ----
     // ---- ws:audio-analysis ----
     /// Default ducking depth in dB, editable per-call in the Duck section / `audio.duck`'s `depth_db`.
@@ -565,6 +596,10 @@ pub struct Settings {
     /// The pages in switcher order (Alt+1..6 = the first six): built-ins (`ui::layout::PAGES` names)
     /// and custom ones, any of them deletable. Missing in an older file = the six built-ins.
     pub pages: Vec<String>,
+    /// ws:simplicity (change 41): pages kept off the page bar (Window ▸ Pages ticks them back on). Their
+    /// layouts and keys stay. Missing in an older file = Media, Plan and Animate, like a fresh install.
+    #[serde(default = "default_hidden_pages")]
+    pub hidden_pages: Vec<String>,
     /// The other pages' trees as JSON, by page name - the current page's own lives in `layout`.
     pub page_layouts: BTreeMap<String, String>,
     /// Window ▸ Layout ▸ Lock panels: a tab only clicks. Off (the default) a tab drags to re-dock;
@@ -839,6 +874,10 @@ pub struct Settings {
     // ---- ws:parity-color-pipeline ----
     /// Bit depth and light model of the GPU compositor (Settings ▸ Performance ▸ Processing mode).
     pub processing_mode: ProcessingMode,
+    // ---- usability ----
+    /// Keep controls visible: hover-only controls and the full-screen bars stay up, icon buttons show their
+    /// names. Read through `ui::always_show`; whoever changes it calls `ui::set_always_show`.
+    pub keep_controls: bool,
 }
 
 // ---- ws:parity-color-pipeline ----
@@ -944,6 +983,12 @@ impl Default for Settings {
             decoder: "auto".into(),
             preview_max_width: 1280,
             snap: true,
+            timeline_wheel_zoom: true,
+            inspector_auto: true,
+            status_bar: true,
+            radial_menu: true,
+            assistant_bubble: true,
+            assistant_bubble_small: false,
             auto_close_gaps: false,
             show_library: true,
             show_inspector: true,
@@ -977,13 +1022,19 @@ impl Default for Settings {
             capture_cursor: true,
             capture_preview: true,
             capture_scale: 100,
+            #[cfg(windows)]
             capture_encoder: "x264".into(),
+            #[cfg(target_os = "macos")] // every Mac has one, and x264 at a Retina screen's size is a fan at full speed
+            capture_encoder: "gpu".into(),
             capture_tracks: crate::engine::capture::default_tracks(),
             capture_bin: "Recordings".into(),
             capture_auto_import: true,
             capture_name: "screen-{time}".into(),
             capture_hide: false,
+            #[cfg(windows)]
             capture_stop_hotkey: "Ctrl+Shift+F9".into(),
+            #[cfg(target_os = "macos")] // beside the system's own ⌘⇧3 / 4 / 5, and no fn key
+            capture_stop_hotkey: "Cmd+Shift+9".into(),
             capture_folds: BTreeMap::new(),
             capture_on_blur: false,
             capture_dir: String::new(),
@@ -1010,7 +1061,8 @@ impl Default for Settings {
             visualizer_look: Default::default(), // ws:player-visualizer-look
             guide: None,
             project_templates: Vec::new(),
-            ui_look: "cozy".into(),
+            ui_look: "aero".into(),
+            aero_migrated: true,
             bg_image: String::new(),
             bg_tint: [0, 0, 0, 120],
             bg_blur: 0,
@@ -1025,6 +1077,7 @@ impl Default for Settings {
             window_rect: None,
             start_maximized: true,
             last_seen_version: String::new(),
+            last_gpu: String::new(),
             // ---- ws:split-god-files ----
             // ---- ws:audio-analysis ----
             duck_depth_db: -12.0,
@@ -1119,6 +1172,7 @@ impl Default for Settings {
             page: String::new(),
             track_kinds: BTreeMap::new(),
             pages: crate::ui::layout::PAGES.iter().map(|p| p.to_string()).collect(),
+            hidden_pages: default_hidden_pages(),
             page_layouts: BTreeMap::new(),
             panels_locked: false,
             page_defaults: BTreeMap::new(),
@@ -1246,6 +1300,7 @@ impl Default for Settings {
             shuttle_buttons: crate::engine::shuttle::default_buttons(),
             stream_urls: Vec::new(),
             processing_mode: ProcessingMode::Fast8, // ws:parity-color-pipeline
+            keep_controls: false,                   // usability
         }
     }
 }
@@ -1319,7 +1374,7 @@ impl Settings {
         if let Some(d) = TEST_DIR.lock().unwrap_or_else(|e| e.into_inner()).clone() {
             return d;
         }
-        let base = std::env::var_os("APPDATA").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("."));
+        let base = std::env::var_os("APPDATA").map(PathBuf::from).or_else(|| os_library("Application Support")).unwrap_or_else(|| PathBuf::from("."));
         base.join(APP_DIR)
     }
     /// A dev build's first launch: copy the release's settings.json over once, so it starts set up like
@@ -1329,7 +1384,7 @@ impl Settings {
             return;
         }
         let dev = Self::path();
-        let Some(base) = std::env::var_os("APPDATA").map(PathBuf::from) else { return };
+        let Some(base) = std::env::var_os("APPDATA").map(PathBuf::from).or_else(|| os_library("Application Support")) else { return };
         let release = base.join("SimpleEditor").join("settings.json");
         if !dev.exists() && release.is_file() {
             let _ = std::fs::create_dir_all(Self::dir());
@@ -1344,7 +1399,7 @@ impl Settings {
     }
     /// %LOCALAPPDATA%\SimpleEditor\cache
     pub fn default_cache_dir() -> PathBuf {
-        let base = std::env::var_os("LOCALAPPDATA").map(PathBuf::from).unwrap_or_else(Self::dir);
+        let base = std::env::var_os("LOCALAPPDATA").map(PathBuf::from).or_else(|| os_library("Caches")).unwrap_or_else(Self::dir);
         base.join(APP_DIR).join("cache")
     }
     /// Point `cache_dir()` at `folder` ("" = the default) from now on, for this whole process.
@@ -1356,7 +1411,8 @@ impl Settings {
     /// %LOCALAPPDATA%\SimpleEditor\autosave (rolling per-project backups; see `ui::app::autosave`).
     /// Deliberately under %LOCALAPPDATA%, not the roaming %APPDATA% `dir()` - these can be multi-MB.
     pub fn autosave_dir() -> PathBuf {
-        let base = std::env::var_os("LOCALAPPDATA").map(PathBuf::from).unwrap_or_else(Self::dir);
+        // (macOS may empty ~/Library/Caches: backups never go there)
+        let base = std::env::var_os("LOCALAPPDATA").map(PathBuf::from).or_else(|| os_library("Application Support")).unwrap_or_else(Self::dir);
         base.join(APP_DIR).join("autosave")
     }
     pub fn path() -> PathBuf {
@@ -1383,12 +1439,35 @@ impl Settings {
             Ok(mut s) => {
                 s.rename_cut_page();
                 s.migrate_export_defaults();
+                if !s.aero_migrated {
+                    s.ui_look = look_now(&s.ui_look, false).into();
+                    s.aero_migrated = true;
+                    s.rename_panes();
+                    s.color_strip();
+                }
                 (s, None)
             }
             Err(e) => {
                 let bad = path.with_extension("json.bad");
                 let _ = std::fs::rename(path, &bad);
                 (Self::default(), Some(e.to_string()))
+            }
+        }
+    }
+    /// ws:simplicity (change 35) gave some panes plain names; an icon the user picked for one is kept under its name.
+    fn rename_panes(&mut self) {
+        for (old, new) in [("Platform Emulator", "Device Preview"), ("Rendering", "Export Progress"), ("Project Context", "Project Notes"), ("Find a Reference", "References")] {
+            if let Some(icon) = self.icon_overrides.remove(&format!("pane.{old}")) {
+                self.icon_overrides.entry(format!("pane.{new}")).or_insert(icon);
+            }
+        }
+    }
+    /// ws:simplicity (change 42): the Color page as it was last left, if nobody rearranged its bottom row.
+    fn color_strip(&mut self) {
+        let now = (self.page == "Color").then_some(&mut self.layout);
+        for json in now.into_iter().chain(self.page_layouts.get_mut("Color")) {
+            if let Some(new) = crate::ui::layout::Layout::color_strip(json) {
+                *json = new;
             }
         }
     }
@@ -1498,6 +1577,22 @@ impl Settings {
 /// so it never reads or writes the real profile.
 #[cfg(test)]
 pub static TEST_DIR: std::sync::Mutex<Option<PathBuf>> = std::sync::Mutex::new(None);
+
+/// The look a settings file means: "cozy" from before Aero was there (`migrated` not set) is Aero now, once. The
+/// player reads the file by itself, maybe before the editor has saved it.
+pub fn look_now(look: &str, migrated: bool) -> &str {
+    if !migrated && matches!(look, "" | "cozy") {
+        "aero"
+    } else {
+        look
+    }
+}
+
+/// The pages a first start keeps off the page bar: four pages, each one clear task (Edit, Color, Audio,
+/// Export). See `Settings::hidden_pages`.
+fn default_hidden_pages() -> Vec<String> {
+    ["Media", "Plan", "Animate"].iter().map(|p| p.to_string()).collect()
+}
 
 #[cfg(test)]
 mod tests {
@@ -1646,7 +1741,8 @@ mod tests {
     #[test]
     fn look_and_background_round_trip() {
         let old: Settings = serde_json::from_str("{}").unwrap();
-        assert_eq!(old.ui_look, "cozy");
+        assert_eq!(old.ui_look, "aero");
+        assert!(!old.aero_migrated, "an old file is offered Aero once on load");
         assert!(old.bg_image.is_empty());
         assert_eq!(old.panel_opacity, 255);
         let mut s = Settings::default();
@@ -1662,11 +1758,40 @@ mod tests {
         );
     }
 
+    /// The settings of a build before Aero, on any system: they open in Aero once, and Cozy picked after that stays.
+    #[test]
+    fn an_older_files_look_moves_to_aero_once() {
+        let path = std::env::temp_dir().join(format!("se-aero-{}.json", std::process::id()));
+        let mut old = serde_json::to_value(Settings::default()).unwrap();
+        let o = old.as_object_mut().unwrap();
+        for k in ["aero_migrated", "hidden_pages", "timeline_wheel_zoom", "status_bar", "radial_menu"] {
+            assert!(o.remove(k).is_some(), "{k}");
+        }
+        o.insert("ui_look".into(), "cozy".into());
+        o.insert("theme".into(), "dark".into());
+        o.insert("icon_overrides".into(), serde_json::json!({"pane.Rendering": "star"}));
+        let load = |v: &serde_json::Value| {
+            std::fs::write(&path, v.to_string()).unwrap();
+            Settings::load_from(&path).0
+        };
+        let mut s = load(&old);
+        assert_eq!((s.ui_look.as_str(), s.aero_migrated), ("aero", true));
+        assert_eq!(s.hidden_pages, ["Media", "Plan", "Animate"]);
+        assert!(s.timeline_wheel_zoom && s.status_bar && s.radial_menu);
+        assert_eq!(s.icon_overrides.get("pane.Export Progress").map(String::as_str), Some("star"));
+        s.ui_look = "cozy".into();
+        assert_eq!(load(&serde_json::to_value(&s).unwrap()).ui_look, "cozy");
+        old["ui_look"] = "sharp".into();
+        assert_eq!(load(&old).ui_look, "sharp", "a look somebody chose stays");
+        let _ = std::fs::remove_file(&path);
+        assert_eq!((look_now("cozy", false), look_now("cozy", true), look_now("", false)), ("aero", "cozy", "aero"));
+    }
+
     #[test]
     fn window_rect_and_version_round_trip() {
         let old: Settings = serde_json::from_str("{}").unwrap();
         assert_eq!(old.window_rect, None, "no persistence feature yet = never moved");
-        assert!(old.last_seen_version.is_empty(), "empty = always show What's New once on first launch");
+        assert!(old.last_seen_version.is_empty(), "empty = nothing seen yet");
         let mut s = Settings::default();
         s.window_rect = Some([10, 20, 1400, 860]);
         s.last_seen_version = "0.2.0".into();

@@ -128,6 +128,13 @@ pub fn start_failed(err: &str) {
     if crate::winpos::quiet() {
         return; // automation: the exit code and stderr say it
     }
+    if compat() && cfg!(target_os = "macos") {
+        // the driver is part of macOS, and no software OpenGL can be dropped in
+        return message(&format!(
+            "Simple Editor couldn't start its graphics, even in compatibility mode.\n\n\
+             Install any macOS update that is waiting, restart the Mac and try again.\n\n({err})"
+        ));
+    }
     if compat() {
         let dirs = software_gl_dirs();
         let folder = dirs.last().map(|d| d.display().to_string()).unwrap_or_default();
@@ -165,15 +172,41 @@ fn message(text: &str) {
     }
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "macos")]
 fn ask_yes_no(text: &str) -> bool {
-    eprintln!("{text}");
-    false
+    alert(text, "Yes", Some("No"))
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "macos")]
 fn message(text: &str) {
-    eprintln!("{text}");
+    alert(text, "OK", None);
+}
+
+/// A plain dialog drawn by the system, not by this process: it needs no `NSApplication`, which may not exist
+/// yet, or be what failed. True = the first button.
+#[cfg(target_os = "macos")]
+fn alert(text: &str, yes: &str, no: Option<&str>) -> bool {
+    use objc2_core_foundation::{kCFUserNotificationStopAlertLevel, CFString, CFUserNotification};
+    let (title, text, yes) = (CFString::from_str("Simple Editor"), CFString::from_str(text), CFString::from_str(yes));
+    let no = no.map(CFString::from_str);
+    let mut answer = 0;
+    // SAFETY: live strings, a valid out pointer; the icon, sound and localization may be left out.
+    let r = unsafe {
+        CFUserNotification::display_alert(
+            0.0, // no timeout
+            kCFUserNotificationStopAlertLevel,
+            None,
+            None,
+            None,
+            Some(&title),
+            Some(&text),
+            Some(&yes),
+            no.as_deref(),
+            None,
+            &mut answer,
+        )
+    };
+    r == 0 && answer & 3 == 0 // the low two bits say which button, 0 = the default one
 }
 
 #[cfg(test)]

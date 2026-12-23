@@ -103,7 +103,7 @@ impl Project {
                 p.fps = snap_fps(asset.fps);
             }
         }
-        p.name = Path::new(&asset.path)
+        p.name = crate::paths::of(&asset.path)
             .file_stem()
             .map(|s| s.to_string_lossy().into_owned())
             .unwrap_or_else(|| "Untitled".into());
@@ -128,7 +128,7 @@ impl Project {
         self.assets.iter_mut().find(|a| a.id == id)
     }
     pub fn asset_by_path(&self, path: &str) -> Option<&Asset> {
-        self.assets.iter().find(|a| a.path.eq_ignore_ascii_case(path))
+        self.assets.iter().find(|a| crate::paths::same(&a.path, path))
     }
     // ---- ws:source-monitor ----
     /// Resolve an asset for the Source monitor / Match Frame: prefers an exact `id` when the caller
@@ -323,9 +323,9 @@ impl Project {
     /// the parent - a missing file can't be canonicalized, and an offline asset must still be
     /// reported honestly.
     pub fn path_is_under(path: &Path, dir: &Path) -> bool {
-        let norm = |p: &Path| p.to_string_lossy().replace('\\', "/").trim_end_matches('/').to_ascii_lowercase();
-        match path.parent() {
-            Some(parent) => norm(parent) == norm(dir),
+        let norm = |p: &str| crate::paths::key(p.replace('\\', "/").trim_end_matches('/'));
+        match crate::paths::parent(&path.to_string_lossy()) {
+            Some(parent) => norm(&parent) == norm(&dir.to_string_lossy()),
             None => false,
         }
     }

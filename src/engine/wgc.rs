@@ -154,6 +154,12 @@ fn run(
     use windows::Win32::System::WinRT::{RoInitialize, RO_INIT_MULTITHREADED};
 
     unsafe {
+        // COM unloads the capture DLL when the last multithreaded thread ends, and the windows crate keeps its class
+        // factory for good: the next recording then called into unloaded memory (a crash). One hold, never let go.
+        static MTA: std::sync::Once = std::sync::Once::new();
+        MTA.call_once(|| {
+            let _ = windows::Win32::System::Com::CoIncrementMTAUsage();
+        });
         let _ = RoInitialize(RO_INIT_MULTITHREADED);
         let mut device = None;
         let mut ctx = None;
@@ -189,6 +195,7 @@ fn run(
         let _ = session.SetIsCursorCaptureEnabled(cursor);
         // the yellow border is only a hint for the user; Windows 11 lets an unpackaged app drop it
         let _ = session.SetIsBorderRequired(false);
+        let _open = Capturing(&session, &pool);
         session.StartCapture().map_err(err("Graphics Capture"))?;
 
         // the picture: the whole window / monitor, or the crop of a monitor
@@ -340,11 +347,21 @@ fn run(
                 next = now; // fell behind: don't burst to catch up
             }
         }
-        let _ = session.Close();
-        let _ = pool.Close();
+        drop(_open);
         encoder.lock().unwrap_or_else(|p| p.into_inner()).take(); // EOF: ffmpeg finishes the file
     }
     Ok(())
+}
+
+/// A started capture, closed however `run` ends: Windows goes on delivering frames to one that is only released (the
+/// steps after `StartCapture` can fail - a PC without a video processor - and the recording then goes on with gdigrab).
+struct Capturing<'a>(&'a windows::Graphics::Capture::GraphicsCaptureSession, &'a windows::Graphics::Capture::Direct3D11CaptureFramePool);
+
+impl Drop for Capturing<'_> {
+    fn drop(&mut self) {
+        let _ = self.0.Close();
+        let _ = self.1.Close();
+    }
 }
 
 type TexFn<'a> = dyn Fn(

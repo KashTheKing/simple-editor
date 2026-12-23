@@ -10,6 +10,8 @@ pub mod beat_aligner; // ws:beat-aligner
 pub mod bgremove_ui; // ws:addon-bg-removal
 pub mod music_ui; // ws:music-burn
 pub mod capture_ui;
+#[cfg(target_os = "macos")]
+pub mod capture_access; // what macOS lets the recorder use
 pub mod voiceover_ui; // ws:panels-multiscreen
 pub mod speech_ui; // ws:addon-voice
 pub mod screens; // ws:panels-multiscreen
@@ -47,6 +49,7 @@ pub mod inspector_audio;
 pub mod inspector_footage; // ws:mixed-footage
 pub mod denoise_ui; // ws:addon-deepfilternet: Clean Audio row + A / B
 pub mod inspector_text;
+mod inspector_timing; // Start, End, Duration, Source In and Track as typed values
 pub mod layout;
 pub mod library;
 pub mod markdown;
@@ -87,7 +90,7 @@ pub mod transitions_ui;
 pub mod jobs_ui;
 // ---- ws:pro-schema ----
 pub mod assistant_ui;
-pub mod styles_ui; // feat/styles-context: Editing Styles tab, Learn a style, Project Context pane
+pub mod styles_ui; // feat/styles-context: Editing Styles tab, Learn a style, Project Notes pane
 // ---- ws:assistant-pane ----
 pub mod assistant_data;
 // ---- ws:html-layer ----
@@ -96,6 +99,9 @@ pub mod script_intel;
 pub mod html_ui;
 // ---- ws:thread-viewers ----
 pub mod template_ui; // ws:animator-templates
+pub mod status_bar; // ws:simplicity: the bottom status line
+pub mod color_icons; // ws:simplicity: full-colour file icons
+pub mod radial; // ws:simplicity: hold Alt for the radial menu
 pub mod list_rows; // the shared table rows (thread viewers and the browser layer's tab rows)
 pub mod thread_ui;
 pub mod timecode_links; // ws:zones-markers: timecodes in text as playhead links
@@ -111,8 +117,330 @@ use crate::theme::Palette;
 use eframe::egui::{self, DragValue, Response};
 
 /// True on the first frame of an edit gesture (drag start, or a non-drag change such as typing/clicking).
+/// Typing in a number box is one gesture per visit to the box, however many keys it takes. Call it every
+/// frame, not only when `r` changed: that is how it sees the visit end.
 pub(crate) fn edit_start(r: &Response) -> bool {
-    r.drag_started() || (r.changed() && !r.dragged())
+    let ctx = &r.ctx;
+    // (the focused text box, what it changed) of the visit under way. The box, not `r`: a Slider's number box
+    // is a widget of its own.
+    let key = egui::Id::new(("edit-visit", ctx.viewport_id()));
+    let visit = ctx.data(|d| d.get_temp::<(egui::Id, egui::Id)>(key));
+    let visit = visit.filter(|v| {
+        let on = ctx.memory(|m| m.had_focus_last_frame(v.0));
+        if !on {
+            ctx.data_mut(|d| d.remove::<(egui::Id, egui::Id)>(key));
+        }
+        on
+    });
+    if r.drag_started() || !r.changed() || r.dragged() {
+        return r.drag_started();
+    }
+    // the box typed in, also in the frame Enter took its focus. With the pointer down the change is a drag's.
+    let typed = !ctx.input(|i| i.pointer.any_down() || i.pointer.any_released());
+    let focused = ctx.memory(|m| m.focused()).filter(|id| is_text_box(ctx, *id));
+    let Some(field) = focused.or(visit.map(|v| v.0)).filter(|_| typed) else { return true };
+    if visit == Some((field, r.id)) {
+        return false;
+    }
+    ctx.data_mut(|d| d.insert_temp(key, (field, r.id)));
+    true
+}
+
+fn is_text_box(ctx: &egui::Context, id: egui::Id) -> bool {
+    egui::TextEdit::load_state(ctx, id).is_some()
+}
+
+/// Who has the keyboard: THE question every shortcut asks (`keeps`), not egui's `wants_keyboard_input` (any focus
+/// at all).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Keyboard {
+    /// Nothing is focused.
+    Free,
+    /// A plain button (a click, no drag, no text) that Tab got to.
+    Button,
+    /// A widget that reads keys itself: a slider or anything else that drags, or one that said so (`owns_keys`).
+    Own,
+    /// A text box, a number, the key capture of Settings ▸ Hotkeys, a widget not drawn yet.
+    Text,
+}
+
+impl Keyboard {
+    /// The focused widget keeps this chord, so it is no shortcut now. A button keeps Space and Enter (they press
+    /// it) and the bare arrows (they walk on); a widget with keys of its own every chord without Ctrl; a text box all.
+    pub fn keeps(self, ks: &egui::KeyboardShortcut) -> bool {
+        use egui::Key::{ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Enter, Space};
+        match self {
+            Self::Free => false,
+            Self::Button => {
+                ks.modifiers.is_none() && matches!(ks.logical_key, Space | Enter | ArrowUp | ArrowDown | ArrowLeft | ArrowRight)
+            }
+            Self::Own => !(ks.modifiers.ctrl || ks.modifiers.command),
+            Self::Text => true,
+        }
+    }
+}
+
+pub(crate) fn keyboard(ctx: &egui::Context) -> Keyboard {
+    let Some(id) = ctx.memory(|m| m.focused()) else { return Keyboard::Free };
+    if is_text_box(ctx, id) {
+        return Keyboard::Text;
+    }
+    if ctx.data(|d| d.get_temp(egui::Id::new(OWNS_KEYS))) == Some(id) {
+        return Keyboard::Own;
+    }
+    match ctx.read_response(id).map(|r| r.sense) {
+        // (only a widget that asked for the focus itself gets here: a label waiting for a key to bind)
+        Some(s) if !s.is_focusable() => Keyboard::Text,
+        Some(s) if s.senses_drag() => Keyboard::Own,
+        Some(s) if s.senses_click() => Keyboard::Button,
+        _ => Keyboard::Text,
+    }
+}
+
+const OWNS_KEYS: &str = "owns-keys";
+
+/// For a widget egui sees as a button that reads keys while it has the focus: call it each frame, after it may have
+/// asked for the focus. The shortcuts are polled before the panes draw and leave its keys alone (`Keyboard::Own`).
+pub(crate) fn owns_keys(r: &Response) {
+    if r.ctx.memory(|m| m.has_focus(r.id)) {
+        r.ctx.data_mut(|d| d.insert_temp(egui::Id::new(OWNS_KEYS), r.id));
+    }
+}
+
+/// `Keyboard::Button`: Space, Enter and the arrows are the focused widget's, other keys are free.
+pub(crate) fn button_focused(ctx: &egui::Context) -> bool {
+    keyboard(ctx) == Keyboard::Button
+}
+
+/// The focused widget takes bare keys: something is focused and it is not a plain button. For a chord ask
+/// `keyboard(ctx).keeps(..)`: Ctrl+S works from a slider, not from a text box.
+pub(crate) fn typing(ctx: &egui::Context) -> bool {
+    matches!(keyboard(ctx), Keyboard::Own | Keyboard::Text)
+}
+
+/// Draws a text box so that its selected text can be read (`theme::selected_text`); `on` while it has the keyboard.
+pub(crate) fn readable_selection<R>(ui: &mut egui::Ui, on: bool, draw: impl FnOnce(&mut egui::Ui) -> R) -> R {
+    if !on {
+        return draw(ui);
+    }
+    let was = ui.visuals().selection.stroke.color;
+    ui.visuals_mut().selection.stroke.color = crate::theme::selected_text(ui.visuals());
+    let r = draw(ui);
+    ui.visuals_mut().selection.stroke.color = was;
+    r
+}
+
+/// THE number box: a DragValue over `v` whose typed text lands once, on Enter, Tab or a press elsewhere. Esc
+/// keeps the old value, a visit without typing changes nothing (not even by rounding), drags stay live, and
+/// `changed()` is true only when the value is new. `dv` sets it up: `num(ui, &mut v, |v| DragValue::new(v))`.
+pub(crate) fn num<N: egui::emath::Numeric>(
+    ui: &mut egui::Ui,
+    v: &mut N,
+    dv: impl FnOnce(&mut N) -> DragValue<'_>,
+) -> Response {
+    let before = *v;
+    // A press elsewhere commits now, not on its release as egui does: that click may pick another clip, and
+    // this box is then that clip's. The window closing commits too (`commit_typed`).
+    let id = ui.next_auto_id();
+    let elsewhere = ui.input(|i| i.pointer.any_pressed())
+        && ui.ctx().read_response(id).is_some_and(|r| !r.contains_pointer());
+    if ui.memory(|m| m.has_focus(id)) && (elsewhere || ui.data(|d| d.get_temp(COMMIT.into()).unwrap_or(false))) {
+        ui.memory_mut(|m| m.surrender_focus(id));
+    }
+    let open = ui.memory(|m| m.has_focus(id));
+    let mut r = readable_selection(ui, open, |ui| ui.add(dv(v).update_while_editing(false)));
+    // (asked of the memory: `Response::has_focus` is false while the window itself is not the active one)
+    let focused = ui.memory(|m| m.has_focus(r.id));
+    if !focused && !r.lost_focus() {
+        return r;
+    }
+    // egui reports each keystroke as a change, and writes the shown (rounded) text back on leaving
+    let key = r.id.with("typed");
+    let typed = (!r.gained_focus() && ui.data(|d| d.get_temp(key)).unwrap_or(false))
+        || (r.changed() && *v == before)
+        || ui.input(|i| i.events.iter().any(edits_text));
+    ui.data_mut(|d| d.insert_temp(TYPED.into(), focused && typed));
+    if focused {
+        ui.data_mut(|d| d.insert_temp(key, typed));
+    } else {
+        ui.data_mut(|d| d.remove::<bool>(key));
+        if !typed {
+            *v = before;
+        }
+    }
+    if *v == before {
+        r.flags.remove(egui::response::Flags::CHANGED);
+    }
+    r
+}
+
+/// `num`: some window's box holds text not entered yet / every box commits when it is drawn next.
+const TYPED: &str = "num-typed";
+const COMMIT: &str = "num-commit";
+
+/// The app is about to close: a number that is typed but not entered lands when its box is drawn in this frame, in
+/// whichever window it is, and so does a text box in this one. False when there is none. `commit_typed_done` ends it.
+pub(crate) fn commit_typed(ctx: &egui::Context) -> bool {
+    let text = ctx.memory(|m| m.focused()).filter(|id| is_text_box(ctx, *id));
+    if let Some(id) = text {
+        ctx.memory_mut(|m| m.surrender_focus(id));
+    }
+    ctx.data_mut(|d| {
+        let typed = d.remove_temp::<bool>(TYPED.into()).unwrap_or(false);
+        d.insert_temp(COMMIT.into(), typed);
+        typed || text.is_some()
+    })
+}
+
+pub(crate) fn commit_typed_done(ctx: &egui::Context) {
+    ctx.data_mut(|d| d.remove::<bool>(COMMIT.into()));
+}
+
+/// A comma typed or pasted into a number box is a decimal point: many regions write 1,5, and their keypad types it.
+/// Slider boxes too, in every window. Once per context.
+pub(crate) fn number_text(ctx: &egui::Context) {
+    struct Comma;
+    impl egui::Plugin for Comma {
+        fn debug_name(&self) -> &'static str {
+            "decimal_comma"
+        }
+        fn on_begin_pass(&mut self, ctx: &egui::Context) {
+            let Some(id) = ctx.memory(|m| m.focused()) else { return };
+            // (what a DragValue is being typed keeps its text under its own id)
+            if ctx.data(|d| d.get_temp::<String>(id)).is_none() {
+                return;
+            }
+            ctx.input_mut(|i| {
+                for e in &mut i.events {
+                    if let egui::Event::Text(s) | egui::Event::Paste(s) = e {
+                        *s = decimal_point(s);
+                    }
+                }
+            });
+        }
+    }
+    ctx.add_plugin(Comma);
+}
+
+/// `s` with its decimal comma as a point. One that has a point already keeps its commas (and is then no number).
+pub(crate) fn decimal_point(s: &str) -> String {
+    if s.contains('.') { s.to_string() } else { s.replacen(',', ".", 1) }
+}
+
+/// An input event that changes a number box: its text, or its value by Up / Down.
+fn edits_text(e: &egui::Event) -> bool {
+    use egui::{Event, Key};
+    match e {
+        Event::Text(_) | Event::Paste(_) | Event::Cut | Event::Ime(_) => true,
+        Event::Key { key, pressed: true, .. } => {
+            matches!(key, Key::Backspace | Key::Delete | Key::ArrowUp | Key::ArrowDown)
+        }
+        _ => false,
+    }
+}
+
+/// The forms a typed time takes (`parse_timecode`), for tooltips.
+pub(crate) const TIME_FORMS: &str = "hh:mm:ss:ff, mm:ss, +N / -N frames, +1.5s / -2s";
+
+/// THE time field: seconds shown as a timecode in a 92 pt `num`, typed in any of `TIME_FORMS` (relative ones
+/// from the value it holds); text that is no time changes nothing. Drags step by frames.
+pub(crate) fn time_field(ui: &mut egui::Ui, t: &mut f64, fps: f64, range: std::ops::RangeInclusive<f64>) -> Response {
+    let (cur, fps) = (*t, fps.max(1.0));
+    let r = ui
+        .scope(|ui| {
+            let w = shown_width(ui);
+            ui.spacing_mut().interact_size.x = w.min(92.0);
+            if w < 92.0 {
+                ui.spacing_mut().button_padding.x = 2.0; // a narrow pane: the digits before the space around them
+            }
+            num(ui, t, |t| {
+                DragValue::new(t)
+                    .range(range.clone())
+                    .clamp_existing_to_range(false)
+                    .speed(1.0 / fps)
+                    .custom_formatter(move |t, _| timecode(t, fps))
+                    .custom_parser(move |s| parse_timecode(s, fps, cur))
+            })
+        })
+        .inner;
+    if r.changed() && r.dragged() {
+        *t = ((*t * fps).round() / fps).clamp(*range.start(), *range.end());
+    }
+    r.on_hover_text(format!("Type a time: {TIME_FORMS}"))
+}
+
+thread_local! {
+    /// `Settings.keep_controls`. Per thread like `KEY_SEEK`: the UI has one, and tests get one each.
+    static ALWAYS_SHOW: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// THE "always show" rule (`Settings.keep_controls`): what else appears on hover stays up, and icon buttons show
+/// their names. UI thread only.
+pub(crate) fn always_show() -> bool {
+    ALWAYS_SHOW.with(|a| a.get())
+}
+
+/// Sets `always_show`, at start and whenever `Settings.keep_controls` changes.
+pub(crate) fn set_always_show(on: bool) {
+    ALWAYS_SHOW.with(|a| a.set(on));
+}
+
+thread_local! {
+    /// Frames the request of `focus_new_text` still stands for.
+    static NEW_TEXT: std::cell::Cell<u8> = const { std::cell::Cell::new(0) };
+}
+
+/// A title was just added: the Inspector's Text box takes the keyboard when it draws it (`take_focus_new_text`).
+pub(crate) fn focus_new_text() {
+    NEW_TEXT.with(|n| n.set(3));
+}
+
+/// True once after `focus_new_text`: focus the Text box and select its text.
+pub(crate) fn take_focus_new_text() -> bool {
+    NEW_TEXT.with(|n| n.take()) > 0
+}
+
+/// Once per frame, before the panes: a request nobody took in two frames is dropped, so it never takes the
+/// keyboard later.
+pub(crate) fn age_focus_new_text() {
+    NEW_TEXT.with(|n| n.set(n.get().saturating_sub(1)));
+}
+
+const CLOSE_FRONT: &str = "close-front-window";
+
+/// ⌘W with a window of ours over the panes: it closes as on Esc, even while its text box is in use. Called before the
+/// panes and windows draw. False when there is no window (`other`: one that is not an ordinary window is open).
+#[cfg(target_os = "macos")]
+pub(crate) fn close_front_window(ctx: &egui::Context, other: bool) -> bool {
+    let window = |l: &egui::LayerId| l.order == egui::Order::Middle && l.id != egui::Id::new("home_screen");
+    let up = other || ctx.memory(|m| m.top_modal_layer().is_some() || m.areas().visible_layer_ids().iter().any(window));
+    if up {
+        let (key, modifiers) = (egui::Key::Escape, egui::Modifiers::NONE);
+        ctx.input_mut(|i| i.events.push(egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers }));
+        let pass = ctx.cumulative_pass_nr();
+        ctx.data_mut(|d| d.insert_temp(CLOSE_FRONT.into(), pass));
+    }
+    up
+}
+
+/// Esc closes a window: call it every frame `open` is true. It leaves the key to a text box or a popup that is
+/// open, and eats it when it closes.
+pub(crate) fn esc_closes(ctx: &egui::Context, open: &mut bool) {
+    if !*open {
+        return;
+    }
+    // egui drops the focus before anything is drawn, and a popup may have closed itself already: so the
+    // last frame's state counts too. (pass, last frame's, this frame's), shared by every window.
+    let key = egui::Id::new(("esc-closes", ctx.viewport_id()));
+    let pass = ctx.cumulative_pass_nr();
+    let forced = ctx.data(|d| d.get_temp(CLOSE_FRONT.into())) == Some(pass);
+    let now = typing(ctx) || egui::Popup::is_any_open(ctx);
+    let (p, last, cur) = ctx.data(|d| d.get_temp::<(u64, bool, bool)>(key)).unwrap_or_default();
+    let last = if p == pass { last } else { cur && p + 1 == pass };
+    ctx.data_mut(|d| d.insert_temp(key, (pass, last, now)));
+    if (forced || !last && !now) && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
+        *open = false;
+    }
 }
 
 /// Accumulates widget responses over one frame: `start` → push undo once, `changed` → write back.
@@ -201,7 +529,7 @@ pub(crate) fn key_buttons(
     let spacing = ui.spacing().item_spacing.x;
     ui.spacing_mut().item_spacing.x = 0.0;
     let step = |ui: &mut egui::Ui, a: &Animated, next: bool| {
-        let (rect, r) = ui.allocate_exact_size(egui::vec2(16.0, 18.0), egui::Sense::click());
+        let (rect, r) = ui.allocate_exact_size(egui::vec2(16.0, 18.0), egui::Sense::CLICK);
         let has = if next { a.keys.iter().any(|k| k.t > lt + 1e-4) } else { a.keys.iter().any(|k| k.t < lt - 1e-4) };
         let col = if has && r.hovered() {
             palette.text
@@ -218,9 +546,17 @@ pub(crate) fn key_buttons(
         }
         r
     };
-    let _prev = step(ui, a, false);
+    // (a pane with no room for the four: the key alone, whole; its right-click menu and J / K go from key to key)
+    let all = shown_width(ui) >= KEYS_W;
+    if all {
+        step(ui, a, false);
+    }
     let (rect, _) = ui.allocate_exact_size(egui::vec2(18.0, 18.0), egui::Sense::hover());
     let r = key_button_at(ui, rect, a, lt, palette, g, label, paths);
+    if !all {
+        ui.spacing_mut().item_spacing.x = spacing;
+        return r;
+    }
     let _next = step(ui, a, true);
     // the reset arrow: only on a keyed property
     let (rr, _) = ui.allocate_exact_size(egui::vec2(14.0, 18.0), egui::Sense::hover());
@@ -231,18 +567,35 @@ pub(crate) fn key_buttons(
 
 /// The name column of an Inspector row: one fixed width everywhere, so every value box and ◀ ◆ ▶ after it
 /// starts at the same x; a long name ends in "…" (the whole name on hover). Clickable (a double-click on a
-/// keyframable property's name keys it).
+/// keyframable property's name keys it), but no stop of the Tab key: like the key buttons, so Tab goes from value
+/// to value (`Sense::CLICK`; the value's right-click menu has the keys).
 pub(crate) const PROP_LABEL_W: f32 = 92.0;
 /// The value column of an Inspector row: one width, so a longer number moves nothing.
 pub(crate) const PROP_VAL_W: f32 = 72.0;
 
+/// What `key_buttons` takes: ◀ ◆ ▶ reset.
+const KEYS_W: f32 = 16.0 + 18.0 + 16.0 + 14.0;
+
+/// The room to the pane's edge: the same for each row, where `available_width` grows after one that ran past it.
+fn shown_width(ui: &egui::Ui) -> f32 {
+    ui.clip_rect().right() - ui.cursor().left()
+}
+
+/// The name column's width here: a pane too narrow for name, value and keys gives up some of it first, down to
+/// where "Crop Bottom" is still whole - or only "Position X", where a timecode would not fit beside it.
+pub(crate) fn prop_label_w(ui: &egui::Ui) -> f32 {
+    const LINK_W: f32 = 24.0; // the chain between Position X / Y, Scale X / Y
+    let rest = PROP_VAL_W + KEYS_W + LINK_W + 2.0 * ui.spacing().item_spacing.x;
+    (ui.available_width() - rest).clamp(if shown_width(ui) < 190.0 { 72.0 } else { 80.0 }, PROP_LABEL_W)
+}
+
 pub(crate) fn prop_label(ui: &mut egui::Ui, text: &str) -> Response {
-    let h = ui.spacing().interact_size.y;
-    let (rect, r) = ui.allocate_exact_size(egui::vec2(PROP_LABEL_W, h), egui::Sense::click());
+    let (w, h) = (prop_label_w(ui), ui.spacing().interact_size.y);
+    let (rect, r) = ui.allocate_exact_size(egui::vec2(w, h), egui::Sense::CLICK);
     let color = if ui.is_enabled() { ui.visuals().text_color() } else { ui.visuals().weak_text_color() };
     let mut job =
         egui::text::LayoutJob::simple_singleline(text.to_string(), egui::TextStyle::Body.resolve(ui.style()), color);
-    job.wrap = egui::text::TextWrapping::truncate_at_width(PROP_LABEL_W - 4.0);
+    job.wrap = egui::text::TextWrapping::truncate_at_width(w - 4.0);
     let galley = ui.painter().layout_job(job);
     let elided = galley.elided;
     ui.painter().galley(egui::pos2(rect.left(), rect.center().y - galley.size().y / 2.0), galley, color);
@@ -269,7 +622,7 @@ fn val_box<R>(ui: &mut egui::Ui, edit: impl FnOnce(&mut egui::Ui) -> R) -> R {
 }
 
 /// The value and ◀ ◆ ▶ of a keyframable row, left-anchored right after `prop_label`: `edit` draws the value
-/// into the fixed value box (`fill` a DragValue over `a.at(lt)`, write `a.set_at` when it changes) and
+/// into the fixed value box (`fill` a `num` over `a.at(lt)`, write `a.set_at` when it changes) and
 /// returns its response; a right-click on it is the keyframe menu. Returns (value, key).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn prop_value(
@@ -290,7 +643,7 @@ pub(crate) fn prop_value(
 }
 
 /// One keyframable Inspector row: [name] [value] [◀ ◆ ▶ reset], the same everywhere (Transform, Effects,
-/// Text, Shape, Mask, …). A plain DragValue over `a` in its own unit; double-click the name for a key.
+/// Text, Shape, Mask, …). A `num` over `a` in its own unit; double-click the name for a key.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn prop_row(
     ui: &mut egui::Ui,
@@ -311,7 +664,7 @@ pub(crate) fn prop_row(
         }
         prop_value(ui, a, lt, palette, g, label, paths, |ui, a| {
             let mut v = a.at(lt);
-            let r = fill(ui, dv(&mut v).clamp_existing_to_range(false));
+            let r = fill(ui, |ui: &mut egui::Ui| num(ui, &mut v, |v| dv(v).clamp_existing_to_range(false)));
             if r.changed() {
                 a.set_at(lt, v);
             }
@@ -382,7 +735,7 @@ pub(crate) fn key_button_at(
     label: &str,
     paths: &[(Id, String)],
 ) -> Response {
-    let r = ui.interact(rect, ui.id().with(("kf", label)), egui::Sense::click());
+    let r = ui.interact(rect, ui.id().with(("kf", label)), egui::Sense::CLICK);
     let here = a.has_key_at(lt);
     let p = ui.painter();
     if a.link.is_none() {
@@ -413,7 +766,7 @@ pub(crate) fn key_button_at(
 pub(crate) fn key_reset_at(ui: &mut egui::Ui, rr: egui::Rect, a: &mut Animated, lt: f64, palette: &Palette, g: &mut Gesture, label: &str) {
     if a.is_animated() {
         let rs = ui
-            .interact(rr, ui.id().with(("kf-reset", label)), egui::Sense::click())
+            .interact(rr, ui.id().with(("kf-reset", label)), egui::Sense::CLICK)
             .on_hover_text("Reset: clear the keyframes of this property (it keeps the value shown now)");
         let col = if rs.hovered() { palette.text } else { palette.text_dim };
         crate::ui::tools::draw_glyph(ui.painter(), rr.shrink2(egui::vec2(0.0, 2.0)), crate::ui::tools::Glyph::UndoArrow(crate::ui::tools::Dir::Left), col);
@@ -542,12 +895,9 @@ pub(crate) fn key_menu(
     if let AnimLink::Layer { mul, add, .. } = &mut a.link {
         ui.horizontal(|ui| {
             ui.label("×");
-            let r1 = ui.add(egui::DragValue::new(mul).speed(0.01));
+            g.note(&num(ui, mul, |v| DragValue::new(v).speed(0.01)));
             ui.label("+");
-            let r2 = ui.add(egui::DragValue::new(add).speed(0.5));
-            if r1.changed() || r2.changed() {
-                g.click();
-            }
+            g.note(&num(ui, add, |v| DragValue::new(v).speed(0.5)));
         });
     }
     if label == "Rotation" {
@@ -837,10 +1187,15 @@ pub fn format_time(t: f64, fps: f64, f: TimeFormat) -> String {
 // ---- ws:canvas-handles-monitor ----
 /// The transport label's click-to-edit parser (and `playhead.set_timecode`): `hh:mm:ss:ff` /
 /// `hh:mm:ss` / `mm:ss` / a bare number of seconds are absolute; `+N` / `-N` are frames from `cur`,
-/// `+1.5s` / `-2s` seconds from `cur`. `None` for anything else - the edit is dropped, the playhead
+/// `+1.5s` / `-2s` seconds from `cur`. While times show as timecode, whole seconds are the timecode with zero
+/// frames, so `1:00` is what then reads 00:01:00:00, also at 29.97 fps; `1.5` is real time. `None` for anything else - the edit is dropped, the playhead
 /// stays put. Never negative (a relative step past the start clamps to 0).
 pub(crate) fn parse_timecode(s: &str, fps: f64, cur: f64) -> Option<f64> {
-    let s = s.trim();
+    parse_time(s, fps, cur, time_format())
+}
+
+fn parse_time(s: &str, fps: f64, cur: f64, shown: TimeFormat) -> Option<f64> {
+    let s = &decimal_point(s.trim());
     let fps = fps.max(1.0);
     if let Some(rest) = s.strip_prefix('+').or_else(|| s.strip_prefix('-')) {
         let sign = if s.starts_with('-') { -1.0 } else { 1.0 };
@@ -850,14 +1205,16 @@ pub(crate) fn parse_timecode(s: &str, fps: f64, cur: f64) -> Option<f64> {
         };
         return Some((cur + sign * secs).max(0.0)).filter(|t| t.is_finite());
     }
+    // (what `format_time` counts: 30 frames to the second at 29.97, which is not quite real time)
+    let sec = if shown == TimeFormat::Smpte && !s.contains('.') { fps.round() / fps } else { 1.0 };
     let n: Vec<f64> = s.split(':').map(|p| p.trim().parse::<f64>().ok()).collect::<Option<_>>()?;
     let t = match n[..] {
         // ws:parity-editing: with Time display = Frames a bare whole number is a frame count
-        [frames] if time_format() == TimeFormat::Frames && !s.contains('.') => frames / fps,
-        [secs] => secs,
-        [m, s] => m * 60.0 + s,
-        [h, m, s] => h * 3600.0 + m * 60.0 + s,
-        [h, m, s, f] => h * 3600.0 + m * 60.0 + s + f / fps,
+        [frames] if shown == TimeFormat::Frames && !s.contains('.') => frames / fps,
+        [secs] => secs * sec,
+        [m, s] => (m * 60.0 + s) * sec,
+        [h, m, s] => (h * 3600.0 + m * 60.0 + s) * sec,
+        [h, m, s, f] => ((h * 3600.0 + m * 60.0 + s) * fps.round() + f) / fps,
         _ => return None,
     };
     (t.is_finite() && t >= 0.0).then_some(t)
@@ -908,8 +1265,14 @@ pub fn label_name(idx: u8) -> &'static str {
 
 /// ComboBox over (value, label) pairs writing into a String setting. Returns true if the value changed.
 pub fn combo(ui: &mut egui::Ui, id: &str, value: &mut String, options: &[(&str, &str)], width: Option<f32>) -> bool {
+    combo_hint(ui, id, value, options, width, "")
+}
+
+/// `combo`, with `hint` in the box while nothing is picked.
+pub fn combo_hint(ui: &mut egui::Ui, id: &str, value: &mut String, options: &[(&str, &str)], width: Option<f32>, hint: &str) -> bool {
     let mut changed = false;
     let current = options.iter().find(|(v, _)| *v == value.as_str()).map(|(_, l)| *l).unwrap_or(value.as_str());
+    let current = if current.is_empty() { hint } else { current };
     let mut cb = egui::ComboBox::from_id_salt(id).selected_text(current);
     if let Some(w) = width {
         cb = cb.width(w);
@@ -928,21 +1291,38 @@ pub fn combo(ui: &mut egui::Ui, id: &str, value: &mut String, options: &[(&str, 
 /// x264-style speed presets offered by the settings and export windows.
 pub const ENCODER_PRESETS: [&str; 7] = ["ultrafast", "superfast", "veryfast", "faster", "fast", "medium", "slow"];
 
+/// What the encoder lists call an encoder: ffmpeg's name, and the codec's for a Mac's own.
+pub fn encoder_label(e: &str) -> &str {
+    match e {
+        "h264_videotoolbox" => "H.264 (VideoToolbox)",
+        "hevc_videotoolbox" => "HEVC (VideoToolbox)",
+        "prores_videotoolbox" => "ProRes 422 HQ (VideoToolbox)",
+        e => e,
+    }
+}
+
 /// Encoder names worth offering: the h264 / hevc / vp9 / av1 families (software + nvenc/qsv/amf).
 pub fn encoder_options(encoders: &[String]) -> Vec<&str> {
+    offered_encoders(encoders, crate::engine::encoders::is_broken)
+}
+
+fn offered_encoders(encoders: &[String], broken: impl Fn(&str) -> bool) -> Vec<&str> {
     const KEYS: [&str; 9] = ["264", "265", "hevc", "vp9", "av1", "x264", "x265", "nvenc", "qsv"];
+    // (ProRes: only the one a Mac's own encoder writes)
     // ws:export-encoders: hide hardware encoders the probe found unable to run, and Media Foundation
     // (`*_mf`) - `codec_args` has no confirmed rate-control arguments for it.
-    encoders
+    let mut v: Vec<&str> = encoders
         .iter()
         .map(String::as_str)
-        .filter(|e| KEYS.iter().any(|k| e.contains(k)) || e.contains("amf"))
-        .filter(|e| !e.ends_with("_mf") && !crate::engine::encoders::is_broken(e))
-        .collect()
+        .filter(|e| KEYS.iter().any(|k| e.contains(k)) || e.contains("amf") || *e == "prores_videotoolbox")
+        .filter(|e| !e.ends_with("_mf") && !broken(e))
+        .collect();
+    v.sort_by_key(|e| !e.ends_with("_videotoolbox")); // a Mac's own first (ffmpeg lists them among thirty others)
+    v
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     // ---- ws:forum-ui ----
     #[test]
     fn smooth_toggles_ease_in_out_on_every_key() {
@@ -960,6 +1340,67 @@ mod tests {
     }
 
     use super::*;
+
+    /// A keypad types a comma where the region writes 1,5: number boxes, sliders and times take it.
+    #[test]
+    fn a_decimal_comma_is_a_decimal_point() {
+        assert_eq!(parse_timecode("1,5", 30.0, 0.0), Some(1.5));
+        assert_eq!(parse_timecode("+1,5s", 30.0, 2.0), Some(3.5));
+        assert_eq!(parse_timecode("0:01,5", 30.0, 0.0), Some(1.5));
+        assert_eq!(parse_timecode("1,000.5", 30.0, 0.0), None, "no thousands");
+        assert_eq!(crate::ui::inspector::parse_length("1:30,5"), Some(90.5));
+        for which in 0..3 {
+            for paste in [false, true] {
+                let ctx = egui::Context::default();
+                number_text(&ctx);
+                let mut v = 7.0f64;
+                let mut frame = |events: Vec<egui::Event>| {
+                    let mut id = egui::Id::NULL;
+                    let _ = ctx.run(egui::RawInput { events, ..Default::default() }, |ctx| {
+                        egui::CentralPanel::default().show(ctx, |ui| {
+                            id = match which {
+                                0 => num(ui, &mut v, |v| DragValue::new(v)).id,
+                                1 => ui.add(DragValue::new(&mut v)).id,
+                                _ => time_field(ui, &mut v, 30.0, 0.0..=100.0).id,
+                            };
+                        });
+                    });
+                    (id, v)
+                };
+                let (id, _) = frame(vec![]);
+                ctx.memory_mut(|m| m.request_focus(id));
+                let key = |key, modifiers| egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers };
+                frame(vec![]);
+                frame(vec![key(egui::Key::A, egui::Modifiers::COMMAND)]);
+                if paste {
+                    frame(vec![egui::Event::Paste("1,5".into())]);
+                } else {
+                    for c in ["1", ",", "5"] {
+                        frame(vec![egui::Event::Text(c.into())]);
+                    }
+                }
+                frame(vec![key(egui::Key::Enter, egui::Modifiers::NONE)]);
+                assert_eq!(frame(vec![]).1, 1.5, "box {which}, pasted {paste}");
+            }
+        }
+    }
+
+    /// Ordinary text keeps its commas.
+    #[test]
+    fn a_comma_in_a_text_box_stays_one() {
+        let ctx = egui::Context::default();
+        number_text(&ctx);
+        let mut text = String::new();
+        let mut frame = |events: Vec<egui::Event>| {
+            let _ = ctx.run(egui::RawInput { events, ..Default::default() }, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| ui.text_edit_singleline(&mut text).request_focus());
+            });
+        };
+        frame(vec![]);
+        frame(vec![]);
+        frame(vec![egui::Event::Text("a,b".into())]);
+        assert_eq!(text, "a,b");
+    }
 
     #[test]
     fn time_formats_smpte_clock_and_frames() {
@@ -990,6 +1431,369 @@ mod tests {
         let kept = m.points.clone();
         seed_mask_points(&mut m);
         assert_eq!(m.points, kept, "an existing outline is never overwritten");
+    }
+
+    // ---- usability ----
+    /// `body` over `st` on a bare context, driven with real events, one frame each.
+    pub(crate) struct Bench<T> {
+        pub ctx: egui::Context,
+        time: f64,
+        pub st: T,
+        body: fn(&mut T, &mut egui::Ui),
+        /// What the last frame painted.
+        pub shapes: Vec<egui::epaint::ClippedShape>,
+        height: f32,
+        /// The window is not the active one.
+        pub away: bool,
+    }
+
+    impl<T> Bench<T> {
+        pub fn new(st: T, body: fn(&mut T, &mut egui::Ui)) -> Self {
+            let mut b = Self { ctx: egui::Context::default(), time: 0.0, st, body, shapes: Vec::new(), height: 600.0, away: false };
+            b.ctx.set_fonts(crate::theme::test_fonts());
+            b.frame(vec![]);
+            b
+        }
+        pub fn frame(&mut self, events: Vec<egui::Event>) {
+            self.time += 0.2;
+            let raw = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(800.0, self.height))),
+                time: Some(self.time),
+                events,
+                focused: !self.away,
+                ..Default::default()
+            };
+            let full = self.ctx.run(raw, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| (self.body)(&mut self.st, ui));
+            });
+            self.shapes = full.shapes;
+        }
+        pub fn press(&mut self, pos: egui::Pos2, pressed: bool) {
+            let button = egui::PointerButton::Primary;
+            self.frame(vec![egui::Event::PointerButton { pos, button, pressed, modifiers: Default::default() }]);
+        }
+        pub fn click(&mut self, at: egui::Pos2) {
+            self.frame(vec![egui::Event::PointerMoved(at)]);
+            self.press(at, true);
+            self.press(at, false);
+            self.frame(vec![]);
+        }
+        pub fn text(&mut self, s: &str) {
+            for c in s.chars() {
+                self.frame(vec![egui::Event::Text(c.to_string())]);
+            }
+        }
+        pub fn key(&mut self, key: egui::Key) {
+            let modifiers = egui::Modifiers::NONE;
+            self.frame(vec![egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers }]);
+            self.frame(vec![]);
+        }
+        /// A taller screen (for a form that would scroll).
+        pub fn set_height(&mut self, h: f32) {
+            self.height = h;
+            self.frame(vec![]);
+            self.frame(vec![]);
+        }
+        /// Click the box at `at`, type `s` over what it holds, Enter.
+        pub fn type_into(&mut self, at: egui::Pos2, s: &str) {
+            self.click(at);
+            self.text(s);
+            self.key(egui::Key::Enter);
+        }
+        /// Centre of the last painted text that reads exactly `label`.
+        pub fn text_at(&self, label: &str) -> egui::Pos2 {
+            let at = self.shapes.iter().rev().find_map(|c| match &c.shape {
+                egui::Shape::Text(t) if t.galley.text() == label => Some(t.visual_bounding_rect().center()),
+                _ => None,
+            });
+            at.unwrap_or_else(|| panic!("nothing painted reads '{label}'"))
+        }
+    }
+
+    /// One of each kind of value widget, and what `Gesture` made of them.
+    #[derive(Default)]
+    struct Form {
+        number: f64,
+        slider: f64,
+        tick: bool,
+        at: Vec<egui::Pos2>,
+        ids: Vec<egui::Id>,
+        undos: usize,
+        changes: usize,
+    }
+
+    impl Form {
+        fn note(&mut self, r: &Response, at: egui::Pos2) {
+            let mut g = Gesture::default();
+            g.note(r);
+            self.undos += g.start as usize;
+            self.changes += g.changed as usize;
+            self.at.push(at);
+            self.ids.push(r.id);
+        }
+    }
+
+    /// Typing a number is one undo step per visit, however many keys it takes: in a DragValue and in a
+    /// Slider's own number box. A checkbox and a slider's arrow keys still start one per press.
+    #[test]
+    fn typed_number_is_one_undo() {
+        use egui::Key;
+        let mut b = Bench::new(Form::default(), |f, ui| {
+            (f.at.clear(), f.ids.clear());
+            let r = ui.add(DragValue::new(&mut f.number));
+            f.note(&r, r.rect.center());
+            let r = ui.add(egui::Slider::new(&mut f.slider, 0.0..=500.0));
+            f.note(&r, r.rect.right_center() - egui::vec2(12.0, 0.0));
+            let r = ui.checkbox(&mut f.tick, "on");
+            f.note(&r, r.rect.center());
+        });
+        b.click(b.st.at[0]);
+        b.text("150");
+        b.key(Key::Enter);
+        assert_eq!((b.st.number, b.st.undos), (150.0, 1), "one visit, one step");
+        b.click(b.st.at[0]);
+        b.text("42");
+        b.key(Key::Tab);
+        assert_eq!((b.st.number, b.st.undos), (42.0, 2), "the next visit is the next step");
+        b.key(Key::Escape);
+
+        b.click(b.st.at[1]);
+        b.text("120");
+        b.key(Key::Enter);
+        assert_eq!((b.st.slider, b.st.undos), (120.0, 3), "a slider's number box");
+
+        let id = b.st.ids[1];
+        b.ctx.memory_mut(|m| m.request_focus(id));
+        b.frame(vec![]);
+        b.key(Key::ArrowRight);
+        b.key(Key::ArrowRight);
+        assert_eq!(b.st.undos, 5, "a slider's arrows: one each, as before");
+
+        let id = b.st.ids[2];
+        b.ctx.memory_mut(|m| m.request_focus(id));
+        b.frame(vec![]);
+        b.key(Key::Space);
+        b.key(Key::Space);
+        assert_eq!((b.st.tick, b.st.undos), (false, 7), "Space on a checkbox: one each, as before");
+    }
+
+    fn num_form(rows: usize) -> Bench<Form> {
+        let mut b = Bench::new(Form { number: 12.3456, ..Default::default() }, |f, ui| {
+            (f.at.clear(), f.ids.clear());
+            let r = num(ui, &mut f.number, |v| DragValue::new(v).max_decimals(1));
+            f.note(&r, r.rect.center());
+            let r = num(ui, &mut f.slider, |v| DragValue::new(v));
+            f.note(&r, r.rect.center());
+        });
+        assert_eq!((b.st.at.len(), b.st.changes), (rows, 0));
+        b.click(b.st.at[0]);
+        b
+    }
+
+    /// `num`: nothing happens until the number is entered, and Esc leaves the old one.
+    #[test]
+    fn esc_cancels_a_typed_number() {
+        let mut b = num_form(2);
+        b.text("999");
+        assert_eq!((b.st.number, b.st.changes), (12.3456, 0), "not applied digit by digit");
+        b.key(egui::Key::Escape);
+        assert_eq!((b.st.number, b.st.changes, b.st.undos), (12.3456, 0, 0), "Esc keeps the old value");
+        // looking is not an edit: the box shows 12.3, the value stays 12.3456
+        for leave in [egui::Key::Enter, egui::Key::Tab] {
+            b.click(b.st.at[0]);
+            b.key(leave);
+            b.key(egui::Key::Escape);
+            assert_eq!((b.st.number, b.st.changes), (12.3456, 0), "{leave:?} without typing");
+        }
+    }
+
+    /// `num` commits once, on Enter, on Tab and on the press of a click elsewhere (its release may already
+    /// have picked another clip), and a drag still applies as it goes.
+    #[test]
+    fn typed_number_commits_once() {
+        let mut b = num_form(2);
+        b.text("999");
+        b.key(egui::Key::Enter);
+        assert_eq!((b.st.number, b.st.changes, b.st.undos), (999.0, 1, 1), "Enter");
+        b.click(b.st.at[0]);
+        b.text("7");
+        b.key(egui::Key::Tab);
+        assert_eq!((b.st.number, b.st.changes, b.st.undos), (7.0, 2, 2), "Tab");
+        b.text("8"); // Tab went on to the next box, which has its text selected
+        b.key(egui::Key::Enter);
+        assert_eq!((b.st.number, b.st.slider, b.st.undos), (7.0, 8.0, 3), "the next box");
+        b.click(b.st.at[0]);
+        b.text("5");
+        let away = egui::pos2(600.0, 500.0);
+        b.frame(vec![egui::Event::PointerMoved(away)]);
+        b.press(away, true);
+        assert_eq!((b.st.number, b.st.changes, b.st.undos), (5.0, 4, 4), "a press elsewhere, before its release");
+        b.press(away, false);
+        assert_eq!((b.st.changes, b.st.undos), (4, 4), "and only once");
+        // also while another app is the active one: the keys reach this window all the same
+        b.away = true;
+        b.click(b.st.at[0]);
+        b.text("12");
+        assert_eq!((b.st.number, b.st.changes), (5.0, 4), "still nothing while typing");
+        b.key(egui::Key::Enter);
+        assert_eq!((b.st.number, b.st.changes, b.st.undos), (12.0, 5, 5), "in a window behind");
+        b.away = false;
+        let at = b.st.at[0];
+        b.frame(vec![egui::Event::PointerMoved(at)]);
+        b.press(at, true);
+        for dx in [10.0, 20.0, 30.0] {
+            b.frame(vec![egui::Event::PointerMoved(at + egui::vec2(dx, 0.0))]);
+        }
+        assert!(b.st.number > 25.0 && b.st.changes >= 7, "a drag applies live: {}", b.st.number);
+        b.press(at + egui::vec2(30.0, 0.0), false);
+        assert_eq!(b.st.undos, 6, "one step for the drag");
+    }
+
+    /// Every form of `TIME_FORMS`, typed; junk and Esc leave the time alone.
+    #[test]
+    fn time_field_takes_every_form() {
+        let mut b = Bench::new(Form { number: 2.0, ..Default::default() }, |f, ui| {
+            (f.at.clear(), f.ids.clear());
+            let r = time_field(ui, &mut f.number, 30.0, 0.0..=3600.0);
+            assert!((r.rect.width() - 92.0).abs() < 4.0, "{}", r.rect.width());
+            f.note(&r, r.rect.center());
+        });
+        for (i, (typed, want)) in
+            [("00:00:05:00", 5.0), ("+10", 5.0 + 10.0 / 30.0), ("1:30", 90.0), ("-15", 89.5), ("+1.5s", 91.0), ("9:00:00", 3600.0)]
+                .into_iter()
+                .enumerate()
+        {
+            b.click(b.st.at[0]);
+            b.text(typed);
+            b.key(egui::Key::Enter);
+            assert!((b.st.number - want).abs() < 1e-9, "{typed}: {} is not {want}", b.st.number);
+            assert_eq!((b.st.changes, b.st.undos), (i + 1, i + 1), "{typed}: one change, one step");
+        }
+        for leave in [egui::Key::Enter, egui::Key::Escape] {
+            b.click(b.st.at[0]);
+            b.text("junk");
+            b.key(leave);
+            assert_eq!((b.st.number, b.st.changes), (3600.0, 6), "junk, then {leave:?}");
+        }
+        let at = b.st.at[0];
+        b.frame(vec![egui::Event::PointerMoved(at)]);
+        b.press(at, true);
+        for dx in [10.0, 21.0, 33.0] {
+            b.frame(vec![egui::Event::PointerMoved(at - egui::vec2(dx, 0.0))]);
+            let frames = b.st.number * 30.0;
+            assert!((frames - frames.round()).abs() < 1e-6, "a drag lands on frames: {frames}");
+        }
+        assert!(b.st.number < 3600.0);
+    }
+
+    /// What the timecode shows, typed back, is the same frame: also where a second is not a whole number of
+    /// frames.
+    #[test]
+    fn timecode_round_trips_at_ntsc_rates() {
+        for fps in [24000.0 / 1001.0, 23.976, 30000.0 / 1001.0, 29.97, 60000.0 / 1001.0, 59.94, 25.0, 30.0] {
+            for n in (0..(3600.0 * fps) as u64).step_by(997) {
+                let t = n as f64 / fps;
+                let s = format_time(t, fps, TimeFormat::Smpte);
+                let back = parse_timecode(&s, fps, 0.0).unwrap();
+                assert!((back - t).abs() < 1e-6, "{s} at {fps}: {back} is not {t}");
+            }
+        }
+        // the review's DL6: the short forms are the same timecode with the rest left out
+        for (typed, shown) in [("1:00", "00:01:00:00"), ("10:00", "00:10:00:00"), ("00:00:18", "00:00:18:00"), ("90", "00:01:30:00"), ("1:00:00", "01:00:00:00")] {
+            for fps in [23.976, 30000.0 / 1001.0, 29.97, 59.94, 25.0] {
+                let t = parse_timecode(typed, fps, 0.0).unwrap();
+                assert_eq!(format_time(t, fps, TimeFormat::Smpte), shown, "{typed} at {fps}");
+            }
+        }
+        assert_eq!(parse_timecode("18.5", 29.97, 0.0), Some(18.5), "a decimal is real time");
+        assert_eq!(parse_timecode("+2s", 29.97, 1.0), Some(3.0));
+        assert_eq!(parse_time("1:00", 29.97, 0.0, TimeFormat::Clock), Some(60.0), "and so is a clock");
+    }
+
+    /// The request to focus a new title's text is taken once, and two frames later it is gone.
+    #[test]
+    fn focus_new_text_is_one_shot_and_short_lived() {
+        assert!(!take_focus_new_text());
+        focus_new_text();
+        age_focus_new_text();
+        assert!(take_focus_new_text() && !take_focus_new_text(), "once");
+        focus_new_text();
+        age_focus_new_text();
+        age_focus_new_text();
+        assert!(NEW_TEXT.with(|n| n.get()) > 0, "still there in the second frame");
+        age_focus_new_text();
+        assert!(!take_focus_new_text(), "dropped after it");
+    }
+
+    /// Esc leaves a text box or closes a popup first; the next one closes the window, and only one window.
+    #[test]
+    fn esc_closes_a_window_after_its_text_box() {
+        #[derive(Default)]
+        struct Two {
+            open: [bool; 2],
+            text: String,
+            at: [egui::Pos2; 2],
+            left: usize,
+        }
+        let start = Two { open: [true; 2], ..Default::default() };
+        let mut b = Bench::new(start, |s, ui| {
+            let [a, b] = &mut s.open;
+            esc_closes(ui.ctx(), a);
+            esc_closes(ui.ctx(), b);
+            s.at[0] = ui.text_edit_singleline(&mut s.text).rect.center();
+            let r = egui::ComboBox::from_id_salt("c").selected_text("x").show_ui(ui, |ui| ui.label("row")).response;
+            s.at[1] = r.rect.center();
+            s.left += ui.input(|i| i.key_pressed(egui::Key::Escape)) as usize;
+        });
+        b.click(b.st.at[0]);
+        b.key(egui::Key::Escape);
+        assert_eq!((b.st.open, b.st.left), ([true, true], 1), "the text box had it");
+        b.click(b.st.at[1]);
+        assert!(egui::Popup::is_any_open(&b.ctx));
+        b.key(egui::Key::Escape);
+        assert_eq!((b.st.open, b.st.left), ([true, true], 2), "the popup had it");
+        b.key(egui::Key::Escape);
+        assert_eq!((b.st.open, b.st.left), ([false, true], 2), "one window, and the key is eaten");
+        b.key(egui::Key::Escape);
+        assert_eq!(b.st.open, [false, false]);
+        b.key(egui::Key::Escape);
+        assert_eq!(b.st.left, 3, "closed windows leave the key alone");
+    }
+
+    /// The review's UI-12: every window with a close button closes on Esc too, through `esc_closes` or its own check.
+    #[test]
+    fn every_window_with_a_close_button_takes_esc() {
+        fn sources(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+            for e in std::fs::read_dir(dir).unwrap().flatten() {
+                if e.path().is_dir() {
+                    sources(&e.path(), out);
+                } else if e.path().extension().is_some_and(|x| x == "rs") {
+                    out.push(e.path());
+                }
+            }
+        }
+        let (mut files, mut seen) = (vec![], 0);
+        sources(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/ui"), &mut files);
+        for f in files {
+            let src = std::fs::read_to_string(&f).unwrap().replace('\r', "");
+            let src = src.split("#[cfg(test)]\nmod ").next().unwrap();
+            for (at, _) in src.match_indices("egui::Window::new(") {
+                let call = &src[at..];
+                let shown = call.find(".show(").unwrap_or(call.len());
+                if !call[..shown].contains(".open(&mut") {
+                    continue;
+                }
+                seen += 1;
+                // the function around it: from a few lines before the window to the end of the item
+                let from = src[..at].rfind("fn ").unwrap_or(0);
+                let to = at + ["\n}\n", "\n    }\n"].iter().filter_map(|e| call.find(e)).min().unwrap_or(call.len()).max(shown);
+                let to = src[to..].find("\n}\n").map_or(to, |n| to + n);
+                let body = &src[from..to];
+                let line = src[..at].matches('\n').count() + 1;
+                assert!(body.contains("esc_closes(") || body.contains("Key::Escape"), "{}:{line}", f.display());
+            }
+        }
+        assert!(seen > 25, "found {seen}");
     }
 
     // ---- ws:canvas-handles-monitor ----

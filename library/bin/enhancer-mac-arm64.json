@@ -1,0 +1,8 @@
+{
+  "name": "AI enhancer (Real-ESRGAN ncnn-vulkan)",
+  "version": "20220424",
+  "url": "https://github.com/xinntao/Real-ESRGAN/releases/download/v0.2.5.0/realesrgan-ncnn-vulkan-20220424-macos.zip",
+  "sha256": "e0ad05580abfeb25f8d8fb55aaf7bedf552c375b5b4d9bd3c8d59764d2cc333a",
+  "size": 51817124,
+  "license": "BSD-3-Clause (https://github.com/xinntao/Real-ESRGAN/blob/master/LICENSE); MoltenVK inside: Apache-2.0"
+}

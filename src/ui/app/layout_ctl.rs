@@ -340,7 +340,7 @@ pub(super) fn restore_default_pages(settings: &mut Settings) {
 
 /// The pure core of `switch_page`: unmaximise, stash the current tree under the current page, bring
 /// `page`'s own back (or its default), and forget layout history - the layout's own undo stack and
-/// the app's "Rearranged panels" markers (`LAYOUT_STEP`) replay moves of the tree they were made on,
+/// the app's "Rearrange panels" markers (`LAYOUT_STEP`) replay moves of the tree they were made on,
 /// so after a switch Ctrl+Z would put another page's arrangement back. False = already there.
 pub(super) fn swap_page(
     layout: &mut Layout,
@@ -414,8 +414,22 @@ pub(super) fn switch_page(app: &mut App, name: &str) -> bool {
         app.toast(format!("No page called '{name}' (try {})", app.settings.pages.join(", ")));
         return false;
     };
+    let from = app.settings.page.clone();
     let App { layout, settings, undo, redo, .. } = app;
     if swap_page(layout, settings, undo, redo, &page) {
+        // what the page left had set for itself goes back, unless the user changed it there
+        if let Some((kind, tab)) = app.page_kept.take() {
+            let mine = |t: crate::ui::gallery::GalleryTab| if from == "Audio" { t.is_audio() } else { t == crate::ui::gallery::GalleryTab::Animate };
+            if from == "Audio" && app.library.kind_filter == 2 {
+                app.library.kind_filter = kind;
+            }
+            if mine(app.gallery.tab) {
+                app.gallery.tab = tab;
+            }
+        }
+        if matches!(page.as_str(), "Audio" | "Animate") {
+            app.page_kept = Some((app.library.kind_filter, app.gallery.tab));
+        }
         app.tools.tool = layout::page_tool(&page);
         app.preview.crop_mode = false; // tools-panel: a page opens on its plain tool, never a leftover Crop
         if page == "Animate" {
@@ -473,6 +487,8 @@ enum PageOp {
     Delete(String),
     Move(usize, usize),
     Restore,
+    /// ws:simplicity: take a page off the bar (it keeps its layout and key)
+    Hide(String),
     /// Open the name dialog: `Some(page)` renames it, `None` makes a new page.
     Name(Option<String>),
 }
@@ -488,6 +504,19 @@ struct NameDialog {
 
 fn apply_page_op(app: &mut App, op: PageOp) {
     let result = match op {
+        PageOp::Hide(page) => {
+            if !app.settings.hidden_pages.contains(&page) {
+                app.settings.hidden_pages.push(page.clone());
+            }
+            if app.settings.page == page {
+                let next = app.settings.pages.iter().find(|p| !app.settings.hidden_pages.contains(p)).cloned();
+                if let Some(next) = next {
+                    switch_page(app, &next);
+                }
+            }
+            app.settings.save();
+            Ok(())
+        }
         PageOp::Reset(page, builtin) => {
             reset_page(app, &page, builtin);
             Ok(())
@@ -535,8 +564,12 @@ fn name_dialog(app: &mut App, ctx: &egui::Context, id: egui::Id) {
     let window = egui::Window::new(title).collapsible(false).resizable(false);
     window.anchor(egui::Align2::CENTER_TOP, [0.0, 60.0]).show(ctx, |ui| {
         let r = ui.text_edit_singleline(&mut d.name);
-        r.request_focus();
+        // read before asking for the focus back: asking makes `lost_focus` false (see `library::inline_edit`)
         ok |= r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+        if ui.memory(|m| m.focused()).is_none() {
+            r.request_focus();
+            crate::ui::palette::select_text(ctx, r.id, 0..d.name.chars().count());
+        }
         cancel |= ui.input(|i| i.key_pressed(egui::Key::Escape));
         if d.rename.is_none() {
             ui.radio_value(&mut d.copy, false, "Blank layout");
@@ -569,42 +602,79 @@ fn name_dialog(app: &mut App, ctx: &egui::Context, id: egui::Id) {
     ctx.data_mut(|m| m.insert_temp(id, d));
 }
 
+const MORE_PAGES: &str = "More ▾";
+/// The room beside a page tab's name, and the least of it on a narrow window.
+const TAB_PAD: f32 = 32.0;
+const TAB_PAD_MIN: f32 = 12.0;
+
+/// Which page tabs fit in `free` points, and the room beside their names (`text`: how wide those are). They all move
+/// closer first; what still has no room is left to a menu `more` wide, but never the page on screen (`on`).
+fn fit_tabs(text: &[f32], on: usize, free: f32, more: f32) -> (f32, Vec<usize>) {
+    let pad = ((free - text.iter().sum::<f32>()) / text.len().max(1) as f32).min(TAB_PAD);
+    if pad >= TAB_PAD_MIN {
+        return (pad, (0..text.len()).collect());
+    }
+    let mut left = free - more;
+    let mut shown: Vec<usize> = (0..text.len()).filter(|&i| i == on).collect();
+    left -= shown.iter().map(|&i| text[i] + TAB_PAD_MIN).sum::<f32>();
+    for i in (0..text.len()).filter(|&i| i != on) {
+        left -= text[i] + TAB_PAD_MIN;
+        if left < 0.0 {
+            break;
+        }
+        shown.push(i);
+    }
+    shown.sort_unstable();
+    (TAB_PAD_MIN, shown)
+}
+
 /// The menu bar's page switcher: one text button per page of `Settings.pages`, centred in the bar, the
-/// page on screen filled with the accent. Drag a page to reorder it; right-click for New Page… /
+/// page on screen filled with the accent. It ends before `right`, where the bar's buttons start: on a narrow
+/// window the tabs move closer, and the last ones go into a More menu. Drag a page to reorder it; right-click for New Page… /
 /// Rename… / Duplicate / Delete / Move / Reset / Restore Default Pages.
-pub(super) fn page_switcher(app: &mut App, ui: &mut egui::Ui) {
-    let pages = app.settings.pages.clone();
-    let font = egui::TextStyle::Button.resolve(ui.style());
-    let pad = ui.spacing().button_padding.x * 2.0 + 12.0;
-    let widths: Vec<f32> = pages
-        .iter()
-        .map(|p| ui.painter().layout_no_wrap(p.to_string(), font.clone(), egui::Color32::PLACEHOLDER).size().x + pad)
+pub(super) fn page_switcher(app: &mut App, ui: &mut egui::Ui, right: f32) {
+    // ws:simplicity (change 41): hidden pages leave the bar (the one on screen always shows); `idx` maps
+    // a shown slot back to its place in `Settings.pages`, which keys, moves and deletes work on
+    let all = app.settings.pages.clone();
+    let idx: Vec<usize> = (0..all.len())
+        .filter(|&i| all[i] == app.settings.page || !app.settings.hidden_pages.contains(&all[i]))
         .collect();
-    let gap = 0.0;
-    let total = widths.iter().sum::<f32>() + gap * pages.len().saturating_sub(1) as f32;
-    // centred in the whole bar (where the eye expects it), but never over the menus on a narrow window
+    let pages: Vec<String> = idx.iter().map(|&i| all[i].clone()).collect();
+    let font = egui::TextStyle::Button.resolve(ui.style());
+    let text_w = |t: &str| ui.painter().layout_no_wrap(t.to_string(), font.clone(), egui::Color32::PLACEHOLDER).size().x;
+    let names: Vec<f32> = pages.iter().map(|p| text_w(p)).collect();
+    let more_w = text_w(MORE_PAGES) + TAB_PAD_MIN;
     let bar = ui.max_rect();
-    let left = (bar.center().x - total / 2.0).max(ui.cursor().left() + 8.0);
+    let start = ui.cursor().left() + 8.0;
+    let current = pages.iter().position(|p| *p == app.settings.page).unwrap_or(0);
+    let (pad, shown) = fit_tabs(&names, current, right - start, more_w);
+    let folded = shown.len() < pages.len();
+    let gap = 0.0;
+    let total = shown.iter().map(|&i| names[i] + pad).sum::<f32>() + if folded { more_w } else { 0.0 };
+    // centred in the whole bar (where the eye expects it), but never over the menus or the buttons
+    let left = (bar.center().x - total / 2.0).min(right - total).max(start);
     let rect = egui::Rect::from_min_size(egui::pos2(left, bar.top()), egui::vec2(total, bar.height()));
     let (mut pick, mut op) = (None, None);
-    let mut rects = Vec::with_capacity(pages.len());
+    let mut rects = Vec::with_capacity(shown.len());
     let mut drag: Option<(usize, bool)> = None; // (the page being dragged, released this frame)
     let accent = ui.visuals().selection.bg_fill;
     // one segmented control: square inside, fully round (pill) on the outer ends (the first page's left, the last's right)
     let r = (rect.height() / 2.0).min(255.0) as u8;
-    let last = pages.len().saturating_sub(1);
+    let (first, last) = (shown.first().copied(), shown.last().copied().filter(|_| !folded));
     let ends = |i: usize| egui::CornerRadius {
-        nw: if i == 0 { r } else { 0 },
-        sw: if i == 0 { r } else { 0 },
-        ne: if i == last { r } else { 0 },
-        se: if i == last { r } else { 0 },
+        nw: if Some(i) == first { r } else { 0 },
+        sw: if Some(i) == first { r } else { 0 },
+        ne: if Some(i) == last { r } else { 0 },
+        se: if Some(i) == last { r } else { 0 },
     };
     ui.painter().rect_filled(rect, r, ui.visuals().extreme_bg_color);
     ui.scope_builder(
         egui::UiBuilder::new().max_rect(rect).layout(egui::Layout::left_to_right(egui::Align::Center)),
         |ui| {
             ui.spacing_mut().item_spacing.x = gap;
-            for (i, (page, &w)) in pages.iter().zip(&widths).enumerate() {
+            ui.spacing_mut().button_padding.x = (pad / 2.0).min(ui.spacing().button_padding.x);
+            for &i in &shown {
+                let (page, w) = (&pages[i], names[i] + pad);
                 let on = app.settings.page == *page;
                 // the switcher's accent is translucent over the bar: measure it as it shows
                 let bar_bg = ui.visuals().extreme_bg_color;
@@ -618,7 +688,7 @@ pub(super) fn page_switcher(app: &mut App, ui: &mut egui::Ui) {
                 if on {
                     b = b.fill(accent);
                 }
-                let key = PAGE_ACTIONS.get(i).map(|&a| app.hotkeys.text(a)).unwrap_or_default();
+                let key = PAGE_ACTIONS.get(idx[i]).map(|&a| app.hotkeys.text(a)).unwrap_or_default();
                 let r = b.atom_ui(ui).response.on_hover_text(format!("{page} page   {key}\nDrag to reorder, right-click for more"));
                 rects.push(r.rect);
                 if r.clicked() && !on {
@@ -639,17 +709,20 @@ pub(super) fn page_switcher(app: &mut App, ui: &mut egui::Ui) {
                     if menu::row(ui, None, "Duplicate", "").clicked() {
                         op = Some(PageOp::Duplicate(page.clone()));
                     }
-                    let del = ui.add_enabled_ui(pages.len() > 1, |ui| menu::row(ui, None, "Delete", ""));
+                    if menu::row(ui, None, "Hide", "").on_hover_text("Window ▸ Pages brings it back").clicked() {
+                        op = Some(PageOp::Hide(page.clone()));
+                    }
+                    let del = ui.add_enabled_ui(all.len() > 1, |ui| menu::row(ui, None, "Delete", ""));
                     if del.inner.on_disabled_hover_text("At least one page must stay").clicked() {
                         op = Some(PageOp::Delete(page.clone()));
                     }
                     ui.separator();
                     if ui.add_enabled_ui(i > 0, |ui| menu::row(ui, None, "Move Left", "")).inner.clicked() {
-                        op = Some(PageOp::Move(i, i - 1));
+                        op = Some(PageOp::Move(idx[i], idx[i - 1]));
                     }
                     let last = i + 1 == pages.len();
                     if ui.add_enabled_ui(!last, |ui| menu::row(ui, None, "Move Right", "")).inner.clicked() {
-                        op = Some(PageOp::Move(i, i + 1));
+                        op = Some(PageOp::Move(idx[i], idx[i + 1]));
                     }
                     ui.separator();
                     if menu::row(ui, None, "Reset Page Layout", "").clicked() {
@@ -660,10 +733,20 @@ pub(super) fn page_switcher(app: &mut App, ui: &mut egui::Ui) {
                     if b.inner.on_disabled_hover_text(NO_SAVED_DEFAULT).clicked() {
                         op = Some(PageOp::Reset(page.clone(), true));
                     }
-                    let missing = PAGES.iter().any(|p| !pages.iter().any(|q| q == p));
+                    let missing = PAGES.iter().any(|p| !all.iter().any(|q| q == p));
                     let restore = ui.add_enabled_ui(missing, |ui| menu::row(ui, None, "Restore Default Pages", ""));
                     if restore.inner.on_disabled_hover_text("All six built-in pages are here").clicked() {
                         op = Some(PageOp::Restore);
+                    }
+                });
+            }
+            if folded {
+                menu::button(ui, MORE_PAGES, |ui| {
+                    for (i, page) in pages.iter().enumerate().filter(|(i, _)| !shown.contains(i)) {
+                        let key = PAGE_ACTIONS.get(idx[i]).map(|&a| app.hotkeys.text(a)).unwrap_or_default();
+                        if menu::row(ui, None, page, &key).clicked() {
+                            pick = Some(page.clone());
+                        }
                     }
                 });
             }
@@ -671,12 +754,13 @@ pub(super) fn page_switcher(app: &mut App, ui: &mut egui::Ui) {
     );
     // drag to reorder: the slot is the gap nearest the pointer; a line marks it while dragging
     if let (Some((from, released)), Some(x)) = (drag, ui.ctx().pointer_latest_pos().map(|p| p.x)) {
-        let slot = rects.iter().position(|r| x < r.center().x).unwrap_or(rects.len());
+        let at = rects.iter().position(|r| x < r.center().x).unwrap_or(rects.len());
+        let slot = shown.get(at).copied().unwrap_or(shown.last().map_or(0, |l| l + 1));
         let to = if slot > from { slot - 1 } else { slot };
         if released && to != from {
-            op = Some(PageOp::Move(from, to));
+            op = Some(PageOp::Move(idx[from], idx[to]));
         } else if !released && to != from {
-            let lx = rects.get(slot).map_or(rect.right() + gap, |r| r.left()) - gap / 2.0;
+            let lx = rects.get(at).map_or(rect.right() + gap, |r| r.left()) - gap / 2.0;
             ui.painter().vline(lx, rect.y_range(), egui::Stroke::new(2.0, accent));
         }
     }
@@ -729,7 +813,7 @@ fn onboarding_window(app: &mut App, ctx: &egui::Context) {
 }
 
 /// Finish: `onboarding::finish` (consent flag, the guarded install) plus the two things only the app
-/// can do - apply a starting format to an EMPTY project (one labelled undo entry) and persist.
+/// can do - start in the picked format (only while the project is EMPTY) and persist.
 fn finish_onboarding(app: &mut App, st: &Onboarding) {
     let allowed = onboarding::install_allowed(cfg!(debug_assertions), crate::contextmenu::is_installed());
     let mut install_err = None;
@@ -743,12 +827,13 @@ fn finish_onboarding(app: &mut App, st: &Onboarding) {
     if st.monitors >= 2 {
         super::screens_ctl::set_mode(app, st.screens); // and screens_answered: no prompt after this
     }
-    if let Some(i) = st.template {
-        apply_format(app, i);
+    // the picked format is a new project in it, as Home's cards make one: into the editor, with nothing to save yet
+    if let Some(i) = st.template.filter(|_| app.project.is_blank()) {
+        app.new_project(Some(i));
     }
     match (installed, install_err) {
         (true, Some(e)) => app.toast(format!("Context menu: {e}")),
-        (true, None) => app.toast("Added 'Edit with Simple Editor' to Explorer's right-click menu"),
+        (true, None) => app.toast(crate::paths::per_os!("Added 'Edit with Simple Editor' to Explorer's right-click menu", "Finder's Open With menu lists Simple Editor")),
         _ => {}
     }
     // the live bindings, or where the Help menu has them if the user unbound one
@@ -756,26 +841,6 @@ fn finish_onboarding(app: &mut App, st: &Onboarding) {
         |a: Action| Some(app.hotkeys.text(a)).filter(|k| !k.is_empty()).unwrap_or(format!("Help ▸ {}", a.label()));
     let (keys, palette) = (key(Action::CheatSheet), key(Action::CommandPalette));
     app.toast(format!("Welcome! {keys} lists every shortcut, {palette} searches every command"));
-}
-
-/// Set the project's format from `guides::PRESETS[i]` - only on an empty project (the wizard / home
-/// screen both gate on that), as one labelled undo step like the inspector's own format buttons.
-fn apply_format(app: &mut App, i: usize) {
-    let Some(p) = crate::ui::guides::PRESETS.get(i) else { return };
-    if !app.project.is_blank() {
-        return;
-    }
-    let before = app.project.to_json();
-    app.project.width = p.w;
-    app.project.height = p.h;
-    app.project.fps = p.fps;
-    app.push_undo_labeled(before, "Project format");
-    app.after_edit();
-    if app.settings.guide.as_deref() != p.guide {
-        app.settings.guide = p.guide.map(str::to_string);
-        app.settings.save();
-    }
-    app.toast(format!("Project format: {} ({}×{} at {:.0} fps)", p.name, p.w, p.h, p.fps));
 }
 
 fn home_window(app: &mut App, ctx: &egui::Context) {
@@ -808,8 +873,38 @@ fn home_window(app: &mut App, ctx: &egui::Context) {
 
 #[cfg(test)]
 mod tests {
+    use super::super::tests::test_app as tests_app;
     use super::*;
     use egui::{Event, Key, Modifiers};
+
+    /// New Page…: the name is typed at once and Enter creates the page; Rename… replaces the old name; Esc leaves.
+    #[test]
+    fn the_name_dialog_takes_enter_and_esc() {
+        use crate::ui::menu::typed;
+        let mut app = tests_app("name-dialog");
+        // (it saves the settings: never into the user's)
+        let scratch = std::env::temp_dir().join(format!("se-name-dialog-{}", std::process::id()));
+        *crate::settings::TEST_DIR.lock().unwrap_or_else(|e| e.into_inner()) = Some(scratch);
+        let (ctx, id) = (egui::Context::default(), egui::Id::new("t"));
+        let open = |rename: Option<&str>| {
+            let name = rename.unwrap_or_default().to_string();
+            let d = NameDialog { open: true, rename: rename.map(Into::into), name, copy: false };
+            ctx.data_mut(|m| m.insert_temp(id, d));
+        };
+        let mut draw = |ctx: &egui::Context| name_dialog(&mut app, ctx, id);
+        for (rename, typed) in [(None, "Shorts"), (Some("Shorts"), "Reels"), (None, "Dropped")] {
+            open(rename);
+            typed::frame(&ctx, vec![], &mut draw);
+            typed::frame(&ctx, vec![], &mut draw);
+            typed::text(&ctx, typed, &mut draw);
+            let key = if typed == "Dropped" { Key::Escape } else { Key::Enter };
+            typed::press(&ctx, key, &mut draw);
+            assert!(!ctx.data(|m| m.get_temp::<NameDialog>(id)).unwrap().open, "{typed}");
+        }
+        let has = |n: &str| app.settings.pages.iter().any(|p| p == n);
+        *crate::settings::TEST_DIR.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        assert!(has("Reels") && !has("Shorts") && !has("Dropped"), "{:?}", app.settings.pages);
+    }
 
     /// Table-driven: the pane a selection kind auto-surfaces (first candidate), and the kinds that
     /// deliberately surface nothing.
@@ -975,7 +1070,7 @@ mod tests {
     }
 
     /// After a switch neither Ctrl+Z path can bring another page's tree onto this one: the layout's own
-    /// history is gone and the app's "Rearranged panels" markers are stripped (project edits stay).
+    /// history is gone and the app's "Rearrange panels" markers are stripped (project edits stay).
     #[test]
     fn undo_after_a_switch_cannot_restore_another_pages_tree() {
         let mut s = Settings { page: "Edit".into(), ..Default::default() };
@@ -1181,5 +1276,31 @@ mod tests {
         assert_eq!(s.page_defaults.get("Plan").map(String::as_str), Some("mine"));
         assert!(!s.page_layouts.contains_key("Cut") && !s.page_defaults.contains_key("Cut"));
         assert_eq!(tree_value(&page_layout("Cut").unwrap()()), tree_value(&Layout::cut_layout()));
+    }
+
+    /// Welcome's format is the project the user gets: straight into the editor, in that format, and nothing asks to
+    /// save a project nobody has touched.
+    #[test]
+    fn the_welcome_format_is_kept_and_asks_nothing() {
+        let mut app = tests_app("welcome-format");
+        // (it saves the settings: never into the user's)
+        let scratch = std::env::temp_dir().join(format!("se-welcome-format-{}", std::process::id()));
+        *crate::settings::TEST_DIR.lock().unwrap_or_else(|e| e.into_inner()) = Some(scratch);
+        (app.settings.home_page, app.home.open) = (true, true);
+        let mut st = Onboarding::new(&app.settings);
+        let vertical = crate::ui::guides::PRESETS.iter().position(|p| p.guide.is_none() && p.h > p.w).unwrap();
+        st.template = Some(vertical);
+        finish_onboarding(&mut app, &st);
+        let p = &crate::ui::guides::PRESETS[vertical];
+        assert_eq!((app.project.width, app.project.height, app.project.fps), (p.w, p.h, p.fps));
+        assert!(!super::super::home_ctl::showing(&mut app), "not back to Home, whose cards would replace it");
+        assert!(!app.dirty, "nothing to save yet");
+        // run again (Help) with work in the project: the format stays out of it
+        app.project.add_text_clip(0.0, 5.0);
+        st.template = Some(crate::ui::guides::PRESETS.iter().position(|p| p.guide.is_none() && p.w > p.h).unwrap());
+        finish_onboarding(&mut app, &st);
+        assert_eq!((app.project.width, app.project.height), (p.w, p.h));
+        assert!(!app.project.is_blank());
+        *crate::settings::TEST_DIR.lock().unwrap_or_else(|e| e.into_inner()) = None;
     }
 }

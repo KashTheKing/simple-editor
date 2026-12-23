@@ -130,7 +130,7 @@ pub(super) fn release(p: &mut Project, d: &Drag, edited: bool) -> bool {
             } else {
                 // the pressed clip ripples the ripple tracks; linked clips sharing the edge follow as
                 // plain trims into the room that shift just made (a second ripple would shift twice)
-                ids.iter().enumerate().all(|(i, &id)| p.ripple_trim(id, *start, *edge0 + *dt, i == 0))
+                p.ripple_trim_linked(ids, *start, *edge0 + *dt, true)
             };
             if !ok {
                 *p = d.before.clone();
@@ -155,7 +155,7 @@ pub(super) fn release(p: &mut Project, d: &Drag, edited: bool) -> bool {
 }
 
 impl Gesture {
-    /// History row label for the gestures this workstream added; "" = the pre-existing derived label.
+    /// History row label.
     pub(super) fn label(&self) -> &'static str {
         match self {
             Gesture::Roll { .. } => "Roll edit",
@@ -164,8 +164,17 @@ impl Gesture {
             Gesture::RippleTrim { multi: true, .. } => "Trim edges",
             Gesture::RippleTrim { .. } => "Ripple trim",
             Gesture::Segment { .. } => "Segment move",
-            Gesture::Move { magnetic: true, .. } => "Move clips",
-            _ => "",
+            Gesture::Move { .. } | Gesture::Spacer { .. } => "Move clips",
+            Gesture::Trim { .. } => "Trim",
+            Gesture::Stretch { .. } => "Change speed",
+            Gesture::Volume { .. } => "Volume",
+            Gesture::Fade { .. } => "Fade",
+            Gesture::Keys { .. } => "Move keyframe",
+            Gesture::Block { .. } => "Move keyframe block",
+            Gesture::TransDur { .. } => "Transition length",
+            Gesture::Marker { .. } => "Move marker",
+            Gesture::InOut { out: false, .. } => "Move In point",
+            Gesture::InOut { .. } => "Move Out point",
         }
     }
 }
@@ -268,8 +277,7 @@ pub(super) fn handle(
     start_spacer: bool,
     start_move: Option<Id>,
     start_trim: Option<(Id, bool)>,
-    start_vol: Option<Id>,
-    start_fade: Option<(Id, bool)>,
+    start_grab: Option<(Id, Handle, Pos2)>,
     start_key: Option<(Id, f64, Option<usize>)>,
     start_block: Option<(Id, usize, bool)>,
     start_trans: Option<(usize, Id)>,
@@ -412,20 +420,26 @@ pub(super) fn handle(
             state.rollers.clear();
             state.drag = Some(Drag { origin, before: c.project.clone(), g, snapped: None });
         }
-    } else if let Some(cid) = start_vol {
-        state.drag = Some(Drag {
-            origin,
-            before: c.project.clone(),
-            g: Gesture::Volume { id: cid, changed: false },
-            snapped: None,
+    } else if let Some((cid, h, origin)) = start_grab {
+        let t = state.time_at(origin.x);
+        let g = c.project.find(cid).map(|(ti, ci)| {
+            let (tr, cl) = (&c.project.tracks[ti], &c.project.tracks[ti].clips[ci]);
+            match h {
+                Handle::Volume => {
+                    let lt = (t - cl.start).clamp(0.0, cl.duration);
+                    let up = db_frac(gain_db(cl.volume.at(lt) as f32)) * (tr.height - 2.0).max(1.0);
+                    let line = row_top(state, c.project, ti).map(|top| top + tr.height - 1.0 - up);
+                    Gesture::Volume { id: cid, off: line.map_or(0.0, |y| origin.y - y), changed: false }
+                }
+                Handle::FadeIn => {
+                    Gesture::Fade { id: cid, out: false, off: t - (cl.start + cl.fade_in).min(cl.end()), changed: false }
+                }
+                Handle::FadeOut => {
+                    Gesture::Fade { id: cid, out: true, off: t - (cl.end() - cl.fade_out).max(cl.start), changed: false }
+                }
+            }
         });
-    } else if let Some((cid, fout)) = start_fade {
-        state.drag = Some(Drag {
-            origin,
-            before: c.project.clone(),
-            g: Gesture::Fade { id: cid, out: fout, changed: false },
-            snapped: None,
-        });
+        state.drag = g.map(|g| Drag { origin, before: c.project.clone(), g, snapped: None });
     } else if let Some((cid, kt, prop)) = start_key {
         // freeze the value scale at press time: dragging a key must not move the scale under itself
         let range = prop
@@ -482,7 +496,7 @@ pub(super) fn handle(
         let ox = drag.origin.x; // grab point (auto-scroll compensates it), for gestures that edit at one time
         let thr = snap_thr(zoom, c.project.fps);
         let p = &mut *c.project;
-        let Drag { g, snapped, .. } = drag;
+        let Drag { g, snapped, before, origin } = drag;
         match g {
             Gesture::Move { ids, orig, kind, tr, dt, dtrack, new_track, want: requested, .. } => {
                 // past the first video row (up) or the last audio row (down): offer a fresh track.
@@ -703,13 +717,17 @@ pub(super) fn handle(
                 }
                 *dt = want.max(0.0) - a;
             }
-            Gesture::Volume { id, changed } => {
+            Gesture::Volume { id, off, changed } => {
                 if let Some((ti, ci)) = p.find(*id) {
                     if let Some(top) = row_top_of(p, ti) {
                         let h = (p.tracks[ti].height - 2.0).max(1.0);
-                        let frac = ((top + p.tracks[ti].height - 1.0 - pos.y) / h).clamp(0.0, 1.0);
+                        let frac = ((top + p.tracks[ti].height - 1.0 - (pos.y - *off)) / h).clamp(0.0, 1.0);
                         let db = frac_db(frac);
-                        let gain = if db <= DB_BOT + 0.25 { 0.0 } else { 10f64.powf(db as f64 / 20.0) };
+                        let mut gain = if db <= DB_BOT + 0.25 { 0.0 } else { 10f64.powf(db as f64 / 20.0) };
+                        if let Some(old) = before.clip(*id).filter(|_| (pos.y - origin.y).abs() < 0.01) {
+                            // back at the height it was pressed at: the exact level from before, not a rounded one
+                            gain = old.volume.at((t_at(ox) - old.start).clamp(0.0, old.duration));
+                        }
                         let cl = &mut p.tracks[ti].clips[ci];
                         if cl.volume.is_animated() {
                             // latch to the grab time: editing at the live x inserts a key per frame of the drag
@@ -723,9 +741,9 @@ pub(super) fn handle(
                     }
                 }
             }
-            Gesture::Fade { id, out: fout, changed } => {
+            Gesture::Fade { id, out: fout, off, changed } => {
                 if let Some(cl) = p.clip_mut(*id) {
-                    let t = t_at(pos.x);
+                    let t = t_at(pos.x) - *off;
                     let v = if *fout {
                         (cl.end() - t).clamp(0.0, cl.duration)
                     } else {

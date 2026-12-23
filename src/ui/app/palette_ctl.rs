@@ -61,8 +61,9 @@ pub(super) fn tick(app: &mut App, ctx: &egui::Context) {
         .collect();
     app.hotkeys.set_extra(extra.clone());
     // Ctrl+K: the palette's key before 1.3.1, kept as an alias while no binding claims it
+    let kb = crate::ui::keyboard(ctx);
     let ctrl_k = egui::KeyboardShortcut::new(egui::Modifiers::CTRL, egui::Key::K);
-    if !ctx.wants_keyboard_input()
+    if !kb.keeps(&ctrl_k)
         && app.hotkeys.conflict(ctrl_k).is_none()
         && ctx.input_mut(|i| crate::hotkeys::consume_exact(i, &ctrl_k))
     {
@@ -70,14 +71,14 @@ pub(super) fn tick(app: &mut App, ctx: &egui::Context) {
     }
     // ws:forum-ui: Shift+Delete also deletes and closes the gap (what other editors use), unless bound
     let shift_del = egui::KeyboardShortcut::new(egui::Modifiers::SHIFT, egui::Key::Delete);
-    if !ctx.wants_keyboard_input()
+    if !kb.keeps(&shift_del)
         && app.hotkeys.conflict(shift_del).is_none()
         && ctx.input_mut(|i| crate::hotkeys::consume_exact(i, &shift_del))
     {
         app.pending_actions.push(crate::hotkeys::Action::RippleDelete);
     }
-    if !ctx.wants_keyboard_input() {
-        let hit = ctx.input_mut(|i| extra.iter().find(|pair| crate::hotkeys::consume_exact(i, &pair.1)).cloned());
+    if kb != crate::ui::Keyboard::Text {
+        let hit = ctx.input_mut(|i| extra.iter().find(|pair| !kb.keeps(&pair.1) && crate::hotkeys::consume_exact(i, &pair.1)).cloned());
         if let Some((name, _)) = hit {
             if let Some(m) = app.script_meta_cache.1.iter().find(|m| m.name == name) {
                 app.run_script_path = Some(m.path.clone());
@@ -105,7 +106,9 @@ pub(super) fn palette_rows(app: &mut App, query: &str) -> Vec<palette::Row> {
             // ws:forum-ui: "cut out a part", "blur", "beep"… lead with the action that does it
             let snap = MenuSnapshot::new(&app.hotkeys, &app.settings.icon_overrides, |a| app.enabled(a));
             let mut rows = crate::ui::tasks::task_rows(&snap, q);
+            let commands = palette::command_rows(&snap, q, &rows);
             rows.extend(palette::goto_rows(&app.cmd_palette.index, &app.settings.palette_recent, q));
+            rows.extend(commands);
             rows
         }
         palette::Mode::Commands(q) => {

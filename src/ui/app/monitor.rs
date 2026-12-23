@@ -481,18 +481,18 @@ fn trim_view_wants_requests(exporting: bool, trim_view_armable: bool) -> bool {
     !exporting && trim_view_armable
 }
 
-/// The same ripple/roll composition `timeline.dynamic_trim` (tools_monitor.rs) exposes directly: apply
-/// `extend_edit` (trim-model's own Both=roll / Left,Right=ripple_trim dispatch - see `trim_actions.rs`'s
-/// `ExtendEdit`/`nudge_edit_point`, which this mirrors) from the edit point to the playhead where the
-/// shuttle stopped, one `push_undo_labeled("Dynamic trim")`.
-fn commit_dynamic_trim(app: &mut App) {
+/// The shuttle stopped with an edit point selected: that edge goes to the playhead as with `E`
+/// (`trim_actions::extend_to`: a cut rolls, a single side ripples on a magnetic track, linked sound follows), or it
+/// says why not. `timeline.dynamic_trim` (tools_monitor.rs) does the same without a shuttle.
+pub(super) fn commit_dynamic_trim(app: &mut App) {
     let Some(ep) = app.timeline.edit_point else { return };
-    let to = app.playhead;
-    let before = app.project.to_json();
-    if app.project.extend_edit(&ep, to) {
-        app.push_undo_labeled(before, "Dynamic trim");
-        app.timeline.edit_point = Some(crate::model::ops::trim::EditPoint { t: to, ..ep });
-        app.after_edit();
+    let (to, linked) = (app.playhead, app.settings.linked_selection);
+    if (to - ep.t).abs() < 1e-6 {
+        return;
+    }
+    match trim_actions::commit(app, "Dynamic trim", |p| trim_actions::extend_to(p, &ep, to, linked)) {
+        Ok(t) => app.timeline.edit_point = Some(crate::model::ops::trim::EditPoint { t, ..ep }),
+        Err(why) => app.toast(why),
     }
 }
 

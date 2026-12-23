@@ -3,6 +3,7 @@
 module.exports = {
   tutorial: [
     'getting-started',
+    'macos',
     'interface',
     'screens',
     'media-player',

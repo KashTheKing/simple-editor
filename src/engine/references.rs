@@ -452,13 +452,16 @@ pub fn gif_file_name(h: &GifHit) -> String {
 /// GET `url` and return the body. Blocking: call from a worker. curl's own error text on failure.
 pub fn http_get(url: &str) -> Result<String, String> {
     let curl =
-        crate::media::ffpipe::find_exe("curl.exe", "").ok_or("curl.exe not found (it ships with Windows 10 1803+)")?;
-    let out = crate::media::ffpipe::command(&curl)
-        // no --fail: an API's error reply carries the reason (a bad key), which parse_search reports
-        .args(["--location", "--silent", "--show-error", "--max-time", "20", "--proto", "=https"])
-        .arg(url)
-        .stdin(std::process::Stdio::null())
-        .output()
+        crate::media::ffpipe::find_exe("curl.exe", "").ok_or(crate::media::ffpipe::missing("curl.exe not found (it ships with Windows 10 1803+)"))?;
+    let mut c = crate::media::ffpipe::command(&curl);
+    // no --fail: an API's error reply carries the reason (a bad key), which parse_search reports
+    c.args(["--location", "--silent", "--show-error", "--max-time", "20", "--proto", "=https"])
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped());
+    // (the key is in the address)
+    let req = crate::engine::stock::Request { url: url.to_string(), headers: Vec::new() };
+    let out = crate::engine::stock::start_curl(&mut c, &req)
+        .and_then(|child| child.wait_with_output())
         .map_err(|e| format!("curl: {e}"))?;
     if !out.status.success() {
         let msg = String::from_utf8_lossy(&out.stderr).trim().to_string();
@@ -483,7 +486,7 @@ pub fn download(url: &str, dest: &Path, cancel: impl Fn() -> bool) -> Result<(),
     if !url.starts_with("https://") {
         return Err(format!("not an https address: {url}"));
     }
-    let curl = crate::media::ffpipe::find_exe("curl.exe", "").ok_or("curl.exe not found")?;
+    let curl = crate::media::ffpipe::find_exe("curl.exe", "").ok_or(crate::media::ffpipe::missing("curl.exe not found"))?;
     if let Some(d) = dest.parent() {
         std::fs::create_dir_all(d).map_err(|e| format!("{}: {e}", d.display()))?;
     }

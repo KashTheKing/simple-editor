@@ -290,11 +290,16 @@ pub fn show(ui: &mut egui::Ui, st: &mut SourceState, c: SourceCtx<'_>) -> Source
                 },
                 |_| {},
                 |ui| {
-                    for (a, g) in [
-                        (Action::SpliceInsert, Glyph::Indent(true)),
-                        (Action::OverwriteAtPlayhead, Glyph::Indent(false)),
+                    for (a, g, name) in [
+                        (Action::SpliceInsert, Glyph::Indent(true), "Insert"),
+                        (Action::OverwriteAtPlayhead, Glyph::Indent(false), "Overwrite"),
                     ] {
-                        if tools::glyph_text_button(ui, g, "").on_hover_text(preview::tip(a)).clicked() {
+                        let r = if crate::ui::always_show() {
+                            tools::captioned_button(ui, palette, ui.id().with(name), g, name, &preview::tip(a), false)
+                        } else {
+                            tools::glyph_text_button(ui, g, "").on_hover_text(preview::tip(a))
+                        };
+                        if r.clicked() {
                             edit_btn = Some(a);
                         }
                     }

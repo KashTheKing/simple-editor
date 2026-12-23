@@ -158,11 +158,36 @@ fn progress_toast(app: &mut App, msg: impl Into<String>, p: &Arc<Progress>) {
     app.push_toast(t);
 }
 
+/// Ask to install faster-whisper with the model Settings names (no transcriber on this Mac).
+#[cfg(target_os = "macos")]
+pub(super) fn offer_faster_whisper(app: &mut App) {
+    use crate::engine::fast_whisper;
+    if fast_whisper::installing().is_some() {
+        return app.toast("faster-whisper is still installing - see Jobs");
+    }
+    let file = transcribe::MODELS[transcribe::default_model()].1;
+    crate::ui::confirm::ask_app(
+        "Install faster-whisper?",
+        format!(
+            "Turning speech into text runs on faster-whisper, an optional add-on (about {} MB with its model, on this Mac's \
+             processor).\nDownload and install it now? Nothing else is sent anywhere. Remove it any time in Settings ▸ Add-ons.",
+            fast_whisper::install_mb(file)
+        ),
+        move |app| {
+            let p = fast_whisper::start_install(file);
+            progress_toast(app, "Installing faster-whisper - try again when it is done", &p);
+        },
+    );
+}
+
 /// Transcribe `clip` now, or - with no model yet - offer the download first (a non-blocking confirm
 /// naming the exact size; the clip is transcribed as soon as the model lands). Never silently fetches.
 fn transcribe_or_offer(app: &mut App, clip: Id) {
     let (engine, _, _) = app.pick_engine(None, None);
     if engine == Engine::WhisperCpp && transcribe::exe().is_none() {
+        #[cfg(target_os = "macos")]
+        offer_faster_whisper(app);
+        #[cfg(windows)]
         app.toast(transcribe::install_hint());
         return;
     }

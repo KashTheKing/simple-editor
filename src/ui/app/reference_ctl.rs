@@ -125,7 +125,7 @@ pub(super) fn draw(app: &mut App, ui: &mut egui::Ui, pane: Pane) -> bool {
         .collect();
     let view = View {
         has_key: [!app.settings.giphy_key.trim().is_empty(), !app.settings.tenor_key.trim().is_empty()],
-        ytdlp: app.ytdlp_available.load(std::sync::atomic::Ordering::Relaxed),
+        ytdlp: app.ytdlp_available.load(std::sync::atomic::Ordering::Relaxed) || cfg!(target_os = "macos"), // (it offers the download)
         refs: &refs,
         library_open: app.pane_drawn(Pane::Library),
     };
@@ -402,10 +402,16 @@ fn poll_transcripts(app: &mut App) {
             continue;
         }
         let silent = a.audio_streams.is_empty() || !matches!(a.kind, ClipKind::Video | ClipKind::Audio);
+        #[cfg(target_os = "macos")]
+        if silent || !transcribe::can_hear(app.subtitles_ui.transcribe.model().1) {
+            continue; // as below, but faster-whisper counts too
+        }
+        #[cfg(windows)]
         if silent || transcribe::exe().is_none() {
             continue; // nothing to hear (a GIF), or no whisper: the reference is still found by name / tag
         }
         let model = app.subtitles_ui.transcribe.model().1;
+        #[cfg(windows)]
         if !transcribe::have_model(model) {
             continue;
         }

@@ -130,7 +130,7 @@ pub(super) fn start(
 ) -> Result<(Arc<Progress>, Vec<PathBuf>), String> {
     let engine = deepfilter::resolve(asked, deepfilter::available())?;
     if media::ffpipe::ffmpeg_exe().is_none() {
-        return Err("ffmpeg.exe not found".into());
+        return Err(crate::media::ffpipe::missing("ffmpeg.exe not found").into());
     }
     let strength = strength.clamp(0.0, 1.0);
     let clips = denoise_ui::targets(&app.project, ids);
@@ -414,7 +414,7 @@ mod tests {
     }
 
     fn real_file() -> PathBuf {
-        let f = std::env::temp_dir().join(format!("se-dfn-plan-{}.wav", std::process::id()));
+        let f = std::env::temp_dir().join(format!("se-dfn-plan-{}-{:?}.wav", std::process::id(), std::thread::current().id()));
         std::fs::write(&f, b"x").unwrap();
         f
     }

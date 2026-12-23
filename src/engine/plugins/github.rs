@@ -140,7 +140,7 @@ pub fn newer(candidate: &str, installed: &str) -> bool {
 /// `curl.exe` `url` and return the body. The GitHub API wants a User-Agent; a generic one is sent (no
 /// personal data). Blocking: background threads only.
 pub fn get(url: &str, accept_json: bool) -> Result<Vec<u8>, String> {
-    let curl = crate::media::ffpipe::find_exe("curl.exe", "").ok_or("curl.exe not found (it ships with Windows 10 1803+)")?;
+    let curl = crate::media::ffpipe::find_exe("curl.exe", "").ok_or(crate::media::ffpipe::missing("curl.exe not found (it ships with Windows 10 1803+)"))?;
     let mut cmd = crate::media::ffpipe::command(&curl);
     cmd.args(["-L", "--fail", "-sS", "--max-time", "120", "--max-filesize", "268435456", "-A", "SimpleEditor-plugins"]);
     if accept_json {

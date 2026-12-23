@@ -21,8 +21,13 @@ pub(super) fn import_row(ui: &mut egui::Ui, state: &mut SettingsUi, s: &mut Sett
         ui.separator();
         if ui.button("Choose file…").clicked() {
             ui.close();
+            #[cfg(windows)]
             let pick = rfd::FileDialog::new().add_filter("Preferences / shortcuts", &["kys", "txt", "xml"]);
-            if let Some(p) = pick.add_filter("Any", &["*"]).pick_file() {
+            #[cfg(target_os = "macos")]
+            let pick = rfd::FileDialog::new().add_filter("Preferences / shortcuts", &["kys", "txt", "xml", "commandset"]);
+            #[cfg(windows)]
+            let pick = pick.add_filter("Any", &["*"]);
+            if let Some(p) = pick.pick_file() {
                 state.import_plan = Some(import::from_file(&p));
             }
         }
@@ -81,7 +86,7 @@ fn body(ui: &mut egui::Ui, plan: &Plan, hk: &Hotkeys) {
                 // `Hotkeys::set` unbinds whoever holds the chord now - say so before Apply
                 let steals = hk.conflict(*k).filter(|o| o != a && !plan.keys.iter().any(|(b, ..)| b == o));
                 let note = steals.map(|o| format!("  (unbinds {})", o.label())).unwrap_or_default();
-                ui.label(format!("{}  →  {}{note}", a.label(), Hotkeys::format(k))).on_hover_text(theirs);
+                ui.label(format!("{}  →  {}{note}", a.label(), Hotkeys::show(k))).on_hover_text(theirs);
             }
         }
         if !plan.settings.is_empty() {

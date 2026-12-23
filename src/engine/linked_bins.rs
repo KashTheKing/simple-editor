@@ -48,14 +48,21 @@ pub enum State {
 /// Read one level of `dir`: hidden/system entries skipped, only files whose extension is in `exts`.
 /// None = the folder can't be read (missing, offline drive, no access).
 pub fn list_dir(dir: &Path, exts: &[&str]) -> Option<Listing> {
+    #[cfg(windows)]
     use std::os::windows::fs::MetadataExt;
+    #[cfg(windows)]
     const HIDDEN_OR_SYSTEM: u32 = 0x2 | 0x4;
     let stamp = std::fs::metadata(dir).ok()?.modified().ok();
     let mut l = Listing { stamp, ..Default::default() };
     for e in std::fs::read_dir(dir).ok()?.flatten() {
         let name = e.file_name().to_string_lossy().into_owned();
         let Ok(t) = e.file_type() else { continue };
+        #[cfg(windows)]
         if name.starts_with('.') || e.metadata().is_ok_and(|m| m.file_attributes() & HIDDEN_OR_SYSTEM != 0) {
+            continue;
+        }
+        #[cfg(target_os = "macos")]
+        if super::folder_import::hidden(&e, &name) {
             continue;
         }
         // a folder link is not followed (it could loop back up the tree); a file link is
@@ -74,7 +81,7 @@ pub fn list_dir(dir: &Path, exts: &[&str]) -> Option<Listing> {
 }
 
 fn file_name(p: &str) -> &str {
-    p.rsplit(['\\', '/']).next().unwrap_or(p)
+    p.rsplit(crate::paths::seps(p)).next().unwrap_or(p)
 }
 
 fn key(p: &Path) -> String {
@@ -197,7 +204,7 @@ impl Cache {
     /// Forget `dir` and everything below it (Refresh): the next look reads them again.
     pub fn forget(&self, dir: &Path) {
         let k = key(dir);
-        lock(&self.0.dirs).retain(|d, _| !(d == &k || d.starts_with(&format!("{k}\\"))));
+        lock(&self.0.dirs).retain(|d, _| !(d == &k || d.starts_with(&format!("{k}{}", std::path::MAIN_SEPARATOR))));
     }
 
     /// The linked roots the project has now (called each frame the library draws; a cheap compare).
@@ -383,12 +390,19 @@ fn probe_loop(me: Weak<Inner>) {
 }
 
 /// Probes are background work: below playback and the UI thread (not "lowest" - a busy machine starved it).
+#[cfg(windows)]
 fn lower_priority() {
     use windows::Win32::System::Threading::{GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_BELOW_NORMAL};
     // SAFETY: the pseudo-handle of the calling thread, always valid
     unsafe {
         let _ = SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
     }
+}
+
+#[cfg(target_os = "macos")]
+fn lower_priority() {
+    // SAFETY: the calling thread's own class; failure leaves it as it was
+    unsafe { libc::pthread_set_qos_class_self_np(libc::qos_class_t::QOS_CLASS_UTILITY, 0) };
 }
 
 #[cfg(test)]

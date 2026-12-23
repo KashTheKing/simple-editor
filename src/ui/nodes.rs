@@ -26,7 +26,7 @@ use crate::model::{
     NodeKind, Project, TextStyle as TextProps, TransitionKind,
 };
 use crate::theme::Palette;
-use crate::ui::{menu, DragPayload};
+use crate::ui::{edit_start, menu, num as number, DragPayload};
 use eframe::egui;
 use egui::{
     pos2, vec2, Align2, Color32, CornerRadius, FontId, Pos2, Rect, Sense, Stroke, StrokeKind, TextStyle, UiBuilder,
@@ -371,13 +371,13 @@ pub fn show(
                 let mut v = a.at(lt);
                 let mut sub = ui.new_child(UiBuilder::new().max_rect(row_rect(r, 0, z)).id_salt(("num", n.id)));
                 sub.set_clip_rect(row_rect(r, 0, z).intersect(rect));
-                let dv = sub.add(egui::DragValue::new(&mut v).speed(0.01));
+                let dv = number(&mut sub, &mut v, |v| egui::DragValue::new(v).speed(0.01));
                 if dv.changed() {
                     let mut a = a.clone();
                     a.value = v;
                     acts.push(Act::SetKind(n.id, NodeKind::Number(a)));
                 }
-                if dv.drag_started() || dv.gained_focus() {
+                if edit_start(&dv) {
                     needs_undo = true;
                 }
             }
@@ -423,18 +423,18 @@ pub fn show(
                                 v = if b { 1.0 } else { 0.0 };
                                 r
                             } else {
-                                ui.add(
-                                    egui::DragValue::new(&mut v)
+                                number(ui, &mut v, |v| {
+                                    egui::DragValue::new(v)
                                         .speed((spec.max - spec.min).abs().max(1.0) / 200.0)
-                                        .range(spec.min..=spec.max),
-                                )
+                                        .range(spec.min..=spec.max)
+                                })
                             }
                         })
                         .inner;
                     if changed.changed() {
                         acts.push(Act::SetParam(n.id, pi, v));
                     }
-                    if changed.drag_started() || changed.gained_focus() {
+                    if edit_start(&changed) {
                         needs_undo = true;
                     }
                 }
@@ -539,10 +539,11 @@ pub fn show(
     menu::context(&resp, |ui| add_menu(ui, base, at, None, &assets, &mut acts, &mut needs_undo));
 
     // Delete / Ctrl+D / Ctrl+C / Ctrl+V on the selection (the menu's actions, from the keyboard)
-    if !ui.ctx().wants_keyboard_input() && pointer.is_some() {
+    let kb = crate::ui::keyboard(ui.ctx());
+    if kb != crate::ui::Keyboard::Text && pointer.is_some() {
         let (del, dup, copy, paste) = ui.input_mut(|i| {
             (
-                i.consume_key(egui::Modifiers::NONE, egui::Key::Delete),
+                kb != crate::ui::Keyboard::Own && crate::hotkeys::take_delete(i),
                 i.consume_key(egui::Modifiers::CTRL, egui::Key::D),
                 i.consume_key(egui::Modifiers::CTRL, egui::Key::C),
                 i.consume_key(egui::Modifiers::CTRL, egui::Key::V),
@@ -814,8 +815,7 @@ fn add_menu(
 // ---------- properties panel ----------
 
 /// One gesture's worth of widget responses: `changed` decides whether to write the node back,
-/// `snapshot` whether to push an undo entry first (drags and typing snapshot on their first frame,
-/// click-once widgets on the change itself).
+/// `snapshot` whether to push an undo entry first (`edit_start`: once per drag, visit to a field, or click).
 #[derive(Default)]
 struct Edits {
     changed: bool,
@@ -825,7 +825,7 @@ struct Edits {
 impl Edits {
     fn add(&mut self, r: &egui::Response) -> &mut Self {
         self.changed |= r.changed();
-        self.snapshot |= r.drag_started() || r.gained_focus() || (r.changed() && !r.dragged());
+        self.snapshot |= edit_start(r);
         self
     }
 }
@@ -922,7 +922,7 @@ fn node_panel(
         NodeKind::Number(a) => {
             ui.horizontal(|ui| {
                 ui.label("Value");
-                e.add(&ui.add(egui::DragValue::new(&mut a.value).speed(0.01)));
+                e.add(&number(ui, &mut a.value, |v| egui::DragValue::new(v).speed(0.01)));
             });
             if a.is_animated() {
                 ui.weak(format!("{} keyframes - {:.3} now", a.keys.len(), a.at(lt)));
@@ -934,7 +934,7 @@ fn node_panel(
         NodeKind::Random { seed, min, max } => {
             ui.horizontal(|ui| {
                 ui.label("Seed");
-                e.add(&ui.add(egui::DragValue::new(seed)));
+                e.add(&number(ui, seed, |v| egui::DragValue::new(v)));
             });
             num64(ui, &mut e, "Min", min);
             num64(ui, &mut e, "Max", max);
@@ -960,12 +960,13 @@ fn node_panel(
                         fx.params[i].value = if b { 1.0 } else { 0.0 };
                         r
                     } else {
-                        ui.add_enabled(
-                            !wired,
-                            egui::DragValue::new(&mut fx.params[i].value)
-                                .speed((spec.max - spec.min).abs().max(1.0) / 200.0)
-                                .range(spec.min..=spec.max),
-                        )
+                        ui.add_enabled(!wired, |ui: &mut egui::Ui| {
+                            number(ui, &mut fx.params[i].value, |v| {
+                                egui::DragValue::new(v)
+                                    .speed((spec.max - spec.min).abs().max(1.0) / 200.0)
+                                    .range(spec.min..=spec.max)
+                            })
+                        })
                     };
                     e.add(&r);
                     if wired {
@@ -1019,21 +1020,21 @@ fn op_ui<T: Copy + PartialEq>(ui: &mut egui::Ui, e: &mut Edits, op: &mut T, all:
 fn num(ui: &mut egui::Ui, e: &mut Edits, label: &str, v: &mut f32, range: std::ops::RangeInclusive<f32>) {
     ui.horizontal(|ui| {
         ui.label(label);
-        e.add(&ui.add(egui::DragValue::new(v).range(range)));
+        e.add(&number(ui, v, |v| egui::DragValue::new(v).range(range)));
     });
 }
 
 fn num64(ui: &mut egui::Ui, e: &mut Edits, label: &str, v: &mut f64) {
     ui.horizontal(|ui| {
         ui.label(label);
-        e.add(&ui.add(egui::DragValue::new(v).speed(0.01)));
+        e.add(&number(ui, v, |v| egui::DragValue::new(v).speed(0.01)));
     });
 }
 
 fn anim(ui: &mut egui::Ui, e: &mut Edits, label: &str, a: &mut Animated) {
     ui.horizontal(|ui| {
         ui.label(label);
-        e.add(&ui.add(egui::DragValue::new(&mut a.value).speed(0.5)));
+        e.add(&number(ui, &mut a.value, |v| egui::DragValue::new(v).speed(0.5)));
         if a.is_animated() {
             ui.weak(format!("{}k", a.keys.len()));
         }
@@ -1057,7 +1058,9 @@ fn blend_ui(
     let wired = graph.input_of(id, 2).is_some();
     ui.horizontal(|ui| {
         ui.label(label);
-        e.add(&ui.add_enabled(!wired, egui::DragValue::new(&mut amount.value).speed(0.01).range(0.0..=1.0)));
+        e.add(&ui.add_enabled(!wired, |ui: &mut egui::Ui| {
+            number(ui, &mut amount.value, |v| egui::DragValue::new(v).speed(0.01).range(0.0..=1.0))
+        }));
         if wired {
             ui.weak("wired");
         }
@@ -1093,7 +1096,7 @@ fn menu_entry(ui: &mut egui::Ui, id: egui::Id, label: &str) -> egui::Response {
     let (rect, _) = ui.allocate_exact_size(vec2(w, 18.0), Sense::hover());
     let r = ui.interact(rect, id, Sense::click());
     if r.hovered() {
-        ui.painter().rect_filled(rect, CornerRadius::same(2), ui.visuals().widgets.hovered.bg_fill);
+        ui.painter().rect_filled(rect, CornerRadius::same(2), ui.visuals().widgets.hovered.weak_bg_fill);
     }
     ui.painter().text(
         rect.left_center() + vec2(4.0, 0.0),
@@ -1915,5 +1918,30 @@ mod tests {
         }
         assert_eq!(seen.len(), EffectKind::ALL.len());
         assert!(cats.len() > 1, "the menu is grouped: {cats:?}");
+    }
+
+    /// A visit to a number is one undo step, however many digits it takes; looking takes none.
+    #[test]
+    fn a_typed_number_is_one_undo() {
+        let mut h = Harness::new();
+        h.menu_click(pos2(560.0, 200.0), ("add", "Blur"));
+        let r = h.node_rect(h.out.selected.expect("selected"));
+        let z = h.state.zoom;
+        let at = pos2(r.left() + 62.0 * z, r.top() + (HEADER_H + ROW_H * 1.5) * z + 2.0);
+        let key = |h: &mut Harness, key| {
+            let modifiers = Modifiers::NONE;
+            h.frame(vec![Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers }]);
+            h.frame(vec![]);
+        };
+        for (typed, undos) in [("", 0), ("12", 1)] {
+            h.undos = 0;
+            h.press(at, PointerButton::Primary);
+            h.release(at, PointerButton::Primary);
+            for c in typed.chars() {
+                h.frame(vec![Event::Text(c.to_string())]);
+            }
+            key(&mut h, egui::Key::Enter);
+            assert_eq!(h.undos, undos, "{typed:?}");
+        }
     }
 }

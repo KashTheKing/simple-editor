@@ -10,13 +10,14 @@
 //! `Layout::undo` stack, so deleting one here would desync the pairing and make later layout undos
 //! restore the wrong arrangement - layout rows therefore cannot be deleted from this panel.
 //!
-//! Labels are derived lazily HERE, not at push time: entry `i` is the project as it was BEFORE edit
+//! Labels are derived lazily (`label_for`), not at push time: entry `i` is the project as it was BEFORE edit
 //! `i`, so its row describes the change from `i` to `i+1` (or to the live project for the newest row).
 //! Deriving at push time both labelled every row one edit late and cost two full project parses on
-//! every single edit gesture; now the cost is paid only while this panel is actually open, once per
-//! entry (cached).
+//! every single edit gesture; now the cost is paid only where one is shown (this
+//! panel, the open Edit menu, the toast of an undo), once per entry (cached).
 
-use crate::ui::app::{describe_change, HistoryCategory, UndoEntry, LAYOUT_STEP};
+use crate::model::Project;
+use crate::ui::app::{describe, HistoryCategory, UndoEntry, LAYOUT_STEP};
 use crate::ui::menu;
 use crate::ui::tools::Glyph;
 use eframe::egui;
@@ -39,6 +40,40 @@ pub struct HistoryState {
     /// Lazily-derived row labels, keyed by (at bits, snapshot length) - stable across the stack
     /// shifting (cap eviction, deletes, undo/redo moving entries between stacks).
     labels: std::collections::HashMap<(u64, usize), String>,
+    /// The top step the open Edit menu last looked at for having changed nothing (`feedback::undo_top`).
+    pub checked: Option<(usize, u64)>,
+}
+
+impl HistoryState {
+    /// What step `i` of the undo stack changed: this panel's row, the Edit menu's "Undo ..." and the toast after an
+    /// undo all say this. A label set at push time wins; else entry `i` is compared with the next one (with
+    /// `live` for the newest), once per entry. A layout step above it carried the project through unchanged.
+    pub fn label_for(&mut self, undo: &[UndoEntry], i: usize, live: &Project) -> String {
+        let Some(e) = undo.get(i) else { return String::new() };
+        if !e.label.is_empty() {
+            return e.label.clone();
+        }
+        let next = undo[i + 1..].iter().find(|n| n.json != LAYOUT_STEP);
+        self.derived(e, |old| match next {
+            Some(n) => n.json.project().map(|new| describe(old, &new)),
+            None => Ok(describe(old, live)),
+        })
+    }
+
+    /// What Redo would bring back: the top redo entry is the project as it was after that step.
+    pub fn redo_label(&mut self, redo: &[UndoEntry], live: &Project) -> String {
+        match redo.last() {
+            Some(e) if e.label.is_empty() => self.derived(e, |new| Ok(describe(live, new))),
+            Some(e) => e.label.clone(),
+            None => String::new(),
+        }
+    }
+
+    fn derived(&mut self, e: &UndoEntry, say: impl FnOnce(&Project) -> Result<String, String>) -> String {
+        let key = (e.at.to_bits(), e.json.key());
+        let label = || e.json.project().and_then(|p| say(&p)).unwrap_or_else(|_| "Edit project".into());
+        self.labels.entry(key).or_insert_with(label).clone()
+    }
 }
 
 /// Test-only: remember a widget rect so headless tests can click the real row.
@@ -52,6 +87,7 @@ fn mark(_ui: &egui::Ui, _name: &str, _r: &egui::Response) {}
 /// Local-time offset from UTC in seconds, so day grouping and clock times match the user's wall
 /// clock instead of filing every evening edit under tomorrow's UTC date. Queried once per process
 /// (a DST flip mid-session shifts new rows by an hour - a shrug, not a bug worth polling for).
+#[cfg(windows)]
 fn local_offset_secs() -> i64 {
     use std::sync::OnceLock;
     static OFF: OnceLock<i64> = OnceLock::new();
@@ -62,6 +98,17 @@ fn local_offset_secs() -> i64 {
         let extra = if r == 2 { tzi.DaylightBias } else { tzi.StandardBias }; // 2 = TIME_ZONE_ID_DAYLIGHT
                                                                               // Windows bias is minutes with UTC = local + bias, so the offset to ADD to UTC is its negation
         -((tzi.Bias + extra) as i64) * 60
+    })
+}
+
+#[cfg(target_os = "macos")]
+fn local_offset_secs() -> i64 {
+    static OFF: std::sync::OnceLock<i64> = std::sync::OnceLock::new();
+    // SAFETY: plain libc calls on our own zeroed struct
+    *OFF.get_or_init(|| unsafe {
+        let (now, mut tm) = (libc::time(std::ptr::null_mut()), std::mem::zeroed::<libc::tm>());
+        libc::localtime_r(&now, &mut tm);
+        tm.tm_gmtoff
     })
 }
 
@@ -94,50 +141,20 @@ pub fn show(
     ui: &mut egui::Ui,
     state: &mut HistoryState,
     undo: &mut Vec<UndoEntry>,
-    project: &crate::model::Project,
+    project: &Project,
 ) -> HistoryResponse {
     let mut resp = HistoryResponse::default();
     let mut changed = false;
 
-    // resolve row labels lazily (see the module doc): entry i's row describes snapshot i -> i+1
-    // (-> the live project for the top). A pre-set label (layout sentinels, tests) wins as-is.
-    let key = |e: &UndoEntry| (e.at.to_bits(), e.json.key());
-    let mut live_json: Option<String> = None; // serialized at most once, and only on a cache miss
-    for i in 0..undo.len() {
-        if !undo[i].label.is_empty() || state.labels.contains_key(&key(&undo[i])) {
-            continue;
-        }
-        let label = match undo.get(i + 1) {
-            Some(next) if next.json != LAYOUT_STEP => describe_change(&undo[i].json, &next.json),
-            // a layout sentinel above means the project state carried through it unchanged; compare
-            // against the next real snapshot, or the live project if there is none
-            _ => {
-                let next_real = undo[i + 1..].iter().find(|e| e.json != LAYOUT_STEP);
-                match next_real {
-                    Some(next) => describe_change(&undo[i].json, &next.json),
-                    None => {
-                        let live = live_json.get_or_insert_with(|| project.to_json());
-                        describe_change(&undo[i].json, live)
-                    }
-                }
-            }
-        };
-        state.labels.insert(key(&undo[i]), label);
-    }
-    let label_of = |state: &HistoryState, e: &UndoEntry| -> String {
-        if !e.label.is_empty() {
-            e.label.clone()
-        } else {
-            state.labels.get(&key(e)).cloned().unwrap_or_else(|| "Project edited".into())
-        }
-    };
+    // resolved lazily, once per entry (see the module doc)
+    let labels: Vec<String> = (0..undo.len()).map(|i| state.label_for(undo, i, project)).collect();
     let bg = crate::ui::markers_ui::menu_area(ui);
     let needle = state.search.to_lowercase();
-    let matches = |state: &HistoryState, e: &UndoEntry| {
+    let matches = |i: usize, e: &UndoEntry| {
         (state.category.is_none() || state.category == Some(e.category))
-            && (needle.is_empty() || label_of(state, e).to_lowercase().contains(&needle))
+            && (needle.is_empty() || labels[i].to_lowercase().contains(&needle))
     };
-    let visible: Vec<usize> = undo.iter().enumerate().filter(|(_, e)| matches(state, e)).map(|(i, _)| i).collect();
+    let visible: Vec<usize> = undo.iter().enumerate().filter(|(i, e)| matches(*i, e)).map(|(i, _)| i).collect();
     // layout rows are visible but NOT deletable - each is paired 1:1 with the separate layout undo
     // stack, and removing one desyncs that pairing (see the module doc)
     let deletable: Vec<usize> =
@@ -177,7 +194,7 @@ pub fn show(
                         let (r, _) = ui.allocate_exact_size(egui::vec2(14.0, 14.0), egui::Sense::hover());
                         crate::ui::tools::draw_glyph(ui.painter(), r, icon, ui.visuals().text_color());
                         ui.weak(time_of_day(e.at));
-                        ui.label(label_of(state, e));
+                        ui.label(&labels[i]);
                     });
                 })
                 .response
@@ -218,7 +235,7 @@ pub fn show(
             if let Some(out) =
                 rfd::FileDialog::new().add_filter("Markdown", &["md"]).set_file_name("history.md").save_file()
             {
-                let text = export_markdown(undo, &visible, |e| label_of(state, e));
+                let text = export_markdown(undo, &visible, |i| labels[i].clone());
                 if std::fs::write(&out, &text).is_ok() {
                     // best-effort convenience, matching the app's other "reveal the saved file" spots
                     crate::contextmenu::reveal(&out);
@@ -265,7 +282,7 @@ fn time_of_day(at: f64) -> String {
     format!("{:02}:{:02}:{:02}", secs_in_day / 3600, (secs_in_day / 60) % 60, secs_in_day % 60)
 }
 
-fn export_markdown(undo: &[UndoEntry], indices: &[usize], label_of: impl Fn(&UndoEntry) -> String) -> String {
+fn export_markdown(undo: &[UndoEntry], indices: &[usize], label_of: impl Fn(usize) -> String) -> String {
     let mut s = String::from("# Project History\n\n");
     let mut last_day: Option<i64> = None;
     for &i in indices {
@@ -279,7 +296,7 @@ fn export_markdown(undo: &[UndoEntry], indices: &[usize], label_of: impl Fn(&Und
             HistoryCategory::Editing => "editing",
             HistoryCategory::Layout => "layout",
         };
-        s.push_str(&format!("- `{}` [{cat}] {}\n", time_of_day(e.at), label_of(e)));
+        s.push_str(&format!("- `{}` [{cat}] {}\n", time_of_day(e.at), label_of(i)));
     }
     s
 }
@@ -433,6 +450,40 @@ mod tests {
         assert!(h.state.labels.is_empty(), "deleting entries must drop the derived-label cache");
     }
 
+    /// One name per step wherever it is said: a set label wins, else it is read off the two project states, a layout
+    /// step in between is stepped over, and Redo names the same step.
+    #[test]
+    fn label_for_names_each_step_by_what_it_changed() {
+        let step = |p: &Project, at: f64| UndoEntry { json: p.clone().into(), ..entry("", HistoryCategory::Editing, at) };
+        let mut p = Project::new();
+        let mut undo = vec![step(&p, 1.0)];
+        let id = p.add_text_clip(0.0, 5.0);
+        undo.push(step(&p, 2.0));
+        undo.push(UndoEntry { json: LAYOUT_STEP.into(), ..entry("Rearrange panels", HistoryCategory::Layout, 3.0) });
+        p.clip_mut(id).unwrap().x.value = 150.0;
+        undo.push(step(&p, 4.0));
+        p.clip_mut(id).unwrap().start = 2.0;
+        undo.push(UndoEntry { label: "Trim start".into(), ..step(&p, 5.0) });
+        p.clip_mut(id).unwrap().duration = 3.0;
+        let mut st = HistoryState::default();
+        let all: Vec<String> = (0..undo.len()).map(|i| st.label_for(&undo, i, &p)).collect();
+        assert_eq!(all, ["Add a clip", "Change position", "Rearrange panels", "Move a clip", "Trim start"]);
+        assert_eq!(st.label_for(&[], 0, &p), "");
+        // undone: the redo entry holds the state after the step
+        let live = undo.pop().unwrap().json.project().unwrap();
+        let redo = [step(&p, 6.0)];
+        assert_eq!(st.redo_label(&redo, &live), "Trim a clip");
+        assert_eq!(st.redo_label(&[], &live), "");
+        // a transition's length
+        let b = p.add_text_clip(5.0, 5.0);
+        let track = p.tracks.iter_mut().find(|t| t.clips.iter().any(|c| c.id == b)).unwrap();
+        let t = r#"{"id":90,"right":0,"kind":"CrossFade","duration":1.0}"#;
+        track.transitions = vec![crate::model::Transition { right: b, ..serde_json::from_str(t).unwrap() }];
+        let before = p.clone();
+        p.tracks.iter_mut().flat_map(|t| &mut t.transitions).for_each(|t| t.duration = 0.25);
+        assert_eq!(describe(&before, &p), "Change transition");
+    }
+
     // ---- ws:forgiveness ----
     #[test]
     fn history_restore_pushes_one_labeled_undo() {
@@ -477,7 +528,7 @@ mod tests {
     #[test]
     fn export_markdown_includes_only_the_given_indices() {
         let h = H::new();
-        let md = export_markdown(&h.undo, &[0, 2], |e| e.label.clone());
+        let md = export_markdown(&h.undo, &[0, 2], |i| h.undo[i].label.clone());
         assert!(md.contains("Added a clip"));
         assert!(md.contains("Edited effects"));
         assert!(!md.contains("Rearranged panels"));

@@ -25,6 +25,21 @@ pub(super) fn drop_target(
     }
 }
 
+/// Importing files not in the Library yet (`known` = how many it held before) pushed an undo step that also
+/// covers placing them. Files that were all there already pushed none, so placing them is its own step.
+fn placing_is_a_step(known: usize, now: usize) -> bool {
+    now <= known
+}
+
+/// `place_assets` for files just dropped and imported, as one undo step with the import.
+pub(super) fn place_dropped(app: &mut App, known: usize, ids: &[Id], at: f64, track: Option<usize>, mode: DropMode) {
+    let before = placing_is_a_step(known, app.project.assets.len()).then(|| app.project.clone());
+    let placed = app.place_assets(ids, at, track, mode);
+    if let Some(before) = before.filter(|_| !placed.is_empty()) {
+        app.push_undo_labeled(before, "Place media");
+    }
+}
+
 impl App {
     pub(super) fn handle_drops(&mut self, ctx: &egui::Context) {
         let dropped: Vec<PathBuf> = ctx.input(|i| i.raw.dropped_files.iter().filter_map(|f| f.path.clone()).collect());
@@ -36,6 +51,7 @@ impl App {
             return;
         }
         // drop point in window points: OS cursor (physical px) / ppp − client-area origin
+        #[cfg(windows)]
         let pos = ctx.input(|i| {
             let mut p = windows::Win32::Foundation::POINT::default();
             if !unsafe { GetCursorPos(&mut p) }.as_bool() {
@@ -43,6 +59,13 @@ impl App {
             }
             let inner = i.viewport().inner_rect?;
             Some(egui::pos2(p.x as f32 / i.pixels_per_point, p.y as f32 / i.pixels_per_point) - inner.min.to_vec2())
+        });
+        // (macOS: the OS cursor is in points already; egui's differ by its own zoom)
+        #[cfg(target_os = "macos")]
+        let pos = ctx.input(|i| {
+            let (x, y) = crate::mac::input::cursor()?;
+            let k = i.viewport().native_pixels_per_point.unwrap_or(i.pixels_per_point) / i.pixels_per_point;
+            Some(egui::pos2(x as f32 * k, y as f32 * k) - i.viewport().inner_rect?.min.to_vec2())
         });
         // ---- ws:assistant-chat ---- anything dropped on the Assistant goes into its composer
         if pos.is_some_and(|p| self.layout.rects.iter().any(|(pane, r)| *pane == Pane::Assistant && r.contains(p))) {
@@ -85,6 +108,7 @@ impl App {
         if dropped.is_empty() {
             return;
         }
+        let known = self.project.assets.len();
         let ids = self.open_or_import(&dropped);
         if ids.is_empty() {
             return;
@@ -100,7 +124,10 @@ impl App {
                 // ---- ws:source-monitor ----
                 // the drop-modifier table: Ctrl = Splice, Alt = Overwrite (replace edit on a clip body),
                 // Shift = Place on Top, none = Place
+                #[cfg(windows)]
                 let mode = DropMode::from_modifiers(ctx.input(|i| i.modifiers));
+                #[cfg(target_os = "macos")] // Finder is in front while it drags, so no key reaches this window
+                let mode = DropMode::from_modifiers(crate::mac::input::modifiers());
                 // Overwrite resolves/falls back for itself by the dropped asset's own kind (see
                 // `place()`'s Overwrite branch), so it gets the raw track under the pointer even when
                 // it's an audio lane - nulling it here (like Place/Splice, which expect a video-track
@@ -111,14 +138,14 @@ impl App {
                 } else {
                     track.filter(|&i| self.project.tracks[i].kind == TrackKind::Video)
                 };
-                self.place_assets(&ids, t, track_arg, mode);
+                place_dropped(self, known, &ids, t, track_arg, mode);
                 self.after_edit();
             }
             // ws:canvas-handles-monitor: onto the monitor = "put it here, now" - a free video track at
             // the playhead, through the same place_assets a timeline drop uses (DropMode::Place is
             // insert_at's old plain-drop behavior, its replacement per ws:source-monitor)
             DropTarget::Monitor => {
-                self.place_assets(&ids, self.playhead, None, DropMode::Place);
+                place_dropped(self, known, &ids, self.playhead, None, DropMode::Place);
                 self.after_edit();
             }
             DropTarget::Moodboard => {
@@ -148,6 +175,33 @@ impl App {
 mod tests {
     use super::*;
     use egui::{pos2, vec2, Rect};
+
+    /// A dropped file the Library already has imports without an undo step, so placing it brings its own.
+    #[test]
+    fn placing_known_files_is_its_own_undo_step() {
+        assert!(placing_is_a_step(3, 3), "nothing imported: placing needs a step");
+        assert!(!placing_is_a_step(3, 4), "the import's step covers it");
+        let scratch = std::env::temp_dir().join(format!("se-drop-step-test-{}", std::process::id()));
+        *crate::settings::TEST_DIR.lock().unwrap_or_else(|e| e.into_inner()) = Some(scratch);
+        let mut app = App::build(&egui::Context::default(), None, None);
+        *crate::settings::TEST_DIR.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        let a: crate::model::Asset = serde_json::from_str(
+            r#"{"id":0,"path":"C:/v.mp4","kind":"Video","duration":4.0,"width":64,"height":64,"fps":30.0}"#,
+        )
+        .unwrap();
+        app.set_project(Project::from_media(a), None);
+        app.undo.clear();
+        let (id, known) = (app.project.assets[0].id, app.project.assets.len());
+        let clips = |app: &App| app.project.all_clips().count();
+        let n = clips(&app);
+        place_dropped(&mut app, known, &[id], 10.0, None, DropMode::Place);
+        assert!(clips(&app) > n);
+        assert_eq!(app.undo.iter().map(|e| e.label.as_str()).collect::<Vec<_>>(), ["Place media"]);
+        app.act(Action::Undo);
+        assert_eq!(clips(&app), n, "one undo takes the drop back");
+        place_dropped(&mut app, known, &[], 10.0, None, DropMode::Place);
+        assert!(app.undo.is_empty(), "nothing placed, no step");
+    }
 
     /// The monitor branch is `drop_target(..) == Monitor` + `place_assets(ids, playhead, None, Place)`: the
     /// target decision and the placement it makes are each checked here (no headless `App` exists to

@@ -32,6 +32,12 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 // ---------------------------------------------------------------------------------------------------
 // where the helper is
 
+/// The helper's file name.
+#[cfg(windows)]
+const EXE: &str = "se-html.exe";
+#[cfg(target_os = "macos")]
+const EXE: &str = "se-html";
+
 /// `%APPDATA%\SimpleEditor\bin`
 pub fn bin_dir() -> PathBuf {
     crate::settings::Settings::dir().join("bin")
@@ -44,11 +50,11 @@ pub fn helper_exe() -> Option<PathBuf> {
     if let Some(p) = std::env::var_os("SE_HTML_HELPER").map(PathBuf::from).filter(|p| p.is_file()) {
         return Some(p);
     }
-    let own = bin_dir().join("se-html.exe");
+    let own = bin_dir().join(EXE);
     if own.is_file() {
         return Some(own);
     }
-    let beside = std::env::current_exe().ok()?.with_file_name("se-html.exe");
+    let beside = std::env::current_exe().ok()?.with_file_name(EXE);
     beside.is_file().then_some(beside)
 }
 
@@ -498,21 +504,21 @@ pub fn choose_with(setting: HtmlRenderer, src: &str, helper_installed: bool) -> 
                 let reason = (!f.blocks.is_empty()).then(|| format!("uses {}: may not draw as in a browser", f.blocks.join(", ")));
                 Choice { engine: Engine::Blitz, reason }
             } else {
-                Choice { engine: Engine::Edge, reason: Some("the fast renderer is not installed: rendering with Edge".into()) }
+                Choice { engine: Engine::Edge, reason: Some(format!("the fast renderer is not installed: rendering with {}", super::html::browser_label())) }
             }
         }
         HtmlRenderer::Auto => {
             if !helper_installed {
-                return Choice { engine: Engine::Edge, reason: Some("the fast renderer is not installed: rendering with Edge".into()) };
+                return Choice { engine: Engine::Edge, reason: Some(format!("the fast renderer is not installed: rendering with {}", super::html::browser_label())) };
             }
             // ponytail: one hash of the source for both lookups (a web page is ~1 MB, asked per layer per scan)
             let key = source_key(src);
             let f = scan_cached(src, key);
             if let Some(b) = f.blocks.first() {
-                return Choice { engine: Engine::Edge, reason: Some(format!("uses {b}: rendering with Edge")) };
+                return Choice { engine: Engine::Edge, reason: Some(format!("uses {b}: rendering with {}", super::html::browser_label())) };
             }
             if let Some(why) = failed_key(key) {
-                return Choice { engine: Engine::Edge, reason: Some(format!("the fast renderer failed ({why}): rendering with Edge")) };
+                return Choice { engine: Engine::Edge, reason: Some(format!("the fast renderer failed ({why}): rendering with {}", super::html::browser_label())) };
             }
             Choice { engine: Engine::Blitz, reason: f.notes.first().cloned() }
         }
@@ -545,6 +551,10 @@ pub fn parse_manifest(text: &str) -> Result<Manifest, String> {
     Ok(m)
 }
 
+#[cfg(target_os = "macos")]
+pub(crate) use crate::mac::addons::sha256 as sha256_of;
+
+#[cfg(windows)]
 pub(crate) fn sha256_of(path: &std::path::Path) -> Result<String, String> {
     let out = ffpipe::command(std::path::Path::new("certutil"))
         .args(["-hashfile"])
@@ -563,6 +573,9 @@ pub fn install(prog: &crate::engine::export::Progress) -> Result<PathBuf, String
     use crate::engine::library::Source;
     let src = Source::of(&crate::settings::Settings::load());
     prog.set(0.02, "Looking up the fast HTML renderer…");
+    #[cfg(target_os = "macos")]
+    let manifest_text = crate::engine::library::manifest(&src, crate::mac_manifest!("se-html"))?;
+    #[cfg(windows)]
     let manifest_text = match &src {
         Source::Dir(d) => std::fs::read_to_string(d.join("bin").join("se-html.json")).map_err(|e| format!("{}: {e}", d.join("bin").join("se-html.json").display()))?,
         Source::Url(_) => {
@@ -575,7 +588,7 @@ pub fn install(prog: &crate::engine::export::Progress) -> Result<PathBuf, String
     let m = parse_manifest(&manifest_text)?;
     let dir = bin_dir();
     std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-    let part = dir.join("se-html.exe.part");
+    let part = dir.join(format!("{EXE}.part"));
     prog.set(0.1, format!("Downloading the fast HTML renderer ({:.0} MB)…", m.size as f64 / 1048576.0));
     match &src {
         Source::Dir(d) if !m.url.contains("://") => {
@@ -600,10 +613,12 @@ pub fn install(prog: &crate::engine::export::Progress) -> Result<PathBuf, String
         Ok(_) => return fail("the download does not match its checksum".into()),
         Err(e) => return fail(e),
     }
-    let exe = dir.join("se-html.exe");
+    let exe = dir.join(EXE);
     shutdown(); // a running copy blocks the replace
     let _ = std::fs::remove_file(&exe);
     std::fs::rename(&part, &exe).map_err(|e| format!("{}: {e}", exe.display()))?;
+    #[cfg(target_os = "macos")]
+    crate::mac::addons::ready(&exe);
     // it must run and speak this protocol
     match Helper::spawn() {
         Ok(h) => h.close(),
@@ -641,7 +656,7 @@ pub fn start_install() {
 }
 
 pub(crate) fn curl(url: &str, dest: &std::path::Path, max_secs: u32) -> Result<(), String> {
-    let curl = ffpipe::find_exe("curl.exe", "").ok_or("curl.exe not found")?;
+    let curl = ffpipe::find_exe("curl.exe", "").ok_or(ffpipe::missing("curl.exe not found"))?;
     if let Some(d) = dest.parent() {
         std::fs::create_dir_all(d).map_err(|e| format!("{}: {e}", d.display()))?;
     }
@@ -684,7 +699,7 @@ mod tests {
         assert_eq!(choose_with(HtmlRenderer::Auto, plain, true), Choice { engine: Engine::Blitz, reason: None });
         let c = choose_with(HtmlRenderer::Auto, filt, true);
         assert_eq!(c.engine, Engine::Edge);
-        assert_eq!(c.reason.as_deref(), Some("uses a blend mode (mix-blend-mode): rendering with Edge"));
+        assert_eq!(c.reason, Some(format!("uses a blend mode (mix-blend-mode): rendering with {}", crate::engine::html::browser_label())));
         // the user insists: Blitz, with a warning
         let c = choose_with(HtmlRenderer::Blitz, filt, true);
         assert_eq!(c.engine, Engine::Blitz);

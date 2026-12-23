@@ -46,7 +46,7 @@ use crate::settings::{RecentAsset, Settings};
 use crate::theme::Palette;
 use crate::ui::confirm::{self, ConfirmAction};
 use crate::ui::menu;
-use crate::ui::tools::{draw_glyph, glyph_text_button, icon_button, Glyph};
+use crate::ui::tools::{draw_glyph, icon_button, Glyph};
 use crate::ui::{duration_text, label_color, DragPayload};
 use eframe::egui::{self, RichText};
 use std::collections::HashSet;
@@ -257,7 +257,7 @@ pub enum PlaceAt {
 /// `new_sequence`) - the caller then fills in the targets.
 fn place_verbs(ui: &mut egui::Ui, resp: &mut LibraryResponse) -> bool {
     let verbs = [
-        (Some(Glyph::Append), "Add to timeline at playhead", "Enter", PlaceAt::Playhead),
+        (Some(Glyph::Append), "Add to timeline at playhead", crate::hotkeys::words("Enter"), PlaceAt::Playhead),
         (None, "Append at sequence end", "", PlaceAt::End),
         (None, "Insert at playhead", "", PlaceAt::Insert),
         (None, "Overwrite at playhead", "", PlaceAt::Overwrite),
@@ -282,6 +282,8 @@ fn place_verbs(ui: &mut egui::Ui, resp: &mut LibraryResponse) -> bool {
 pub struct LibraryNav {
     pub add_to_timeline: Vec<Id>,
     pub remove: Vec<Id>,
+    /// The Mac's delete key was pressed with nothing selected here: it stays with the pane under the pointer.
+    pub nothing: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -333,33 +335,44 @@ pub fn nav(state: &mut LibraryState, key: NavKey) -> LibraryNav {
     out
 }
 
-/// Consume this frame's navigation keys (the caller has already checked the pane is hovered and no
-/// text field wants them) and fold them through `nav`. Ctrl+A selects every row (before the timeline's
+/// Consume this frame's navigation keys (the caller has already checked the pane is hovered) and fold them through `nav`. Ctrl+A selects every row (before the timeline's
 /// Select All sees it). Runs from a FRAME_HOOK, before `Hotkeys::poll`
 /// would hand ArrowUp/Down/Enter/Delete to the timeline. Space is left alone: it stays Play/Pause (the
 /// Source monitor's when it holds the clicked item, else the timeline's), never "add to timeline".
+/// Delete is taken only with something selected here (else it is about the timeline's clips, wherever the pointer
+/// rests), and the focused widget keeps its own (`ui::Keyboard`: a button Enter and the arrows, a text box all).
 pub fn keyboard(state: &mut LibraryState, ctx: &egui::Context) -> LibraryNav {
+    let kb = crate::ui::keyboard(ctx);
+    let free = |m, k| !kb.keeps(&egui::KeyboardShortcut::new(m, k));
+    let delete = state.any_selected();
+    let nothing = cfg!(target_os = "macos")
+        && !delete
+        && free(egui::Modifiers::NONE, egui::Key::Backspace)
+        && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Backspace));
     let keys: Vec<NavKey> = ctx.input_mut(|i| {
         [
             (egui::Key::ArrowUp, NavKey::Up),
             (egui::Key::ArrowDown, NavKey::Down),
             (egui::Key::Enter, NavKey::Open),
             (egui::Key::Delete, NavKey::Delete),
+            #[cfg(target_os = "macos")]
+            (egui::Key::Backspace, NavKey::Delete),
         ]
         .into_iter()
+        .filter(|(k, n)| free(egui::Modifiers::NONE, *k) && (delete || *n != NavKey::Delete))
         .filter(|(k, _)| i.consume_key(egui::Modifiers::NONE, *k))
         .map(|(_, n)| n)
         .collect()
     });
-    if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::F2)) {
+    if free(egui::Modifiers::NONE, egui::Key::F2) && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::F2)) {
         if let Some(id) = nav_targets(state).first() {
             state.rename_asset = Some((*id, String::new()));
         }
     }
-    if ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::A)) {
+    if free(egui::Modifiers::COMMAND, egui::Key::A) && ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::A)) {
         select_all(state);
     }
-    let mut out = LibraryNav::default();
+    let mut out = LibraryNav { nothing, ..Default::default() };
     for k in keys {
         let r = nav(state, k);
         out.add_to_timeline.extend(r.add_to_timeline);
@@ -556,6 +569,17 @@ impl LibraryState {
         self.kind_filter = 0;
         self.label_filter = 0;
         self.unused_only = false;
+    }
+
+    /// Something is picked that Add to Timeline can place.
+    pub fn has_media_selected(&self) -> bool {
+        !nav_targets(self).is_empty()
+    }
+
+    fn any_selected(&self) -> bool {
+        self.has_media_selected()
+            || self.sel_path.is_some()
+            || !(self.sel_paths.is_empty() && self.sel_folders.is_empty() && self.sel_seqs.is_empty())
     }
 
     /// Empty the set, keeping the anchor.
@@ -856,7 +880,7 @@ fn path_matches(path: &str, q: &str, kind: u8) -> bool {
         _ => true,
     };
     // the file name only: matching the whole path made every file under C:\pop\ a hit for "pop"
-    class_ok && (q.is_empty() || split_path(path).0.to_lowercase().contains(&q.to_lowercase()))
+    class_ok && (q.is_empty() || crate::paths::name(path).to_lowercase().contains(&q.to_lowercase()))
 }
 
 /// Same, plus the recent entry's own tags and colour label.
@@ -883,6 +907,10 @@ fn scan_dir(dir: &str) -> Option<Vec<(String, bool)>> {
         .ok()?
         .flatten()
         .filter_map(|e| {
+            #[cfg(target_os = "macos")]
+            if crate::engine::folder_import::hidden(&e, &e.file_name().to_string_lossy()) {
+                return None;
+            }
             let p = e.path().to_string_lossy().into_owned();
             let is_dir = e.file_type().map(|t| t.is_dir()).unwrap_or(false);
             (is_dir || ext_class(&p) != 0).then_some((p, is_dir))
@@ -906,6 +934,7 @@ fn kind_tag_for_class(c: u8) -> &'static str {
 /// Desktop, Downloads, Documents, Videos, Pictures, Music - the Media Browser's built-in roots, from
 /// the known-folder API (so a OneDrive-redirected Documents resolves), else %USERPROFILE%\<name>.
 /// Only the ones that exist; resolved once per run.
+#[cfg(windows)]
 fn known_folders() -> &'static [(&'static str, String)] {
     static DIRS: std::sync::OnceLock<Vec<(&'static str, String)>> = std::sync::OnceLock::new();
     DIRS.get_or_init(|| {
@@ -936,13 +965,27 @@ fn known_folders() -> &'static [(&'static str, String)] {
     })
 }
 
+#[cfg(target_os = "macos")]
+fn known_folders() -> &'static [(&'static str, String)] {
+    static DIRS: std::sync::OnceLock<Vec<(&'static str, String)>> = std::sync::OnceLock::new();
+    DIRS.get_or_init(|| {
+        let home = std::env::var("HOME").unwrap_or_default();
+        // (their names on disk, whatever language Finder shows them in; Videos is "Movies")
+        ["Desktop", "Downloads", "Documents", "Movies", "Pictures", "Music"]
+            .into_iter()
+            .map(|name| (name, format!("{home}/{name}")))
+            .filter(|(_, p)| std::path::Path::new(p).is_dir())
+            .collect()
+    })
+}
+
 /// A folder's own name (its last path segment).
 fn dir_name(p: &str) -> &str {
-    p.rsplit(['\\', '/']).find(|s| !s.is_empty()).unwrap_or(p)
+    p.rsplit(crate::paths::seps(p)).find(|s| !s.is_empty()).unwrap_or(p)
 }
 
 fn split_path(p: &str) -> (&str, &str) {
-    match p.rfind(['\\', '/']) {
+    match p.rfind(crate::paths::seps(p)) {
         Some(i) => (&p[i + 1..], &p[..i]),
         None => (p, ""),
     }
@@ -1009,7 +1052,12 @@ fn fallback_glyph(class: u8) -> Glyph {
 /// Paint `art` inside `rect` on the panel fill. The box is drawn even when empty, so names line up.
 fn paint_art(ui: &egui::Ui, rect: egui::Rect, art: Art, palette: &Palette) {
     let p = ui.painter();
-    p.rect_filled(rect, 2.0, palette.panel);
+    if crate::theme::aero() {
+        // ws:simplicity: a glassy, outlined frame behind every thumbnail and icon
+        crate::theme::gloss(p, rect, 4.0, palette.header, false);
+    } else {
+        p.rect_filled(rect, 2.0, palette.panel);
+    }
     match art {
         Art::Image(tex, [w, h]) if h > 0 => {
             let k = (rect.width() / w as f32).min(rect.height() / h as f32);
@@ -1020,7 +1068,11 @@ fn paint_art(ui: &egui::Ui, rect: egui::Rect, art: Art, palette: &Palette) {
                 egui::Color32::WHITE,
             );
         }
-        Art::Icon(g) => draw_glyph(p, rect, g, palette.text_dim),
+        // ws:simplicity (change 213): a real-looking colour icon where there is one
+        Art::Icon(g) => match crate::ui::color_icons::Kind::for_glyph(g) {
+            Some(k) => crate::ui::color_icons::paint(p, rect.shrink(rect.height() * 0.12), k),
+            None => draw_glyph(p, rect, g, palette.text_dim),
+        },
         _ => {}
     }
 }
@@ -1152,7 +1204,21 @@ fn row(
             } else {
                 egui::Color32::TRANSPARENT
             };
-            ui.painter().set(bg, egui::Shape::rect_filled(rect, 2.0, fill));
+            if crate::theme::aero() {
+                // ws:simplicity: selected and hovered rows are glossy and outlined; resting rows get a
+                // faint hairline under them so each one reads as its own line
+                let shapes = if selected {
+                    crate::theme::gloss_shapes(rect, 5.0, crate::theme::AERO_SELECT, false)
+                } else if ui.rect_contains_pointer(rect) {
+                    crate::theme::gloss_shapes(rect, 5.0, v.widgets.hovered.weak_bg_fill, false)
+                } else {
+                    let line = v.widgets.noninteractive.bg_stroke.color.gamma_multiply(0.5);
+                    vec![egui::Shape::line_segment([rect.left_bottom(), rect.right_bottom()], egui::Stroke::new(1.0, line))]
+                };
+                ui.painter().set(bg, egui::Shape::Vec(shapes));
+            } else {
+                ui.painter().set(bg, egui::Shape::rect_filled(rect, 2.0, fill));
+            }
         });
         // drag_source senses click_and_drag on one widget, so clicks, double-clicks, right-clicks and
         // drags all come off this response - no second click-sensing overlay to register.
@@ -1226,7 +1292,16 @@ fn tile(
         });
     });
     let r = src;
-    if selected {
+    if crate::theme::aero() {
+        // ws:simplicity: a clear outline round every item (thicker and accent-coloured when selected or
+        // under the pointer) so each one reads as its own card
+        let (wd, c) = match (selected, r.hovered()) {
+            (true, _) => (2.0, palette.selection),
+            (false, true) => (1.5, palette.accent),
+            _ => (1.0, palette.border),
+        };
+        ui.painter().rect_stroke(r.rect.expand(2.0), 6.0, egui::Stroke::new(wd, c), egui::StrokeKind::Inside);
+    } else if selected {
         ui.painter().rect_stroke(r.rect, 2.0, egui::Stroke::new(1.0, palette.selection), egui::StrokeKind::Inside);
     }
     // Put the button in the reserved slot on the name line, same reason as `row()`: appending it after
@@ -1336,12 +1411,17 @@ fn browser(
     let mut rows: Vec<(Pick, egui::Rect)> = Vec::new();
     let mut click: Option<(Pick, bool, bool)> = None;
     let mut rec: Option<RecOp> = None;
+    // Add to Timeline, under the list: always there once there is media, so a click on a row never moves the rows
+    let foot = if imported && !project.assets.is_empty() { add_row(ui, state, resp) } else { 0.0 };
     // the empty area's click / right-click, registered BEFORE the list: egui hit-tests the widget added
     // last, so every row, folder and button drawn below sits on top of it and only bare space reaches it
-    let bg = ui.interact(ui.available_rect_before_wrap(), ui.id().with("lib_empty_area"), egui::Sense::click());
+    let mut area = ui.available_rect_before_wrap();
+    area.max.y -= foot;
+    let bg = ui.interact(area, ui.id().with("lib_empty_area"), egui::Sense::click());
     // no drag-to-scroll: a drag across the list is a rubber band or a drag-and-drop, never a scroll
     let source = egui::scroll_area::ScrollSource { drag: false, ..Default::default() };
-    egui::ScrollArea::vertical().auto_shrink(false).scroll_source(source).show(ui, |ui| {
+    let list = egui::ScrollArea::vertical().max_height(area.height()).auto_shrink(false).scroll_source(source);
+    list.show(ui, |ui| {
         zoom_scroll(ui, state);
         if imported && state.view == 0 && !project.assets.is_empty() {
             columns_changed |= sort_header(ui, state, settings);
@@ -1573,6 +1653,34 @@ fn browser(
     }
 }
 
+/// The pane's bottom row: Enter over the list, as a button, and its twin for the end of the timeline (the second
+/// clip of a project: at the playhead it would lie on top of the first). A sequence picked on its own is nested. Returns the
+/// height it takes.
+fn add_row(ui: &mut egui::Ui, state: &LibraryState, resp: &mut LibraryResponse) -> f32 {
+    let h = ui.spacing().interact_size.y + 8.0;
+    let mut rect = ui.available_rect_before_wrap();
+    rect.min.y = rect.max.y - h;
+    let (ids, seq) = (nav_targets(state), state.sel_seqs.first().copied());
+    let mut bar = ui.new_child(egui::UiBuilder::new().max_rect(rect).layout(egui::Layout::left_to_right(egui::Align::Center)));
+    bar.add_space(4.0);
+    let tip = format!("Place it at the playhead ({})", crate::hotkeys::words("Enter"));
+    let r = bar.add_enabled(!ids.is_empty() || seq.is_some(), egui::Button::new("Add to Timeline"));
+    #[cfg(test)]
+    bar.ctx().data_mut(|d| d.insert_temp(egui::Id::new("lib_add_row"), r.rect));
+    let none = "Select media in the Library first";
+    let (add, append) = (r.on_hover_text(tip).on_disabled_hover_text(none).clicked(), {
+        let r = bar.add_enabled(!ids.is_empty(), egui::Button::new("Append"));
+        r.on_hover_text("Place it after the last clip").on_disabled_hover_text(none).clicked()
+    });
+    if add && ids.is_empty() {
+        resp.add_sequence = seq;
+    } else if add || append {
+        resp.add_to_timeline = ids;
+        resp.place = if append { PlaceAt::End } else { PlaceAt::Playhead };
+    }
+    h
+}
+
 // ---- ws:media-library ----
 
 fn column_title(c: &str) -> &'static str {
@@ -1635,7 +1743,7 @@ fn sort_items(ui: &mut egui::Ui, state: &mut LibraryState) {
         "Shortest first",
         "Video, audio, images, then the rest",
         "Most recently imported first",
-        "When the file was created on this PC, oldest first",
+        concat!("When the file was created on ", crate::paths::per_os!("this PC", "this Mac"), ", oldest first"),
         "When it was filmed or photographed (the camera's date in the file, else its modified date), oldest first",
     ];
     for (i, n) in ["Name", "Duration", "Kind", "Recent", "Date Created", "Date Recorded"].iter().enumerate() {
@@ -1660,26 +1768,30 @@ fn columns_items(ui: &mut egui::Ui, settings: &mut Settings, changed: &mut bool)
 
 /// A dashed drop target with a prompt - the Project view of a project with no media at all.
 fn empty_state(ui: &mut egui::Ui, palette: &Palette, resp: &mut LibraryResponse) {
-    let (rect, _) = ui.allocate_exact_size(egui::vec2(ui.available_width().max(80.0), 100.0), egui::Sense::hover());
+    // side by side, or under each other where the pane is too narrow for both
+    let w = ui.available_width().max(80.0);
+    let stacked = w < 262.0;
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(w, if stacked { 140.0 } else { 100.0 }), egui::Sense::hover());
     let r = rect.shrink(8.0);
     let stroke = egui::Stroke::new(1.0, palette.text_dim);
     let corners = [r.left_top(), r.right_top(), r.right_bottom(), r.left_bottom(), r.left_top()];
     for w in corners.windows(2) {
         ui.painter().extend(egui::Shape::dashed_line(&[w[0], w[1]], stroke, 6.0, 4.0));
     }
-    ui.painter().text(
-        r.center() - egui::vec2(0.0, 14.0),
-        egui::Align2::CENTER_CENTER,
-        "Drop video, audio or images here",
-        egui::TextStyle::Body.resolve(ui.style()),
-        palette.text_dim,
-    );
-    let slot = egui::Rect::from_center_size(r.center() + egui::vec2(-62.0, 14.0), egui::vec2(110.0, 22.0));
-    if ui.put(slot, egui::Button::new("Import media…")).clicked() {
+    let font = egui::TextStyle::Body.resolve(ui.style());
+    let mut job = egui::text::LayoutJob::simple("Drop video, audio or images here".into(), font, palette.text_dim, r.width() - 12.0);
+    job.halign = egui::Align::Center;
+    let prompt = ui.painter().layout_job(job);
+    let mid = r.center().y - if stacked { 34.0 } else { 14.0 };
+    ui.painter().galley(egui::pos2(r.center().x, mid - prompt.size().y / 2.0), prompt, palette.text_dim);
+    let at = if stacked { egui::vec2(0.0, 6.0) } else { egui::vec2(-62.0, 14.0) };
+    ui.spacing_mut().button_padding.x = 6.0; // (two fit side by side in the narrowest pane that has them so)
+    let slot = egui::Rect::from_center_size(r.center() + at, egui::vec2(116.0, ui.spacing().interact_size.y.max(22.0)));
+    if ui.put(slot, egui::Button::new("Import media…").wrap_mode(egui::TextWrapMode::Extend)).clicked() {
         resp.import = true;
     }
-    let slot = slot.translate(egui::vec2(120.0, 0.0));
-    if ui.put(slot, egui::Button::new("Import folder…")).on_hover_text("A folder becomes a bin").clicked() {
+    let slot = slot.translate(if stacked { egui::vec2(0.0, slot.height() + 6.0) } else { egui::vec2(124.0, 0.0) });
+    if ui.put(slot, egui::Button::new("Import folder…").wrap_mode(egui::TextWrapMode::Extend)).on_hover_text("A folder becomes a bin").clicked() {
         resp.import_folder = true;
     }
 }
@@ -1700,7 +1812,7 @@ fn zoom_scroll(ui: &egui::Ui, state: &mut LibraryState) {
 // ---- ws:library-surface ----
 
 /// The pane's one header row, in the panel fill so it never reads as content: search (fills what is
-/// left) · Filter ▾ · View ▾ · + Import.
+/// left) · Filter ▾ · View ▾ · + Import. In a pane too narrow for that, search and Filter ▾ are a second row.
 #[allow(clippy::too_many_arguments)]
 fn header(
     ui: &mut egui::Ui,
@@ -1711,10 +1823,20 @@ fn header(
     resp: &mut LibraryResponse,
     columns_changed: &mut bool,
 ) {
-    egui::Frame::new().fill(palette.panel).inner_margin(egui::Margin::symmetric(4, 3)).show(ui, |ui| {
+    egui::Frame::new().fill(crate::theme::strip(palette.panel)).inner_margin(egui::Margin::symmetric(4, 3)).show(ui, |ui| {
+        // every filter in one menu; the button says how many are on
+        let n_on = (state.kind_filter != 0) as u8 + (state.label_filter != 0) as u8 + state.unused_only as u8;
+        let title = if n_on > 0 { format!("Filter ({n_on}) ▾") } else { "Filter ▾".into() };
+        // right to left, so the button keeps its size and the search box takes the rest
+        let search = |ui: &mut egui::Ui, state: &mut LibraryState| {
+            let text = RichText::new(&title);
+            let text = if n_on > 0 { text.color(crate::theme::accent_ink(palette.accent)).strong() } else { text };
+            menu::button(ui, text, |ui| filter_menu(ui, state, labels, palette));
+            ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| search_box(ui, state, palette));
+        };
+        let mut one_row = true;
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 4.0;
-            // right to left, so the buttons keep their size and the search box takes the rest
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 let key = menu::shortcut(Action::ImportMedia);
                 let tip = if key.is_empty() {
@@ -1722,7 +1844,8 @@ fn header(
                 } else {
                     format!("Import media files ({key})")
                 };
-                if glyph_text_button(ui, Glyph::Letter('+'), "Import").on_hover_text(tip).clicked() {
+                // ws:simplicity (change 84): Import is the pane's one big main button
+                if crate::ui::tools::primary_button(ui, palette, Glyph::ImportArrow, "Import").on_hover_text(tip).clicked() {
                     resp.import = true;
                 }
                 let tip = "Import a folder as a bin: its sub-folders become nested bins";
@@ -1734,17 +1857,24 @@ fn header(
                     resp.import_folder = true;
                 }
                 menu::button(ui, "View ▾", |ui| view_menu(ui, state, settings, columns_changed));
-                // every filter in one menu; the button says how many are on
-                let n_on = (state.kind_filter != 0) as u8 + (state.label_filter != 0) as u8 + state.unused_only as u8;
-                let title = if n_on > 0 {
-                    RichText::new(format!("Filter ({n_on}) ▾")).color(palette.accent).strong()
-                } else {
-                    RichText::new("Filter ▾")
-                };
-                menu::button(ui, title, |ui| filter_menu(ui, state, labels, palette));
-                ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| search_box(ui, state, palette));
+                let font = egui::TextStyle::Button.resolve(ui.style());
+                let filter_w = ui.painter().layout_no_wrap(title.clone(), font, palette.text).size().x + 2.0 * ui.spacing().button_padding.x;
+                one_row = ui.available_width() >= SEARCH_MIN + 4.0 + filter_w;
+                if one_row {
+                    search(ui, state);
+                }
             });
         });
+        if !one_row {
+            ui.allocate_ui_with_layout(
+                egui::vec2(ui.available_width(), ui.spacing().interact_size.y),
+                egui::Layout::right_to_left(egui::Align::Center),
+                |ui| {
+                    ui.spacing_mut().item_spacing.x = 4.0;
+                    search(ui, state);
+                },
+            );
+        }
     });
     filter_chips(ui, state, labels, palette);
     ui.separator();
@@ -1767,7 +1897,7 @@ fn filter_chips(ui: &mut egui::Ui, state: &mut LibraryState, labels: &Labels, pa
     #[cfg(test)]
     ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new("lib_filter_chips"), true));
     let margin = egui::Margin { left: 4, right: 4, top: 0, bottom: 3 };
-    egui::Frame::new().fill(palette.panel).inner_margin(margin).show(ui, |ui| {
+    egui::Frame::new().fill(crate::theme::strip(palette.panel)).inner_margin(margin).show(ui, |ui| {
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing = egui::vec2(4.0, 3.0);
             if state.kind_filter != 0 {
@@ -1793,10 +1923,13 @@ fn filter_chips(ui: &mut egui::Ui, state: &mut LibraryState, labels: &Labels, pa
     });
 }
 
+/// The narrowest search box beside the buttons; with less room it gets a row of its own.
+const SEARCH_MIN: f32 = 62.0;
+
 /// The search field, as wide as the row allows: the magnifier and the clear ✕ sit inside its frame
-/// (in margins it always keeps, so the text never reflows when the ✕ appears).
+/// (in its margins: the right one is there only with the ✕, so a narrow box still shows its hint).
 fn search_box(ui: &mut egui::Ui, state: &mut LibraryState, palette: &Palette) {
-    let margin = egui::Margin { left: 22, right: 20, top: 2, bottom: 2 };
+    let margin = egui::Margin { left: 22, right: if state.search.is_empty() { 2 } else { 20 }, top: 2, bottom: 2 };
     // desired_width is the *text* width; the margins come on top
     let w = (ui.available_width() - f32::from(margin.left + margin.right)).max(24.0);
     let r = ui.add(egui::TextEdit::singleline(&mut state.search).hint_text("Search").margin(margin).desired_width(w));
@@ -2003,6 +2136,7 @@ fn info_window(
                 Pick::Folder(_) | Pick::Seq(_) => {}
             }
         });
+    crate::ui::esc_closes(ctx, &mut open);
     if !open {
         state.info = None;
     }
@@ -2371,7 +2505,10 @@ impl Tree<'_, '_> {
 
     fn folder_icon(&self, ui: &mut egui::Ui, g: Glyph) {
         let (rect, _) = ui.allocate_exact_size(egui::vec2(18.0, 14.0), egui::Sense::hover());
-        draw_glyph(ui.painter(), rect, g, self.palette.text_dim);
+        match crate::ui::color_icons::Kind::for_glyph(g) {
+            Some(k) => crate::ui::color_icons::paint(ui.painter(), rect, k),
+            None => draw_glyph(ui.painter(), rect, g, self.palette.text_dim),
+        }
     }
 
     /// Move what was dropped onto a folder row into that folder - the whole selection when the dragged
@@ -2504,7 +2641,7 @@ impl Tree<'_, '_> {
                     }
                     subs.sort_by(|a, b| crate::engine::folder_import::natural_cmp(a, b));
                     let known = self.asset_paths();
-                    disk = l.files.iter().filter(|f| !known.contains(&f.to_ascii_lowercase())).cloned().collect();
+                    disk = l.files.iter().filter(|f| !known.contains(&crate::paths::key(f))).cloned().collect();
                     if l.files.is_empty() && l.dirs.is_empty() {
                         note = Some("(empty)");
                     }
@@ -2571,7 +2708,7 @@ impl Tree<'_, '_> {
     /// Lower-case paths of every asset, once per frame.
     fn asset_paths(&mut self) -> &HashSet<String> {
         let p = self.project;
-        self.asset_paths.get_or_insert_with(|| p.assets.iter().map(|a| a.path.to_ascii_lowercase()).collect())
+        self.asset_paths.get_or_insert_with(|| p.assets.iter().map(|a| crate::paths::key(&a.path)).collect())
     }
 
     /// A search over the Library also finds files in the linked folders that have been listed (opened)
@@ -2592,7 +2729,7 @@ impl Tree<'_, '_> {
             hits.extend(l.files.iter().filter(|f| path_matches(f, &q, kind)).cloned());
         }
         let known = self.asset_paths();
-        hits.retain(|f| !known.contains(&f.to_ascii_lowercase()));
+        hits.retain(|f| !known.contains(&crate::paths::key(f)));
         hits.sort_by(|a, b| crate::engine::folder_import::natural_cmp(split_path(a).0, split_path(b).0));
         hits.dedup();
         self.linked_rows = true;
@@ -2697,8 +2834,11 @@ impl Tree<'_, '_> {
             if !offline && menu::row(ui, None, "Refresh", "").clicked() {
                 self.state.linked.forget(&dir);
             }
-            if menu::row(ui, Some(Glyph::Folder), "Reveal in Explorer", "").clicked() {
+            if menu::row(ui, Some(Glyph::Folder), crate::paths::per_os!("Reveal in Explorer", "Reveal in Finder"), "").clicked() {
+                #[cfg(windows)]
                 let _ = std::process::Command::new("explorer").arg(&dir).spawn();
+                #[cfg(target_os = "macos")]
+                crate::mac::workspace::open(&dir.to_string_lossy());
             }
             if !top {
                 return;
@@ -3028,6 +3168,7 @@ impl Tree<'_, '_> {
                         ProxyStatus::Ready => ui.weak("proxy"),
                         ProxyStatus::Queued => ui.weak("proxy queued"),
                         ProxyStatus::Building(f) => ui.weak(format!("proxy {:.0} %", f * 100.0)),
+                        ProxyStatus::Failed => ui.weak("proxy failed"),
                         ProxyStatus::NotNeeded => continue,
                     },
                     _ => continue,
@@ -3055,6 +3196,10 @@ impl Tree<'_, '_> {
                         ProxyStatus::Building(f) => format!("Building proxy - {:.0} %", f * 100.0),
                         _ => "Proxy queued (builds run one at a time)".to_string(),
                     });
+                }
+                // the Proxy column says it in words while it is shown
+                ProxyStatus::Failed if !columns.iter().any(|c| c == "proxy") => {
+                    ui.weak("proxy failed").on_hover_text("The original plays instead");
                 }
                 _ => {}
             }
@@ -3114,6 +3259,7 @@ impl Tree<'_, '_> {
                 format!("{} · proxy {:.0} %", asset_tag(a), f * 100.0)
             }
             crate::media::proxy::ProxyStatus::Queued => format!("{} · proxy queued", asset_tag(a)),
+            crate::media::proxy::ProxyStatus::Failed => format!("{} · proxy failed", asset_tag(a)),
             _ => asset_tag(a).to_string(),
         };
         if a.parent.is_some() {
@@ -3232,7 +3378,7 @@ impl Tree<'_, '_> {
             {
                 self.resp.replace_media = Some(first.id);
             }
-            if menu::row(ui, Some(Glyph::Folder), "Reveal in Explorer", "").clicked() {
+            if menu::row(ui, Some(Glyph::Folder), crate::paths::per_os!("Reveal in Explorer", "Reveal in Finder"), "").clicked() {
                 crate::contextmenu::reveal(std::path::Path::new(&first.path));
             }
             // ---- ws:parity-io ----
@@ -3389,8 +3535,11 @@ impl Tree<'_, '_> {
             if menu::row(ui, None, "Refresh", "").clicked() {
                 self.state.dirs.retain(|(p, _)| !p.starts_with(path));
             }
-            if menu::row(ui, Some(Glyph::Folder), "Reveal in Explorer", "").clicked() {
+            if menu::row(ui, Some(Glyph::Folder), crate::paths::per_os!("Reveal in Explorer", "Reveal in Finder"), "").clicked() {
+                #[cfg(windows)]
                 let _ = std::process::Command::new("explorer").arg(path).spawn();
+                #[cfg(target_os = "macos")]
+                crate::mac::workspace::open(path);
             }
             // the folder (every folder in the selection, when this one is part of it) becomes a bin
             if menu::row(ui, Some(Glyph::ImportArrow), "Import folder as bin", "")
@@ -3563,7 +3712,7 @@ impl Tree<'_, '_> {
                 let sel = self.state.sel_paths.iter().filter(|p| std::path::Path::new(p).is_dir());
                 self.resp.open_paths.extend(sel.map(PathBuf::from));
             }
-            if menu::row(ui, Some(Glyph::Folder), "Reveal in Explorer", "").clicked() {
+            if menu::row(ui, Some(Glyph::Folder), crate::paths::per_os!("Reveal in Explorer", "Reveal in Finder"), "").clicked() {
                 crate::contextmenu::reveal(std::path::Path::new(&first));
             }
             if !recent {
@@ -4607,6 +4756,53 @@ mod tests {
         assert_eq!(got.add_to_timeline, vec![1], "Enter added once; Space added nothing");
     }
 
+    /// Select, then the button under the list: the same as Enter. It is there (greyed) before anything is selected.
+    #[test]
+    fn add_to_timeline_button_places_the_selection() {
+        let mut project = Project::new();
+        let ids: Vec<Id> = (0..3)
+            .map(|i| project.add_asset(crate::model::Asset { path: format!("C:/m/clip{i}.mp4"), ..asset(0, ClipKind::Video, 5.0) }))
+            .collect();
+        let (mut settings, mut state) = (Settings::default(), LibraryState::default());
+        let mut pane = Pane::new(260.0, 400.0); // as narrow as beside the Preview at 1280
+        let (shapes, _) = pane.step(&mut state, &mut project, &mut settings, vec![]);
+        let at = text_rect(&shapes, "Add to Timeline").expect("drawn before a selection").center();
+        let row = text_rect(&shapes, "clip1.mp4").unwrap().center();
+        let click = |p| press(p, egui::PointerButton::Primary);
+        let (_, r) = pane.step(&mut state, &mut project, &mut settings, click(at));
+        assert!(r.add_to_timeline.is_empty(), "greyed");
+        pane.step(&mut state, &mut project, &mut settings, click(row));
+        let (shapes, _) = pane.step(&mut state, &mut project, &mut settings, vec![]);
+        assert_eq!(text_rect(&shapes, "clip1.mp4").unwrap().center(), row, "the rows stay put");
+        let (_, r) = pane.step(&mut state, &mut project, &mut settings, click(at));
+        assert_eq!((r.add_to_timeline, r.place), (vec![ids[1]], PlaceAt::Playhead));
+        assert_eq!(state.sel_ids, vec![ids[1]], "still selected");
+        let end = text_rect(&shapes, "Append").unwrap();
+        assert!(end.right() < 260.0);
+        let (_, r) = pane.step(&mut state, &mut project, &mut settings, click(end.center()));
+        assert_eq!((r.add_to_timeline, r.place), (vec![ids[1]], PlaceAt::End));
+        // empty: Import is the thing to press
+        let (shapes, _) = pane.step(&mut LibraryState::default(), &mut Project::new(), &mut settings, vec![]);
+        assert!(text_rect(&shapes, "Add to Timeline").is_none());
+    }
+
+    /// The pointer resting over the Library does not swallow a Delete meant for the timeline's clips.
+    #[test]
+    fn delete_over_the_library_needs_a_selection() {
+        let left = |state: &mut LibraryState| {
+            let ctx = egui::Context::default();
+            let (mut left, mut nav) = (false, LibraryNav::default());
+            let _ = ctx.run(egui::RawInput { events: vec![key(egui::Key::Delete)], ..Default::default() }, |ctx| {
+                nav = keyboard(state, ctx);
+                left = ctx.input(|i| i.key_pressed(egui::Key::Delete));
+            });
+            (left, nav.remove)
+        };
+        assert_eq!(left(&mut LibraryState { visible: vec![1, 2], ..Default::default() }), (true, vec![]));
+        assert_eq!(left(&mut LibraryState { sel_ids: vec![2], ..Default::default() }), (false, vec![2]));
+        assert_eq!(left(&mut LibraryState { sel_folders: vec!["Bin".into()], ..Default::default() }), (false, vec![]));
+    }
+
     /// A saved bin reproduces the exact filter it was saved from, search text included.
     #[test]
     fn smart_bin_save_and_apply_round_trips_filters() {
@@ -4866,7 +5062,7 @@ mod tests {
         assert!(top.top() < recent.top(), "known folders sit above Recent");
         pane.step(&mut state, &mut project, &mut settings, press(top.center(), egui::PointerButton::Secondary));
         let (shapes, _) = pane.step(&mut state, &mut project, &mut settings, vec![]);
-        assert!(text_rect(&shapes, "Reveal in Explorer").is_some() && text_rect(&shapes, "Unlink folder").is_none());
+        assert!(text_rect(&shapes, crate::paths::per_os!("Reveal in Explorer", "Reveal in Finder")).is_some() && text_rect(&shapes, "Unlink folder").is_none());
     }
 
     /// A folder in the Media Browser imports as a bin: its menu hands the folder's path to the app, which
@@ -5012,11 +5208,14 @@ mod tests {
             });
         };
         frame(&mut state);
-        let t0 = std::time::Instant::now();
-        for _ in 0..10 {
-            frame(&mut state);
-        }
-        let ms = t0.elapsed().as_secs_f64() * 1000.0 / 10.0;
+        // (the quickest of ten: the other tests share the processor, and what this looks for is in every frame)
+        let ms = (0..10)
+            .map(|_| {
+                let t0 = std::time::Instant::now();
+                frame(&mut state);
+                t0.elapsed().as_secs_f64() * 1000.0
+            })
+            .fold(f64::MAX, f64::min);
         println!("library: 1000 assets, list view: {ms:.2} ms/frame");
         assert_eq!(state.visible.len(), 1000);
         // ponytail: every row is still laid out (no show_rows virtualisation, the tree is not
@@ -5111,15 +5310,16 @@ mod tests {
         pane.step(state, project, settings, press(row.center(), egui::PointerButton::Primary)).1
     }
 
-    /// The header is ONE row, even at 300 px: search, Filter ▾, View ▾ and + Import side by side and
+    /// The header is ONE row, even at 320 px (300 px has room for it in a Mac's font but not in Segoe UI:
+    /// then `a_narrow_header_covers_nothing`): search, Filter ▾, View ▾ and + Import side by side and
     /// inside the pane. New ▾, More ▾, Import URL…, the selection strip and the bottom preview are gone.
     #[test]
-    fn header_is_one_row_that_fits_300px() {
+    fn header_is_one_row_that_fits_320px() {
         let mut project = Project::new();
         project.add_asset(asset(0, ClipKind::Video, 5.0));
         let mut settings = Settings::default();
         let mut state = LibraryState { selected: Some(project.assets[0].id), ..Default::default() };
-        let mut pane = Pane::new(300.0, 600.0);
+        let mut pane = Pane::new(320.0, 600.0);
         pane.ytdlp = true;
         pane.step(&mut state, &mut project, &mut settings, vec![]);
         let (shapes, _) = pane.step(&mut state, &mut project, &mut settings, vec![]);
@@ -5127,13 +5327,59 @@ mod tests {
         for label in ["Filter ▾", "View ▾", "Import"] {
             let r = text_rect(&shapes, label).unwrap_or_else(|| panic!("{label} not drawn"));
             assert!((r.center().y - search.center().y).abs() < 6.0, "{label} is off the search row: {r:?} {search:?}");
-            assert!(r.right() <= 300.0, "{label} runs past the pane edge: {r:?}");
+            assert!(r.right() <= 320.0, "{label} runs past the pane edge: {r:?}");
         }
         assert!(search.width() > 60.0, "the search box keeps room to type: {search:?}");
         for gone in ["New", "More", "Import URL", "1 selected", "Click a file", "Select a file", "description"] {
             assert!(text_rect(&shapes, gone).is_none(), "{gone:?} is still on screen");
         }
         assert!(text_rect(&shapes, "Browse").is_none(), "the Browse view is its own pane now");
+    }
+
+    /// A narrow Library (the Plan page's, any page's in a small window) covers none of its header's controls: search,
+    /// Filter, View and Import are apart from each other and inside the pane, with filters on too.
+    #[test]
+    fn a_narrow_header_covers_nothing() {
+        let mut project = Project::new();
+        project.add_asset(asset(0, ClipKind::Video, 5.0));
+        let mut settings = Settings::default();
+        for filters in [false, true] {
+            for w in (190..460).step_by(5) {
+                let mut state = LibraryState { kind_filter: filters as u8, unused_only: filters, ..Default::default() };
+                let mut pane = Pane::new(w as f32, 600.0);
+                pane.step(&mut state, &mut project, &mut settings, vec![]);
+                let (shapes, _) = pane.step(&mut state, &mut project, &mut settings, vec![]);
+                let search = pane.ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::new("lib_search_rect"))).expect("search");
+                let filter = if filters { "Filter (2) ▾" } else { "Filter ▾" };
+                let mut at = vec![("search", search)];
+                for label in [filter, "View ▾", "Import"] {
+                    at.push((label, text_rect(&shapes, label).unwrap_or_else(|| panic!("{w} pt: {label} not drawn"))));
+                }
+                for (i, (a, ra)) in at.iter().enumerate() {
+                    assert!(ra.left() >= 0.0 && ra.right() <= w as f32, "{w} pt: {a} runs past the pane: {ra:?}");
+                    for (b, rb) in &at[i + 1..] {
+                        assert!(!ra.intersects(*rb), "{w} pt: {a} {ra:?} is over {b} {rb:?}");
+                    }
+                }
+                assert!(search.width() >= 60.0, "{w} pt: the box shows its own hint: {search:?}");
+            }
+        }
+    }
+
+    /// The empty Library's prompt and both its buttons are whole in a narrow pane too.
+    #[test]
+    fn an_empty_narrow_library_shows_both_buttons() {
+        let (mut project, mut settings) = (Project::new(), Settings::default());
+        for w in (190..460).step_by(5) {
+            let (mut state, mut pane) = (LibraryState::default(), Pane::new(w as f32, 600.0));
+            pane.step(&mut state, &mut project, &mut settings, vec![]);
+            let (shapes, _) = pane.step(&mut state, &mut project, &mut settings, vec![]);
+            let at = ["Import media…", "Import folder…", "Drop video, audio or images here"].map(|t| (t, text_rect(&shapes, t).unwrap_or_else(|| panic!("{w} pt: {t}"))));
+            for (i, (t, r)) in at.iter().enumerate() {
+                assert!(r.left() > 8.0 && r.right() < w as f32 - 8.0, "{w} pt: {t} is cut: {r:?}");
+                assert!(at[i + 1..].iter().all(|(_, o)| !o.intersects(*r)), "{w} pt: {t} is under another: {at:?}");
+            }
+        }
     }
 
     /// Right-click on bare space is the pane-level menu: every verb the header lost lives there.

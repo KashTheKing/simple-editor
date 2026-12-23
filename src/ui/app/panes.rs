@@ -38,6 +38,33 @@ impl App {
             Pane::Library => library_pane::draw(self, ui, false),
             Pane::MediaBrowser => library_pane::draw(self, ui, true),
             Pane::Inspector => {
+                // ws:simplicity (change 202): with nothing selected the Inspector gets out of the way - a
+                // calm empty state, not a wall of project fields. Project settings are one click away.
+                let nothing = self.selection.is_empty() && self.sel_transitions.is_empty();
+                let show_project_id = egui::Id::new("inspector_show_project");
+                let show_project = ui.data(|d| d.get_temp::<bool>(show_project_id)).unwrap_or(false);
+                if self.settings.inspector_auto && nothing && !show_project {
+                    ui.add_space(24.0);
+                    ui.vertical_centered(|ui| {
+                        ui.label(egui::RichText::new("Nothing selected").size(18.0).strong());
+                        ui.add_space(4.0);
+                        ui.label(egui::RichText::new("Click a clip to change it here.").weak());
+                        ui.add_space(12.0);
+                        let b = egui::Button::new(egui::RichText::new("Project settings").size(14.0)).min_size(egui::vec2(160.0, 30.0));
+                        if ui.add(b).on_hover_text("Size, frame rate, length and colour of the whole project").clicked() {
+                            ui.data_mut(|d| d.insert_temp(show_project_id, true));
+                        }
+                    });
+                    return;
+                }
+                if !nothing && show_project {
+                    ui.data_mut(|d| d.insert_temp(show_project_id, false));
+                }
+                if self.settings.inspector_auto && nothing && show_project {
+                    if ui.button("← Back").on_hover_text("Hide the project settings").clicked() {
+                        ui.data_mut(|d| d.insert_temp(show_project_id, false));
+                    }
+                }
                 let changed = {
                     let App {
                         project, selection, sel_transitions, playhead, undo, redo, fonts, palette, settings, ..

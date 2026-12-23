@@ -157,10 +157,19 @@ fn digits(it: &mut std::iter::Peekable<std::str::Chars>) -> String {
 }
 
 /// Hidden or system (Windows attributes), or a dot-name: skipped without being counted.
+#[cfg(windows)]
 fn hidden(e: &std::fs::DirEntry, name: &str) -> bool {
     use std::os::windows::fs::MetadataExt;
     const HIDDEN_OR_SYSTEM: u32 = 0x2 | 0x4;
     name.starts_with('.') || e.metadata().is_ok_and(|m| m.file_attributes() & HIDDEN_OR_SYSTEM != 0)
+}
+
+/// Hidden in Finder (`chflags hidden`), a dot-name (`.DS_Store`, the `._name` halves on other disks), or a
+/// package that Finder shows as one file (a Photos library): skipped without being counted.
+#[cfg(target_os = "macos")]
+pub(crate) fn hidden(e: &std::fs::DirEntry, name: &str) -> bool {
+    use std::os::macos::fs::MetadataExt;
+    name.starts_with('.') || e.metadata().is_ok_and(|m| m.st_flags() & libc::UF_HIDDEN != 0) || crate::paths::is_package(&e.path())
 }
 
 /// A bin name from a user/folder name: no path separators, no edge whitespace.
@@ -266,13 +275,13 @@ pub struct Applied {
 /// placeholder asset filed under its bin. Asset paths are compared the way `asset_by_path` does
 /// (ASCII case-insensitive), through one set - a 5 000-file folder must not be a 5 000 x 5 000 scan.
 pub fn apply(project: &mut Project, scan: &Scan) -> Applied {
-    let mut known: HashSet<String> = project.assets.iter().map(|a| a.path.to_ascii_lowercase()).collect();
+    let mut known: HashSet<String> = project.assets.iter().map(|a| crate::paths::key(&a.path)).collect();
     let mut done = Applied::default();
     for bin in &scan.bins {
         project.add_folder(&bin.name);
         for f in &bin.files {
             let path = f.to_string_lossy().into_owned();
-            if !known.insert(path.to_ascii_lowercase()) {
+            if !known.insert(crate::paths::key(&path)) {
                 done.reused += 1;
                 continue;
             }

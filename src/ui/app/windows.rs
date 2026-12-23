@@ -1,6 +1,27 @@
 use super::*;
 
 impl App {
+    /// The imported timeline becomes the project, once unsaved work is settled.
+    fn use_import(&mut self) {
+        self.confirm_discard_then(move |app| {
+            if let Some(r) = app.import_ui.report.take() {
+                app.set_project(r.project, None);
+                app.toast("Imported timeline is now the project");
+            }
+            app.import_ui.open = false;
+        });
+    }
+
+    /// An import with nothing to report needs no click. Its report stays behind the unsaved-changes question, so
+    /// Cancel there throws nothing away.
+    pub(super) fn take_clean_import(&mut self) {
+        let clean = |r: &crate::engine::import::ImportReport| r.problems() == 0 && r.missing_media == 0;
+        if self.import_ui.open && !self.import_ui.taken && self.import_ui.report.as_ref().is_some_and(clean) {
+            self.import_ui.taken = true;
+            self.use_import();
+        }
+    }
+
     pub(super) fn name_window(ctx: &egui::Context, title: &str, field: &mut Option<String>) -> Option<String> {
         let mut name = field.take()?;
         let mut open = true;
@@ -15,6 +36,7 @@ impl App {
                 r.request_focus();
             }
             let enter = r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+            cancel = r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Escape));
             ui.horizontal(|ui| {
                 if (ui.button("Save").clicked() || enter) && !name.trim().is_empty() {
                     done = Some(name.trim().to_string());
@@ -24,6 +46,7 @@ impl App {
                 }
             });
         });
+        crate::ui::esc_closes(ctx, &mut open);
         if done.is_some() || cancel || !open {
             done
         } else {
@@ -60,6 +83,7 @@ impl App {
                 ui.weak("Saved next to the source as <name>_converted.<ext> and added to the library.");
                 start = ui.button("Convert").clicked();
             });
+            crate::ui::esc_closes(ctx, &mut open);
             match (open, start) {
                 (_, true) => {
                     self.convert_dialog = None;
@@ -193,12 +217,7 @@ impl App {
                     self.thumbs.set_backend(b);
                 }
                 if self.settings.cache_mb != cache_before {
-                    self.player.set_cache_bytes(crate::playback::cache_budget_bytes(self.settings.cache_mb));
-                    if let Some(s) = self.source.as_mut() {
-                        s.player.set_cache_bytes(
-                            crate::playback::cache_budget_bytes(self.settings.cache_mb) / super::gpu::SOURCE_CACHE_DIV,
-                        );
-                    }
+                    health_ctl::reconcile(self);
                 }
                 if self.settings.context_menu != ctxmenu_before {
                     let r = if self.settings.context_menu {
@@ -261,6 +280,9 @@ impl App {
             }
         }
         // imported timeline report - "Use this project" swaps it in
+        // ws:simplicity (change 83): a clean import (nothing missing, nothing skipped) skips the report
+        // and goes straight to "Use this project"; the report opens only when something went wrong
+        self.take_clean_import();
         if self.import_ui.open {
             let accept = {
                 let App { import_ui: st, palette, .. } = self;
@@ -269,13 +291,7 @@ impl App {
             // ask first: cancelling the unsaved-changes prompt must keep the report (and the ffprobes
             // that built it), not throw the whole import away
             if accept {
-                self.confirm_discard_then(move |app| {
-                    if let Some(r) = app.import_ui.report.take() {
-                        app.set_project(r.project, None);
-                        app.toast("Imported timeline is now the project");
-                    }
-                    app.import_ui.open = false;
-                });
+                self.use_import();
             }
         }
         // export progress and Export Frame: the Rendering pane (render_pane.rs, ws:panels-multiscreen)

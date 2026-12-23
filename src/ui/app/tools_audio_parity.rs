@@ -236,6 +236,7 @@ fn tone_window(app: &mut App, ctx: &egui::Context) {
             }
         });
     });
+    crate::ui::esc_closes(ctx, &mut keep);
     if let Some((wave, hz, db, secs)) = make {
         let at = app.playhead;
         match start_tone(app, wave, hz, db, secs, at) {

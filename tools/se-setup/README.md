@@ -26,3 +26,19 @@ Build: `scripts/release.ps1` (or `cargo build --release` here). Tests: `cargo te
 against a scratch folder and an in-memory registry; on Windows one more test uses the real registry under
 `HKCU\Software\SimpleEditorSetupTest\<pid>`. `SE_FFMPEG_ZIP=<zip>` adds a test that unpacks the real
 FFmpeg build.
+
+## macOS
+
+There is no macOS build of this program (`cargo run` there says so and exits), because each of its jobs has a native
+form:
+
+| On Windows | On a Mac |
+|---|---|
+| install, shortcuts | the disk image `scripts/release.sh` makes: drag the app to Applications |
+| `.sedit`, right-click ▸ Edit with Simple Editor | the file types in `assets/mac/Info.plist.in`: Finder ▸ Open With |
+| FFmpeg and add-ons as install options | Settings ▸ Add-ons in the app |
+| `update.exe` | download the new disk image and replace the app. Neither app checks for updates by itself |
+| `uninstall.exe` | drag the app to the Trash; Remove preferences = also delete `SimpleEditor` in `~/Library/Application Support` and in `~/Library/Caches` |
+
+The updater looks for `simple-editor.exe` in the latest GitHub release: attach the disk image to the same release,
+and make any release without the exe with `--latest=false`.

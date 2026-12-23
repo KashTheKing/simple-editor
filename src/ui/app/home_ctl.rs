@@ -63,7 +63,7 @@ pub(super) fn boot(app: &mut App) {
 }
 
 /// Nothing loaded: the state Home stands in for.
-fn nothing_loaded(app: &App) -> bool {
+pub(super) fn nothing_loaded(app: &App) -> bool {
     app.project_path.is_none() && app.project.is_blank() // the whole project, not the timeline tab in front
 }
 

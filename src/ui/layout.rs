@@ -357,6 +357,17 @@ impl Pane {
         if name.eq_ignore_ascii_case("Device Emulator") {
             return Some(Pane::Emulator);
         }
+        // ws:simplicity (change 35): the names before the plain-labels sweep still find their panes
+        for (old, p) in [
+            ("Platform Emulator", Pane::Emulator),
+            ("Rendering", Pane::Rendering),
+            ("Project Context", Pane::Context),
+            ("Find a Reference", Pane::References),
+        ] {
+            if name.eq_ignore_ascii_case(old) {
+                return Some(p);
+            }
+        }
         Pane::ALL.iter().copied().find(|p| p.title().eq_ignore_ascii_case(name))
     }
     pub fn title(self) -> &'static str {
@@ -390,13 +401,13 @@ impl Pane {
             Pane::Animator => "Animator",
             Pane::Voiceover => "Voiceover",
             Pane::Transcript => "Transcript",
-            Pane::Rendering => "Rendering",
+            Pane::Rendering => "Export Progress",
             Pane::BeatAligner => "Beat Aligner",
             Pane::Playlists => "Playlists",
-            Pane::Emulator => "Platform Emulator",
+            Pane::Emulator => "Device Preview",
             Pane::ScreenRecording => "Screen Recording",
-            Pane::Context => "Project Context", // feat/styles-context
-            Pane::References => "Find a Reference", // feat/reference-clips
+            Pane::Context => "Project Notes", // feat/styles-context
+            Pane::References => "References", // feat/reference-clips
             Pane::ScriptEditor => "Script Editor",
             Pane::Plugins => "Plugins",
             Pane::Plugin(n) => crate::engine::plugins::panel::slot_title(n),
@@ -445,6 +456,11 @@ pub struct Layout {
     /// tab bar to it, since a group with more tabs than fit would otherwise hide the tab it switched to.
     #[serde(skip)]
     pub scroll_to: Option<Pane>,
+    /// The window size its tab bars were last scrolled for, and how many draws ago: a page just opened, a window
+    /// just resized and a tab just picked bring the front tabs into view for a few draws (a bar only finds
+    /// its little arrows, which take room from the tabs, on the draw after).
+    #[serde(skip)]
+    settled: (egui::Vec2, u8),
     /// Where each undocked pane's window was last: `[x, y, w, h]` in points - the outer position (what
     /// `ViewportBuilder::with_position` takes) and the inner size (`with_inner_size`). Kept after the
     /// pane docks, so undocking it again puts the window back where it was.
@@ -620,7 +636,7 @@ impl Layout {
     }
 
     /// The Color page: a big [Preview] beside [Inspector | Nodes | Gallery] on top, [Clips | Timeline] in one
-    /// panel across the middle, [Color Wheels] · [Curves] · [Scopes] along the bottom.
+    /// panel across the middle, [Color Wheels | Curves | Scopes] as one tabbed strip along the bottom.
     pub fn color_layout() -> Self {
         use egui_tiles::LinearDir::{Horizontal, Vertical};
         let mut tiles = egui_tiles::Tiles::default();
@@ -629,13 +645,38 @@ impl Layout {
         let side = Self::tabs(t, &[Pane::Inspector, Pane::Nodes, Pane::Presets], 0);
         let top = Self::linear(t, Horizontal, &[(preview, 0.68), (side, 0.32)]);
         let edit = Self::tabs(t, &[Pane::Clips, Pane::Timeline], 0);
-        let grade = t.insert_pane(Pane::Grade);
-        let curves = t.insert_pane(Pane::Curves);
-        let scopes = t.insert_pane(Pane::Scopes);
-        let bottom = Self::linear(t, Horizontal, &[(grade, 0.5), (curves, 0.25), (scopes, 0.25)]);
+        // ws:simplicity (change 42): Color Wheels | Curves | Scopes as tabs of one bottom strip, not three tiles
+        let bottom = Self::tabs(t, &[Pane::Grade, Pane::Curves, Pane::Scopes], 0);
         let root = Self::linear(t, Vertical, &[(top, 0.50), (edit, 0.19), (bottom, 0.31)]);
         Self::stack_unplaced(t, side);
         Self::new(egui_tiles::Tree::new("layout", root, tiles))
+    }
+
+    /// A Color page saved while its wheels, curves and scopes were three tiles in a row: the same page with them in one
+    /// strip, as `color_layout` has it now. `None` when they are not in that row (somebody arranged them) or it can't be read.
+    pub fn color_strip(json: &str) -> Option<String> {
+        use egui_tiles::Container::{Linear, Tabs};
+        let mut l = Self::from_json(json)?;
+        let tiles = &l.tree.tiles;
+        // a pane's tile in the row: the tab group it has to itself
+        let slot = |p: Pane| {
+            let id = tiles.find_pane(&p)?;
+            let group = tiles.parent_of(id)?;
+            matches!(tiles.get_container(group)?, Tabs(t) if t.children == [id]).then_some((id, group))
+        };
+        let [grade, curves, scopes] = [slot(Pane::Grade)?, slot(Pane::Curves)?, slot(Pane::Scopes)?];
+        let row = tiles.parent_of(grade.1)?;
+        let Linear(lin) = tiles.get_container(row)? else { return None };
+        if lin.children != [grade.1, curves.1, scopes.1] {
+            return None;
+        }
+        for (id, _) in [curves, scopes] {
+            l.tree.move_tile_to_container(id, grade.1, usize::MAX, false);
+        }
+        if let Some(egui_tiles::Tile::Container(Tabs(t))) = l.tree.tiles.get_mut(grade.1) {
+            t.set_active(grade.0);
+        }
+        Some(l.to_json())
     }
 
     /// The Audio page: [Library | Media Browser | Gallery (Audio side)] · [Preview] · [Voiceover |
@@ -740,6 +781,7 @@ impl Layout {
             glow: Vec::new(),
             rects: Vec::new(),
             scroll_to: None,
+            settled: Default::default(),
             popped_rects: Vec::new(),
             opened: Vec::new(),
             rect_moved: None,
@@ -1430,6 +1472,8 @@ struct Behaviour<'a> {
     actions: Vec<Action>,
     /// `Layout.scroll_to`, taken: that tab scrolls its bar to itself this frame.
     scroll_to: Option<Pane>,
+    /// Every front tab scrolls its bar to itself this frame (`Layout.settled`).
+    reveal: bool,
     // ---- ws:panels-multiscreen ----
     /// Move to window ▸ picks: (pane, screen number; 1 = main).
     move_to: Vec<(Pane, u8)>,
@@ -1478,7 +1522,33 @@ impl egui_tiles::Behavior<Pane> for Behaviour<'_> {
             self.hovered = Some(*pane);
         }
         self.panes.push((*pane, ui.max_rect()));
-        (self.draw)(ui, *pane);
+        // ws:simplicity: Aero gives every pane a softly shaded, clearly outlined frame, whose rounded edge the
+        // pane's own controls keep clear of. The pictures and the timeline fill their pane to its straight edges.
+        let fills = matches!(pane, Pane::Preview | Pane::Source | Pane::Timeline);
+        if crate::theme::aero() && fills {
+            let r = ui.max_rect();
+            crate::theme::aero_sheet(ui.painter(), r);
+            (self.draw)(ui, *pane);
+            crate::theme::aero_edge(ui.painter(), r);
+        } else if crate::theme::aero() {
+            crate::theme::aero_frame(ui.painter(), ui.max_rect(), ui.visuals().dark_mode);
+            let inner = ui.max_rect().shrink2(egui::vec2(9.0, 8.0));
+            let mut ui = ui.new_child(egui::UiBuilder::new().max_rect(inner).layout(*ui.layout()));
+            ui.shrink_clip_rect(inner.expand(3.0));
+            if inner.width() < 260.0 {
+                // a narrow pane has no width to give to roomy buttons
+                ui.spacing_mut().button_padding.x = 6.0;
+                ui.spacing_mut().item_spacing.x = 6.0;
+            }
+            (self.draw)(&mut ui, *pane);
+        } else {
+            (self.draw)(ui, *pane);
+        }
+        // usability: several keys go to the pane under the pointer (Delete, Copy, Paste): mark it
+        if crate::ui::always_show() && self.hovered == Some(*pane) {
+            let accent = ui.visuals().selection.stroke.color.gamma_multiply(0.5);
+            ui.painter().rect_stroke(ui.max_rect(), 0.0, egui::Stroke::new(1.0, accent), egui::StrokeKind::Inside);
+        }
         egui_tiles::UiResponse::None
     }
     fn tab_title_for_pane(&mut self, pane: &Pane) -> egui::WidgetText {
@@ -1533,8 +1603,9 @@ impl egui_tiles::Behavior<Pane> for Behaviour<'_> {
         // locked, a tab only clicks: no drag starts, so nothing re-docks by accident
         let sense = if self.chrome.locked { egui::Sense::click() } else { egui::Sense::click_and_drag() };
         let mut tab_response = ui.interact(tab_rect, id, sense).on_hover_cursor(self.tab_hover_cursor_icon());
-        if pane.is_some() && pane == self.scroll_to {
-            ui.scroll_to_rect(tab_rect, None);
+        if pane.is_some() && (pane == self.scroll_to || (self.reveal && state.active && !timeline)) {
+            // (at once: an animated scroll would still be on its way when the last of these draws is done)
+            ui.scroll_to_rect_animation(tab_rect, None, egui::style::ScrollAnimation::none());
         }
         // the strip's hit areas, registered after the tab so they win the pointer over it (the icon stays
         // the pane's own: a drag from there re-docks the Timeline)
@@ -1650,7 +1721,7 @@ impl egui_tiles::Behavior<Pane> for Behaviour<'_> {
             // the theme's override_text_color is baked into the title galley: force the tab's own colour
             ui.painter().galley_with_override_text_color(tp, galley, text_color);
             // ---- ws:timeline-tabs ----: each timeline drawn like a pane tab - the active one in the accent
-            // (cozy) or the active tab fill and outline (sharp), the others lit on hover; × while hovered
+            // (cozy) or the active tab fill and outline (sharp), the others lit on hover; × fainter at rest
             let on = egui_tiles::TabState { active: true, ..Default::default() };
             for (i, g) in strip.into_iter().enumerate() {
                 let (x, rect, close_r) = spots[i];
@@ -1680,7 +1751,9 @@ impl egui_tiles::Behavior<Pane> for Behaviour<'_> {
                     text_color
                 };
                 ui.painter().galley(egui::pos2(x, inner.center().y - g.size().y / 2.0), g, color);
-                if closable && names[i].1 && hovered {
+                if closable && names[i].1 {
+                    // at rest as faint as the + beside the tabs: a click there closes the tab either way
+                    let color = if hovered { color } else { color.gamma_multiply(0.6) };
                     if hot[i].1 {
                         let fill = color.gamma_multiply(0.2);
                         ui.painter().rect_filled(close_r.shrink2(egui::vec2(1.0, 5.0)), 3.0, fill);
@@ -1777,6 +1850,9 @@ impl egui_tiles::Behavior<Pane> for Behaviour<'_> {
         button_response
     }
     fn tab_bar_color(&self, visuals: &egui::Visuals) -> egui::Color32 {
+        if crate::theme::aero() {
+            return crate::theme::AERO_BAR; // swapped for the glossy bar by `theme::aero_post_paint`
+        }
         self.chrome.tab_bar.unwrap_or_else(|| {
             if visuals.dark_mode {
                 visuals.extreme_bg_color
@@ -1793,9 +1869,18 @@ impl egui_tiles::Behavior<Pane> for Behaviour<'_> {
         ui: &mut egui::Ui,
         tile_id: egui_tiles::TileId,
         _tabs: &egui_tiles::Tabs,
-        _scroll_offset: &mut f32,
+        scroll_offset: &mut f32,
     ) {
         self.tab_bars.push(ui.max_rect()); // ws:ui-kit: the whole bar - see `grab_cursor_fix`
+        // the mouse wheel over a tab bar slides its tabs (wheel down = later tabs), so a crowded bar never
+        // needs its little arrows; sideways scrolling the tab strip already takes itself, and egui_tiles
+        // clamps the offset to the tabs' width
+        if ui.rect_contains_pointer(ui.max_rect()) {
+            let step = ui.input(|i| i.smooth_scroll_delta.y);
+            if step != 0.0 {
+                *scroll_offset = (*scroll_offset - step).max(0.0);
+            }
+        }
         if self.maximized.is_some() {
             return; // the maximised tree is a stand-in: a pane added to it would vanish on restore
         }
@@ -1812,6 +1897,9 @@ impl egui_tiles::Behavior<Pane> for Behaviour<'_> {
             })
         });
         r.inner.response.on_hover_text("Add panel").on_disabled_hover_text("Every panel is already open");
+        // (egui_tiles draws its scroll arrows next, in this ui, and counts on 20 pt: a roomy look's padding would
+        // put them over the last tab)
+        ui.spacing_mut().button_padding.x = 2.0;
     }
     fn simplification_options(&self) -> egui_tiles::SimplificationOptions {
         egui_tiles::SimplificationOptions { all_panes_must_have_tabs: true, ..Default::default() }
@@ -1919,6 +2007,15 @@ pub fn show(
         .map(|&(p, at)| (p, 1.0 - now.duration_since(at).as_secs_f32() / GLOW_SECS))
         .filter(|&(_, a)| a > 0.0)
         .collect();
+    let size = ctx.content_rect().size();
+    if layout.settled.0 != size || layout.scroll_to.is_some() {
+        layout.settled = (size, 0);
+    }
+    let reveal = layout.settled.1 < 4;
+    if reveal {
+        layout.settled.1 += 1;
+        ctx.request_repaint();
+    }
     let mut beh = Behaviour {
         draw,
         chrome,
@@ -1939,6 +2036,7 @@ pub fn show(
         add: Vec::new(),
         actions: Vec::new(),
         scroll_to: layout.scroll_to.take(),
+        reveal,
         move_to: Vec::new(),
         screen: 1,
         tabs: Vec::new(),
@@ -2056,7 +2154,10 @@ pub fn show(
             }
             on_viewport(ctx);
             crate::ui::titlebar::window(ctx, &title);
-            egui::CentralPanel::default().show(ctx, |ui| draw(ui, pane));
+            egui::CentralPanel::default().show(ctx, |ui| {
+                crate::theme::aero_frame(ui.painter(), ui.max_rect().expand(7.0), ui.visuals().dark_mode);
+                draw(ui, pane)
+            });
         });
     }
     // ---- ws:panels-multiscreen ---- each screen window: its own tree, same chrome and pane drawing
@@ -2162,6 +2263,7 @@ fn show_screen(
         add: Vec::new(),
         actions: Vec::new(),
         scroll_to: None,
+        reveal: false,
         move_to: Vec::new(),
         screen: sw.screen,
         tabs: Vec::new(),
@@ -2950,6 +3052,10 @@ mod tests {
 
     /// One frame of `show` in a bare 1200x800 window.
     fn frame(ctx: &egui::Context, l: &mut Layout, chrome: &Chrome, events: Vec<egui::Event>, t: f64) -> Shown {
+        frame_out(ctx, l, chrome, events, t).0
+    }
+
+    fn frame_out(ctx: &egui::Context, l: &mut Layout, chrome: &Chrome, events: Vec<egui::Event>, t: f64) -> (Shown, egui::FullOutput) {
         let input = egui::RawInput {
             screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1200.0, 800.0))),
             time: Some(t),
@@ -2957,10 +3063,40 @@ mod tests {
             ..Default::default()
         };
         let mut out = Shown::default();
-        let _ = ctx.run(input, |ctx| {
+        let full = ctx.run(input, |ctx| {
             egui::CentralPanel::default().show(ctx, |ui| out = show(ctx, ui, l, chrome, &mut |_, _| {}, &mut |_| {}));
         });
-        out
+        (out, full)
+    }
+
+    // ---- usability ----
+    /// "Keep controls visible" outlines the pane under the pointer, the one Delete and Copy go to; never without
+    /// the setting, and it asks for no repaint.
+    #[test]
+    fn the_pane_that_has_the_keys_is_outlined_when_asked() {
+        let ctx = egui::Context::default();
+        ctx.set_fonts(crate::theme::test_fonts());
+        let icons = BTreeMap::new();
+        let chrome =
+            Chrome { icons: &icons, tab_bar: None, cozy: true, editing: None, locked: false, monitors: 1, timelines: vec![] };
+        let mut l = Layout::default_layout();
+        frame(&ctx, &mut l, &chrome, vec![], 0.0);
+        let at = egui::Event::PointerMoved(egui::pos2(600.0, 300.0));
+        let mut outlined = |ev: Vec<egui::Event>, t: f64| {
+            let out = frame_out(&ctx, &mut l, &chrome, ev, t).1;
+            let col = ctx.style().visuals.selection.stroke.color.gamma_multiply(0.5);
+            let n = out.shapes.iter().filter(|c| matches!(&c.shape, egui::Shape::Rect(r) if r.stroke.color == col)).count();
+            n
+        };
+        assert_eq!(outlined(vec![at.clone()], 0.1), 0);
+        crate::ui::set_always_show(true);
+        assert_eq!(outlined(vec![at], 0.2), 1);
+        outlined(vec![egui::Event::PointerGone], 0.3);
+        assert_eq!(outlined(vec![], 0.4), 0);
+        for i in 0..5 {
+            outlined(vec![], 1.0 + i as f64);
+        }
+        assert!(!ctx.has_requested_repaint());
     }
 
     fn button(pos: egui::Pos2, pressed: bool) -> egui::Event {
@@ -3006,6 +3142,16 @@ mod tests {
             *t += 1.0; // two clicks this close together would read as a double-click (maximise)
             got
         };
+        // usability: the pointer is nowhere near, and the × that closes a tab is on it (none on Main)
+        let out = frame_out(&ctx, &mut l, &chrome, vec![], t).1;
+        let cross = |part: egui::Id| {
+            let (r, want) = (ctx.read_response(part).unwrap().rect, Glyph::Cross.icon().unwrap().to_string());
+            out.shapes.iter().any(|c| match &c.shape {
+                egui::Shape::Text(t) => t.galley.text() == want && r.expand(1.0).contains(t.visual_bounding_rect().center()),
+                _ => false,
+            })
+        };
+        assert!(cross(tab.with(("tl_close", 1))) && cross(tab.with(("tl_close", 2))) && !cross(tab.with(("tl_tab", 0))));
         let primary = egui::PointerButton::Primary;
         assert_eq!(click(&mut l, at(tab.with(("tl_tab", 1))), primary, &mut t), vec![TabCmd::Switch(1)]);
         let active = click(&mut l, at(tab.with(("tl_tab", 0))), primary, &mut t);
@@ -3102,5 +3248,29 @@ mod tests {
         let mut v: serde_json::Value = serde_json::from_str(&l.to_json()).unwrap();
         v.as_object_mut().unwrap().remove("popped_rects");
         assert!(Layout::from_json(&v.to_string()).unwrap().popped_rects.is_empty());
+    }
+
+    /// #178: a Color page saved with its three tiles comes back with one strip; one somebody rearranged stays.
+    #[test]
+    fn an_old_color_page_gets_its_strip() {
+        use egui_tiles::LinearDir::{Horizontal, Vertical};
+        let old = |bottom: &[Pane]| {
+            let mut tiles = egui_tiles::Tiles::default();
+            let t = &mut tiles;
+            let preview = Layout::tabs(t, &[Pane::Preview, Pane::Timeline, Pane::Inspector], 0);
+            let parts: Vec<_> = bottom.iter().map(|&p| (Layout::tabs(t, &[p], 0), 0.3)).collect();
+            let row = Layout::linear(t, Horizontal, &parts);
+            let root = Layout::linear(t, Vertical, &[(preview, 0.7), (row, 0.3)]);
+            Layout::stack_unplaced(t, preview);
+            Layout::new(egui_tiles::Tree::new("layout", root, tiles)).to_json()
+        };
+        let new = Layout::color_strip(&old(&[Pane::Grade, Pane::Curves, Pane::Scopes])).expect("three tiles in a row");
+        let l = Layout::from_json(&new).unwrap();
+        let group = |p| l.tree.tiles.parent_of(l.tree.tiles.find_pane(&p).unwrap());
+        assert!(group(Pane::Grade) == group(Pane::Curves) && group(Pane::Curves) == group(Pane::Scopes));
+        assert!(in_front(&l, Pane::Grade) && !in_front(&l, Pane::Scopes));
+        assert!(Layout::color_strip(&new).is_none(), "once");
+        assert!(Layout::color_strip(&old(&[Pane::Scopes, Pane::Grade, Pane::Curves])).is_none(), "another order is somebody's own");
+        assert!(Layout::color_strip(&Layout::color_layout().to_json()).is_none() && Layout::color_strip("{}").is_none());
     }
 }

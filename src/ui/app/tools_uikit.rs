@@ -182,6 +182,8 @@ fn parse_mods(s: &str) -> Result<egui::Modifiers, String> {
     for part in s.split('+').map(str::trim).filter(|p| !p.is_empty()) {
         match part.to_ascii_lowercase().as_str() {
             "ctrl" | "control" => m = m | egui::Modifiers::COMMAND | egui::Modifiers::CTRL,
+            #[cfg(target_os = "macos")]
+            "cmd" | "command" => m = m | egui::Modifiers::COMMAND | egui::Modifiers::MAC_CMD,
             "shift" => m = m | egui::Modifiers::SHIFT,
             "alt" => m = m | egui::Modifiers::ALT,
             other => return Err(format!("unknown modifier '{other}'")),

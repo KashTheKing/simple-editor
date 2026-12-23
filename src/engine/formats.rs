@@ -129,7 +129,7 @@ pub fn embed_subtitles(video: &Path, srt: &str, out: Option<&Path>, lang: &str) 
     if srt.trim().is_empty() {
         return Err("there are no subtitles to embed".into());
     }
-    let exe = crate::media::ffpipe::ffmpeg_exe().ok_or("ffmpeg.exe not found")?;
+    let exe = crate::media::ffpipe::ffmpeg_exe().ok_or(crate::media::ffpipe::missing("ffmpeg.exe not found"))?;
     let tmp = mux_temp(video);
     let subs = tmp.with_extension("srt");
     std::fs::write(&subs, srt).map_err(|e| format!("{}: {e}", subs.display()))?;

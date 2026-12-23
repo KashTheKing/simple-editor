@@ -522,6 +522,14 @@ pub fn assign(wants: &[SlotWant], media: &[(Id, bool)], cycle: bool) -> Vec<Opti
 }
 
 /// The folders a sound slot's hint is looked for in: your Video Assets SFX folder, then Music.
+#[cfg(target_os = "macos")]
+pub fn sound_roots() -> Vec<PathBuf> {
+    let Some(home) = std::env::home_dir() else { return Vec::new() };
+    [home.join("Movies").join("Video Assets").join("SFX"), home.join("Music")].into_iter().filter(|p| p.is_dir()).collect()
+}
+
+/// The folders a sound slot's hint is looked for in: your Video Assets SFX folder, then Music.
+#[cfg(windows)]
 pub fn sound_roots() -> Vec<PathBuf> {
     let Some(home) = std::env::var_os("USERPROFILE").map(PathBuf::from) else { return Vec::new() };
     [home.join("Videos").join("Video Assets").join("SFX"), home.join("Music")].into_iter().filter(|p| p.is_dir()).collect()
@@ -1194,13 +1202,42 @@ pub struct Exported {
     pub empty: usize,
 }
 
+/// (On a Mac: a path from its root, one a Windows project carried in, or a `file:` address of either.)
+#[cfg(target_os = "macos")]
+fn is_abs(s: &str) -> bool {
+    const TOPS: &[&str] = &["Users", "Volumes", "private", "var", "tmp", "Library", "Applications", "System", "opt", "usr", "home", "Network"];
+    let top = |p: &str| p.strip_prefix('/').and_then(|r| r.split_once('/')).is_some_and(|(t, _)| TOPS.contains(&t));
+    !s.contains('\n') && (crate::paths::is_windows(s) && s.len() > 2 || s.starts_with("file:/") || top(s) || (s.matches('/').count() > 1 && s.starts_with('/') && Path::new(s).exists()))
+}
+
+#[cfg(windows)]
 fn is_abs(s: &str) -> bool {
     let b = s.as_bytes();
     (b.len() > 2 && b[0].is_ascii_alphabetic() && b[1] == b':' && (b[2] == b'\\' || b[2] == b'/')) || s.starts_with("\\\\")
 }
 
+#[cfg(windows)]
 fn base_name(s: &str) -> String {
     s.rsplit(['\\', '/']).next().unwrap_or(s).to_string()
+}
+
+/// (A Mac's file name may hold what Windows refuses: the file has to unpack there too.)
+#[cfg(target_os = "macos")]
+fn base_name(s: &str) -> String {
+    let n = s.rsplit(crate::paths::seps(s)).next().unwrap_or(s);
+    n.chars().map(|c| if r#"<>:"/\|?*"#.contains(c) || c.is_control() { '_' } else { c }).collect()
+}
+
+/// The home folder inside a longer text (a page's own source, a script): the user's name goes with it.
+#[cfg(target_os = "macos")]
+fn hide_home(s: &mut String) {
+    if let Some(h) = std::env::home_dir().map(|h| h.to_string_lossy().into_owned()).filter(|h| h.len() > 1) {
+        for h in [h.replace(' ', "%20"), h] {
+            if s.contains(&h) {
+                *s = s.replace(&h, "~");
+            }
+        }
+    }
 }
 
 /// No string of the header may be a path on the sender's computer (a LUT, a linked HTML file...): such a
@@ -1208,6 +1245,8 @@ fn base_name(s: &str) -> String {
 fn scrub(v: &mut Value) {
     match v {
         Value::String(s) if is_abs(s) => *s = base_name(s),
+        #[cfg(target_os = "macos")]
+        Value::String(s) => hide_home(s),
         Value::Array(a) => a.iter_mut().for_each(scrub),
         Value::Object(o) => o.values_mut().for_each(scrub),
         _ => {}

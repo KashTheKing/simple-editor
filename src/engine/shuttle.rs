@@ -134,6 +134,7 @@ pub fn default_buttons() -> Vec<String> {
 }
 
 /// (vendor, product) from a HID interface path such as `\\?\hid#vid_0b33&pid_0030#7&...`.
+#[cfg(any(windows, test))]
 pub fn ids_of(path: &str) -> Option<(u16, u16)> {
     let p = path.to_ascii_lowercase();
     let hex = |key: &str| {
@@ -176,6 +177,34 @@ impl Drop for Reader {
     }
 }
 
+/// macOS has no device files for HID: `mac::hid` hands over the same reports.
+#[cfg(target_os = "macos")]
+fn run(stop: &AtomicBool, send: &dyn Fn(Msg)) {
+    let heard = listen(stop, send);
+    crate::mac::hid::watch(VENDOR, &|| stop.load(Ordering::Relaxed), &heard);
+}
+
+/// HID events in, messages out: `Decoder` starts afresh with each device.
+#[cfg(target_os = "macos")]
+fn listen<'a>(stop: &'a AtomicBool, send: &'a dyn Fn(Msg)) -> impl Fn(crate::mac::hid::Event) + 'a {
+    use crate::mac::hid::Event as Hid;
+    let dec = std::cell::RefCell::new(Decoder::default());
+    move |e| match e {
+        _ if stop.load(Ordering::Relaxed) => {}
+        Hid::Opened(pid) => {
+            dec.take();
+            send(Msg::Connected(model(pid)));
+        }
+        Hid::Report(r) => {
+            if let Some(r) = parse(r) {
+                dec.borrow_mut().feed(r).into_iter().for_each(|e| send(Msg::Event(e)));
+            }
+        }
+        Hid::Closed => send(Msg::Disconnected),
+    }
+}
+
+#[cfg(windows)]
 fn run(stop: &AtomicBool, send: &dyn Fn(Msg)) {
     use std::io::Read;
     while !stop.load(Ordering::Relaxed) {
@@ -213,6 +242,7 @@ fn run(stop: &AtomicBool, send: &dyn Fn(Msg)) {
     }
 }
 
+#[cfg(windows)]
 fn sleep_unless(stop: &AtomicBool, secs: f64) {
     let end = std::time::Instant::now() + std::time::Duration::from_secs_f64(secs);
     while !stop.load(Ordering::Relaxed) && std::time::Instant::now() < end {
@@ -220,10 +250,13 @@ fn sleep_unless(stop: &AtomicBool, secs: f64) {
     }
 }
 
+#[cfg(windows)]
 windows::core::link!("cfgmgr32.dll" "system" fn CM_Get_Device_Interface_List_SizeW(len: *mut u32, guid: *const windows::core::GUID, device: *const u16, flags: u32) -> u32);
+#[cfg(windows)]
 windows::core::link!("cfgmgr32.dll" "system" fn CM_Get_Device_Interface_ListW(guid: *const windows::core::GUID, device: *const u16, buffer: *mut u16, len: u32, flags: u32) -> u32);
 
 /// Every present HID interface path (`GUID_DEVINTERFACE_HID`).
+#[cfg(windows)]
 fn hid_paths() -> Vec<String> {
     const HID: windows::core::GUID = windows::core::GUID::from_u128(0x4d1e55b2_f16f_11cf_88cb_001111000030);
     let mut len = 0u32;
@@ -241,6 +274,7 @@ fn hid_paths() -> Vec<String> {
 }
 
 /// A double-NUL-terminated UTF-16 list.
+#[cfg(any(windows, test))]
 fn split_multi_sz(buf: &[u16]) -> Vec<String> {
     buf.split(|c| *c == 0).filter(|s| !s.is_empty()).map(String::from_utf16_lossy).collect()
 }
@@ -270,6 +304,35 @@ mod tests {
         assert_eq!(d.feed(Report { shuttle: -2, jog: 1, buttons: 1 << 14 }), vec![Event::Shuttle(-2), Event::Jog(-2)]);
         assert!(d.feed(Report { shuttle: -2, jog: 1, buttons: 1 << 14 }).is_empty(), "no change, no events");
         assert_eq!(d.feed(Report { shuttle: 0, jog: 1, buttons: 1 << 14 }), vec![Event::Shuttle(0)]);
+    }
+
+    /// The Mac reader: reports as IOKit delivers them (no report id in front), a plug-in and an unplug.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn mac_reports_become_the_same_messages() {
+        use crate::mac::hid::Event as Hid;
+        let (stop, log) = (AtomicBool::new(false), std::cell::RefCell::new(Vec::new()));
+        let send = |m: Msg| {
+            log.borrow_mut().push(match m {
+                Msg::Connected(n) => n.to_string(),
+                Msg::Disconnected => "gone".into(),
+                Msg::Event(e) => format!("{e:?}"),
+            })
+        };
+        let on = listen(&stop, &send);
+        on(Hid::Opened(0x0020));
+        on(Hid::Report(&[0, 0x40, 0, 0, 0])); // where the wheel happens to be
+        on(Hid::Report(&[0, 0x41, 0, 0, 0])); // one detent right
+        on(Hid::Report(&[2, 0x41, 0, 0x10, 0])); // the ring at 2, the ShuttleXpress's first button (5)
+        on(Hid::Report(&[0, 0x41, 0, 0, 0]));
+        on(Hid::Closed);
+        on(Hid::Opened(0x0030));
+        on(Hid::Report(&[0, 0x90, 0, 0, 0x40])); // another wheel: not a turn; button 15
+        let want = ["ShuttleXpress", "Jog(1)", "Shuttle(2)", "Button(5, true)", "Shuttle(0)", "Button(5, false)", "gone", "ShuttlePRO v2", "Button(15, true)"];
+        assert_eq!(*log.borrow(), want);
+        stop.store(true, Ordering::Relaxed);
+        on(Hid::Report(&[7, 0, 0, 0xFF, 0]));
+        assert_eq!(log.borrow().len(), want.len(), "switched off: nothing more is sent");
     }
 
     #[test]

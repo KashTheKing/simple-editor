@@ -19,10 +19,30 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex};
 
+#[cfg(windows)]
 const KOKORO_MANIFEST: &str = include_str!("../../library/bin/kokoro.json");
+#[cfg(target_os = "macos")]
+const KOKORO_MANIFEST: &str = crate::mac_manifest_text!("kokoro");
+#[cfg(windows)]
 const CHATTERBOX_MANIFEST: &str = include_str!("../../library/bin/chatterbox.json");
+#[cfg(target_os = "macos")]
+const CHATTERBOX_MANIFEST: &str = crate::mac_manifest_text!("chatterbox");
 const RUNNER: &str = include_str!("../../assets/tts/chatterbox_runner.py");
+#[cfg(windows)]
 const SHERPA_EXE: &str = "sherpa-onnx-offline-tts.exe";
+#[cfg(target_os = "macos")]
+const SHERPA_EXE: &str = "sherpa-onnx-offline-tts";
+
+/// The add-on's own Python, in the add-on folder `root`.
+#[cfg(windows)]
+fn python(root: &Path) -> PathBuf {
+    root.join("py").join("python.exe")
+}
+/// The add-on's own Python (python-build-standalone: its archive wraps everything in a `python` folder).
+#[cfg(target_os = "macos")]
+fn python(root: &Path) -> PathBuf {
+    root.join("py/python/bin/python3.12")
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Addon {
@@ -143,7 +163,7 @@ fn url_name(url: &str) -> &str {
 
 /// curl as a child, so a cancel stops it at once and the progress follows the bytes on disk.
 fn download(url: &str, dest: &Path, size: u64, prog: &Progress, at: (f32, f32), what: &str) -> Result<(), String> {
-    let curl = ffpipe::find_exe("curl.exe", "").ok_or("curl.exe not found")?;
+    let curl = ffpipe::find_exe("curl.exe", "").ok_or(ffpipe::missing("curl.exe not found"))?;
     let mut child = ffpipe::command(&curl)
         .args(["--fail", "--location", "--silent", "--show-error", "--retry", "2", "-o"])
         .arg(dest)
@@ -174,12 +194,18 @@ fn download(url: &str, dest: &Path, size: u64, prog: &Progress, at: (f32, f32), 
     }
 }
 
+#[cfg(target_os = "macos")]
+fn tar_exe() -> Result<PathBuf, String> {
+    Ok(PathBuf::from("/usr/bin/tar")) // bsdtar too
+}
+
+#[cfg(windows)]
 fn tar_exe() -> Result<PathBuf, String> {
     // Windows' own tar (bsdtar) reads zip, wheel and bz2; git's GNU tar on PATH does not
     std::env::var_os("SystemRoot")
         .map(|r| PathBuf::from(r).join("System32").join("tar.exe"))
         .filter(|p| p.is_file())
-        .ok_or_else(|| "tar.exe not found".to_string())
+        .ok_or_else(|| ffpipe::missing("tar.exe not found").to_string())
 }
 
 fn find_named(root: &Path, name: &str) -> Option<PathBuf> {
@@ -201,6 +227,8 @@ fn find_named(root: &Path, name: &str) -> Option<PathBuf> {
 /// background job only, started by a click or the `tts.install` tool.
 pub fn install(addon: Addon, prog: &Progress) -> Result<(), String> {
     let m = addon.manifest();
+    #[cfg(target_os = "macos")]
+    crate::mac::addons::supported(addon.manifest_text())?;
     let bin = blitz::bin_dir();
     let fresh = bin.join(format!("{}.new", addon.id()));
     let dl = bin.join(format!("{}.download", addon.id()));
@@ -283,7 +311,10 @@ fn install_parts(addon: Addon, m: &Manifest, root: &Path, dl: &Path, prog: &Prog
     if addon == Addon::Chatterbox {
         // the embeddable Python only sees what its ._pth names: add site-packages (and nothing from the
         // user's own Python installs: the runner also runs with -I)
+        // (a normal Python, as on macOS, knows its own site-packages and has no ._pth)
+        #[cfg(windows)]
         let pth = root.join("py").join("python312._pth");
+        #[cfg(windows)]
         std::fs::write(&pth, "python312.zip\r\n.\r\nLib\\site-packages\r\n").map_err(|e| e.to_string())?;
         std::fs::write(root.join("runner.py"), RUNNER).map_err(|e| e.to_string())?;
     }
@@ -293,7 +324,7 @@ fn install_parts(addon: Addon, m: &Manifest, root: &Path, dl: &Path, prog: &Prog
 fn check_runs(addon: Addon, root: &Path) -> Result<(), String> {
     let out = match addon {
         Addon::Kokoro => ffpipe::command(&root.join(SHERPA_EXE)).arg("--help").stdin(Stdio::null()).output(),
-        Addon::Chatterbox => ffpipe::command(&root.join("py").join("python.exe"))
+        Addon::Chatterbox => ffpipe::command(&python(root))
             .args(["-I", "-c", "import onnxruntime, numpy, tokenizers; print('voice-runtime-ok', onnxruntime.get_available_providers())"])
             .stdin(Stdio::null())
             .output(),
@@ -664,7 +695,7 @@ pub fn chatterbox(text: &str, reference: &Path, intensity: f32, out: &Path, prog
     let gpu = std::env::var("SE_TTS_CPU").is_err();
     let req = chatterbox_request(&dir, &lines, reference, intensity, gpu, out);
     prog.set(0.03, "Loading Chatterbox…");
-    let mut child = ffpipe::command(&dir.join("py").join("python.exe"))
+    let mut child = ffpipe::command(&python(&dir))
         .arg("-I")
         .arg(dir.join("runner.py"))
         .stdin(Stdio::piped())
@@ -716,6 +747,7 @@ mod tests {
             assert!(!m.license.is_empty() && !m.version.is_empty(), "{a:?}");
             assert!(m.parts.iter().all(|p| p.url.starts_with("https://")));
         }
+        #[cfg(windows)]
         assert_eq!(Addon::Kokoro.manifest().download_size(), 28_075_706 + 132_353_410);
         let cb = Addon::Chatterbox.manifest().download_size();
         assert!((1_500_000_000..1_700_000_000).contains(&cb), "{cb}");
@@ -760,6 +792,20 @@ mod tests {
     }
 
     #[test]
+    #[cfg(target_os = "macos")]
+    fn kokoro_command_args_mac() {
+        let c = kokoro_command(Path::new("/k"), "Hi there", "bm_george", 1.25, Some(Path::new("/t/x.txt")), Path::new("/o.wav"));
+        assert_eq!(c.get_program(), "/k/sherpa-onnx-offline-tts");
+        let a: Vec<String> = c.get_args().map(|a| a.to_string_lossy().into_owned()).collect();
+        assert!(a.contains(&"--kokoro-model=/k/model/model.int8.onnx".to_string()), "{a:?}");
+        assert!(a.contains(&"--kokoro-lexicon=/t/x.txt,/k/model/lexicon-gb-en.txt".to_string()), "UK voice, extra first: {a:?}");
+        assert!(a.contains(&"--sid=26".to_string()) && a.contains(&"--output-filename=/o.wav".to_string()), "{a:?}");
+        assert_eq!(a.last().map(String::as_str), Some("Hi there"), "the text is the last argument");
+        assert_eq!(python(Path::new("/cb")), Path::new("/cb/py/python/bin/python3.12"));
+    }
+
+    #[test]
+    #[cfg(windows)] // backslash paths; `kokoro_command_args_mac` is the same check
     fn kokoro_command_args() {
         let c = kokoro_command(Path::new(r"C:\k"), "Hi there", "bm_george", 1.25, Some(Path::new(r"C:\t\x.txt")), Path::new(r"C:\o.wav"));
         assert!(c.get_program().to_string_lossy().ends_with(SHERPA_EXE));
@@ -781,9 +827,12 @@ mod tests {
 
     #[test]
     fn chatterbox_request_fields() {
+        #[cfg(windows)]
         let r = chatterbox_request(Path::new(r"C:\cb"), &["One.".into(), "Two.".into()], Path::new(r"C:\v\me.wav"), 3.0, false, Path::new(r"C:\o.wav"));
+        #[cfg(target_os = "macos")]
+        let r = chatterbox_request(Path::new("/cb"), &["One.".into(), "Two.".into()], Path::new(r"C:\v\me.wav"), 3.0, false, Path::new(r"C:\o.wav"));
         let v: serde_json::Value = serde_json::from_str(&r).unwrap();
-        assert_eq!(v["models"], r"C:\cb\models");
+        assert_eq!(v["models"], if cfg!(windows) { r"C:\cb\models" } else { "/cb/models" });
         assert_eq!(v["ref"], r"C:\v\me.wav");
         assert_eq!(v["lines"], serde_json::json!(["One.", "Two."]));
         assert_eq!(v["exaggeration"], 2.0, "clamped");

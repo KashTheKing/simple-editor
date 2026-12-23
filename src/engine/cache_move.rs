@@ -13,6 +13,9 @@ use std::path::{Path, PathBuf};
 /// (a probe file is written and removed).
 pub fn validate(new: &Path, old: &Path, media_dirs: &[PathBuf], root_ok: bool) -> Result<(), String> {
     if new.as_os_str().is_empty() || !new.is_absolute() {
+        #[cfg(target_os = "macos")]
+        return Err("Pick a full folder path (like /Volumes/Media/SimpleEditorCache)".into());
+        #[cfg(windows)]
         return Err("Pick a full folder path (like D:\\SimpleEditorCache)".into());
     }
     let (n, o) = (norm(new), norm(old));
@@ -36,14 +39,29 @@ pub fn validate(new: &Path, old: &Path, media_dirs: &[PathBuf], root_ok: bool) -
 }
 
 /// `C:\` / `D:\` (a folder with no parent).
+#[cfg(windows)]
 pub fn is_drive_root(p: &Path) -> bool {
     p.is_absolute() && p.parent().is_none()
 }
 
+/// `/`, or the top of a mounted drive (`/Volumes/<name>`).
+#[cfg(target_os = "macos")]
+pub fn is_drive_root(p: &Path) -> bool {
+    p.is_absolute() && p.parent().is_none_or(|d| d == Path::new("/Volumes"))
+}
+
 /// Lower case, `/` -> `\`, no trailing separator: two spellings of one folder compare equal.
+#[cfg(windows)]
 fn norm(p: &Path) -> PathBuf {
     let s = p.to_string_lossy().replace('/', "\\").to_lowercase();
     PathBuf::from(s.trim_end_matches('\\').to_string() + "\\")
+}
+
+/// Lower case (APFS ignores it by default), no trailing separator: two spellings of one folder compare equal.
+#[cfg(target_os = "macos")]
+fn norm(p: &Path) -> PathBuf {
+    let s = p.to_string_lossy().to_lowercase();
+    PathBuf::from(s.trim_end_matches(['/', '\\']).to_string() + "/")
 }
 
 /// What a move did.
@@ -67,9 +85,19 @@ fn walk(dir: &Path, out: &mut Vec<(PathBuf, u64)>) {
 }
 
 /// Open `src` for reading only if nothing has it open for writing (share read, not write).
+#[cfg(windows)]
 fn open_unshared(src: &Path) -> std::io::Result<std::fs::File> {
     use std::os::windows::fs::OpenOptionsExt;
     std::fs::OpenOptions::new().read(true).share_mode(1 /* FILE_SHARE_READ */).open(src)
+}
+
+/// Open `src` for reading only if the app and its helpers don't have it open for writing.
+#[cfg(target_os = "macos")]
+fn open_unshared(src: &Path) -> std::io::Result<std::fs::File> {
+    if crate::mac::sys::open_for_writing(src) {
+        return Err(std::io::ErrorKind::ResourceBusy.into());
+    }
+    std::fs::File::open(src)
 }
 
 /// Move one file; Ok(false) = in use, left where it is.
@@ -230,7 +258,15 @@ mod tests {
         assert!(from.join("busy.rgba").is_file() && !to.join("busy.rgba").exists(), "a file being written stays put");
         drop(writer);
         // run again (resume): the rest comes over, the old folder goes
-        let r = move_tree(&from, &to, |_, _| true).unwrap();
+        let mut r = move_tree(&from, &to, |_, _| true).unwrap();
+        for _ in 0..50 {
+            if r.in_use == 0 {
+                break;
+            }
+            // (a process another test starts just now holds a copy of the handle until it runs its own program)
+            std::thread::sleep(std::time::Duration::from_millis(20));
+            r = move_tree(&from, &to, |_, _| true).unwrap();
+        }
         assert_eq!((r.files, r.in_use), (1, 0));
         assert!(!from.exists());
         let _ = std::fs::remove_dir_all(&d);
@@ -271,8 +307,14 @@ mod tests {
         assert!(validate(&old.join("sub"), &old, &[], false).is_err(), "inside the old one");
         assert!(validate(&d, &old, &[], false).is_err(), "holding the old one");
         assert!(validate(&media.join("c"), &old, &[media.clone()], false).unwrap_err().contains("media"));
+        #[cfg(windows)]
         assert!(validate(Path::new("Z:\\"), &old, &[], false).unwrap_err().contains("top of a drive"));
+        #[cfg(windows)]
         assert!(is_drive_root(Path::new("C:\\")) && !is_drive_root(&d));
+        #[cfg(target_os = "macos")]
+        assert!(validate(Path::new("/Volumes/No Such Drive"), &old, &[], false).unwrap_err().contains("top of a drive"));
+        #[cfg(target_os = "macos")]
+        assert!(is_drive_root(Path::new("/")) && is_drive_root(Path::new("/Volumes/X")) && !is_drive_root(&d));
         assert_eq!(validate(&d.join("fresh"), &old, &[media], false), Ok(()));
         assert!(d.join("fresh").is_dir() && !d.join("fresh/.se-write-test").exists(), "writable, probe removed");
         let _ = std::fs::remove_dir_all(&d);

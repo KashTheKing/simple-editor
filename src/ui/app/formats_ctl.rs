@@ -190,6 +190,7 @@ fn track_chooser(ctx: &egui::Context, path: &Path, tracks: &[Track]) -> (bool, O
                 }
             }
         });
+    crate::ui::esc_closes(ctx, &mut open);
     (open, pick)
 }
 
@@ -522,7 +523,7 @@ pub const TOOLS: &[ToolDef] = &[
         run: |app, args| {
             let path = PathBuf::from(req(arg_str(args, "path"), "path")?);
             if crate::media::ffpipe::ffmpeg_exe().is_none() {
-                return Err("ffmpeg.exe not found".into());
+                return Err(crate::media::ffpipe::missing("ffmpeg.exe not found").into());
             }
             if !path.is_file() {
                 return Err(format!("{} not found", path.display()));
@@ -576,7 +577,7 @@ pub const TOOLS: &[ToolDef] = &[
             let kind = req(arg_str(args, "kind"), "kind")?;
             let kind = synth::GenKind::parse(kind).ok_or_else(|| format!("unknown kind '{kind}' (bars, noise, plasma, counter)"))?;
             if crate::media::ffpipe::ffmpeg_exe().is_none() {
-                return Err("ffmpeg.exe not found".into());
+                return Err(crate::media::ffpipe::missing("ffmpeg.exe not found").into());
             }
             let p = &app.project;
             let mut spec = synth::GenSpec::new(kind, p.width, p.height, p.fps);
@@ -625,7 +626,7 @@ pub const TOOLS: &[ToolDef] = &[
                 return Err(format!("{} not found", path.display()));
             }
             if crate::media::ffpipe::ffmpeg_exe().is_none() {
-                return Err("ffmpeg.exe not found".into());
+                return Err(crate::media::ffpipe::missing("ffmpeg.exe not found").into());
             }
             let (done, out) = start_lottie(app, &path);
             Ok(ToolOutcome::Job(done, out))

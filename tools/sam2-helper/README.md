@@ -27,6 +27,24 @@ models\vision_encoder.onnx  mask_decoder.onnx  memory_encoder.onnx  memory_atten
 licenses\...
 ```
 
+## macOS
+
+Same protocol, with `libonnxruntime.dylib` and CoreML (`src/mac.rs`). It runs on the CPU, ready for the first click in
+under a second. On a Mac with 32 GB of memory or more it also prepares the GPU's copies of the graphs on a thread and
+moves over between two frames; every reply says where it ran (`"device"`). `SE_SAM2_GPU=1` / `0` decides by hand, and
+`--cpu` never starts the GPU. The mask decoder stays on the CPU.
+
+Measured on an M1 Pro with 16 GB that was busy with other builds, with the same masks from both:
+
+| | CPU | GPU |
+|---|---|---|
+| Per tracked frame | 5.5 to 11 s | 4.4 to 7.5 s |
+| Memory | 3.7 GB | 9 to 11 GB |
+| Until ready | 0.4 s | 75 to 100 s the first time, then from 6 s |
+| Disk | - | 940 MB in `coreml-cache/` beside the program (uninstalling the add-on removes it) |
+
+Build: `scripts/build-helpers-mac.sh se-sam2` (its header has the publishing steps).
+
 ## Knobs
 
 - `--cpu`: never try DirectML.

@@ -254,7 +254,7 @@ pub fn batch_out_path(dir: &std::path::Path, src: &std::path::Path, ext: &str) -
 }
 
 fn run_convert(opts: &ConvertOptions, prog: &Progress) -> Result<(), String> {
-    let ffmpeg = ffpipe::ffmpeg_exe().ok_or("ffmpeg.exe not found")?;
+    let ffmpeg = ffpipe::ffmpeg_exe().ok_or(ffpipe::missing("ffmpeg.exe not found"))?;
     let ext = export::ext_of(&opts.out);
     let tmp = export::temp_output(&opts.out);
     let dur = match opts.range {
@@ -302,6 +302,10 @@ fn run_convert(opts: &ConvertOptions, prog: &Progress) -> Result<(), String> {
         cmd.args(codec_args(&ext, &opts.encoder, opts.crf, &opts.preset, &detect_encoders()));
     } else {
         let mut args = codec_args(&ext, &opts.encoder, opts.crf, &opts.preset, &detect_encoders());
+        #[cfg(target_os = "macos")] // an Intel Mac's encoder runs at a bitrate: fit it to this picture
+        if let Ok(a) = crate::media::ffpipe::probe(&opts.src.to_string_lossy()) {
+            args = crate::engine::export::videotoolbox_rate(args, a.width as f64 * a.height as f64 * a.fps);
+        }
         if let Some(bps) = opts.target_bytes.and_then(|t| target_bitrate(t, dur)) {
             // bitrate mode: drop the quality knob the codec args set and cap the rate instead
             strip_quality(&mut args);
@@ -370,6 +374,11 @@ fn run_convert(opts: &ConvertOptions, prog: &Progress) -> Result<(), String> {
 fn strip_quality(args: &mut Vec<String>) {
     let mut i = 0;
     while i < args.len() {
+        #[cfg(target_os = "macos")] // VideoToolbox's
+        if args[i] == "-q:v" && i + 1 < args.len() {
+            args.drain(i..i + 2);
+            continue;
+        }
         if matches!(args[i].as_str(), "-crf" | "-qp" | "-cq" | "-global_quality") && i + 1 < args.len() {
             args.drain(i..i + 2);
         } else {

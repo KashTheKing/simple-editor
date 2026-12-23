@@ -137,6 +137,7 @@ pub fn show(ctx: &egui::Context, state: &mut ShaderUi) -> bool {
             });
         }
     });
+    crate::ui::esc_closes(ctx, &mut open);
     state.open = open;
     apply
 }

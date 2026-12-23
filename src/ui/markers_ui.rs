@@ -20,8 +20,8 @@ use crate::hotkeys::Action;
 use crate::model::{Id, Project};
 use crate::theme::Palette;
 use crate::ui::tools::Glyph;
-use crate::ui::{edit_start, menu, timecode};
-use eframe::egui::{self, DragValue, Response, RichText};
+use crate::ui::{edit_start, menu, prop_field, prop_label, time_field, timecode};
+use eframe::egui::{self, Response, RichText};
 
 /// Small, non-exhaustive set of glyphs relevant to a marker (the full picker lives in Settings ▸
 /// Appearance ▸ Icons if someone wants an exotic one - this is just the quick picks).
@@ -643,24 +643,15 @@ pub fn show(
                     }
                     start |= r.gained_focus();
                     changed |= r.changed();
-                    ui.horizontal(|ui| {
-                        let mut t = m.t;
-                        let r =
-                            ui.add(DragValue::new(&mut t).speed(0.05).range(0.0..=1e6).suffix(" s").fixed_decimals(2));
-                        if r.changed() {
-                            m.t = t;
-                        }
+                    for (name, t) in [("Time", &mut m.t), ("Length", &mut m.duration)] {
+                        let r = prop_field(ui, name, |ui| time_field(ui, t, fps, 0.0..=1e6));
+                        mark(ui, format_args!("{name}{}", row.id), &r);
                         start |= edit_start(&r);
                         changed |= r.changed();
-                        if m.duration > 0.0 {
-                            let r = ui.add(DragValue::new(&mut m.duration).speed(0.05).range(0.0..=1e6).prefix("+"));
-                            start |= edit_start(&r);
-                            changed |= r.changed();
-                        }
-                    });
+                    }
                     // ---- ws:zones-markers ---- the category, in the form's own row
                     ui.horizontal(|ui| {
-                        ui.label("Category");
+                        prop_label(ui, "Category");
                         let shown = if m.category.is_empty() { "None".to_string() } else { m.category.clone() };
                         let mut pick: Option<String> = None;
                         egui::ComboBox::from_id_salt(("marker_cat", row.id)).selected_text(shown).width(120.0).show_ui(
@@ -1230,5 +1221,30 @@ mod tests {
             modifiers: Modifiers::NONE,
         }]);
         assert_eq!(h.undos, 0, "the panel itself edits nothing");
+    }
+
+    /// The open row's Time and Length take a timecode, one undo step each. Length is there from the start (it
+    /// used to appear only once the marker had one, without a name).
+    #[test]
+    fn marker_times_are_typed_timecodes() {
+        let mut h = H::new();
+        h.project.fps = 30.0;
+        let id = h.project.add_marker(1.0, "Intro");
+        h.state.rename = Some(id); // opens the row
+        h.frame(vec![]);
+        h.frame(vec![]);
+        assert!(h.text_at("Length").is_some());
+        for (name, typed) in [("Time", "00:00:01:15"), ("Length", "+15")] {
+            h.time += 1.0;
+            h.click(h.rect(&format!("{name}{id}")).center());
+            h.undos = 0;
+            for c in typed.chars() {
+                h.frame(vec![Event::Text(c.to_string())]);
+            }
+            h.frame(vec![Event::Key { key: egui::Key::Enter, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::NONE }]);
+            assert_eq!(h.undos, 1, "{name}");
+        }
+        let m = &h.project.markers[0];
+        assert_eq!((m.t, m.duration), (1.5, 0.5));
     }
 }

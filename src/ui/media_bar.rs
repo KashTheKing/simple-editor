@@ -16,7 +16,7 @@ use crate::hotkeys::Action;
 use crate::model::{Id, Project};
 use crate::player::chrome::{self as pc, icon};
 use crate::theme::Palette;
-use crate::ui::{menu, preview, timecode};
+use crate::ui::{menu, preview, timecode, tools};
 use eframe::egui::{self, pos2, vec2, Align2, Color32, FontId, Rect, Sense, Stroke, Ui};
 
 /// The bar's height: the seek row and the controls row.
@@ -80,7 +80,7 @@ pub struct Bar<'a> {
     pub fullscreen: bool,
     /// Offer the Full screen button (the program monitor's; the Source monitor has none).
     pub fullscreen_button: bool,
-    /// `edit`: the elapsed time is the click-to-type timecode (`preview::timecode_label`).
+    /// The elapsed time is click-to-type (`preview::timecode_label`).
     pub tc_edit: Option<&'a mut Option<String>>,
     pub thumb: &'a mut dyn FnMut(f64) -> Option<(egui::TextureId, [u32; 2])>,
 }
@@ -155,14 +155,19 @@ fn group_width(v: &[Ctl]) -> f32 {
     v.iter().map(|&c| width_of(c)).sum()
 }
 
-/// A text button in the icon buttons' look (Mark In "{" / Mark Out "}").
-fn text_button(ui: &mut Ui, pal: &Palette, rect: Rect, s: &str, tip: &str) -> egui::Response {
+/// A text button in the icon buttons' look (Mark In "{" / Mark Out "}"), `name` under it as theirs.
+fn text_button(ui: &mut Ui, pal: &Palette, rect: Rect, s: &str, name: &str, tip: &str) -> egui::Response {
     let r = ui.interact(rect.expand(HIT), ui.id().with(("tbtn", s)), Sense::click()).on_hover_text(tip);
     let p = ui.painter();
     if r.hovered() {
         p.rect_filled(rect.shrink(2.0), 6.0, pal.text.gamma_multiply(0.1));
     }
-    p.text(rect.center(), Align2::CENTER_CENTER, s, FontId::monospace(17.0), pal.text);
+    let named = crate::ui::always_show();
+    p.text(rect.center() - vec2(0.0, if named { 6.0 } else { 0.0 }), Align2::CENTER_CENTER, s, FontId::monospace(17.0), pal.text);
+    if named {
+        tools::caption(p, rect, name, pal.text);
+    }
+    tools::focus_ring(p, rect.shrink(2.0), 6.0, &r, pal.accent, false);
     r
 }
 
@@ -189,13 +194,12 @@ pub fn show(
     let mut out = BarOut::default();
     let p = ui.painter().clone();
     if bar.fullscreen {
-        let shade = Rect::from_min_max(pos2(rect.left(), rect.top() - 60.0), rect.max);
-        pc::vgrad(&p, shade, Color32::TRANSPARENT, pal.bg.gamma_multiply(0.85));
+        pc::scrim(&p, rect, pal, false);
     } else {
         p.rect_filled(rect, 0.0, pal.bg);
     }
     // the bar swallows clicks: nothing reaches the picture through it
-    ui.interact(rect, ui.id().with("media-bar"), Sense::click());
+    ui.interact(rect, ui.id().with("media-bar"), Sense::CLICK);
 
     // ---- seek row: elapsed | bar | total
     let sy = rect.top() + SEEK_Y;
@@ -204,13 +208,16 @@ pub fn show(
     let total = p.layout_no_wrap(time_text(dur, bar.fps, bar.edit), font.clone(), pal.text_dim);
     let left_x = rect.left() + 12.0;
     let elapsed_w = match bar.tc_edit.take() {
-        Some(edit) if bar.edit => {
+        Some(edit) => {
+            // one clip shows the player's clock; a click types a time there too
+            let shown = egui::RichText::new(time_text(bar.t, bar.fps, bar.edit));
+            let shown = if bar.edit { shown.monospace() } else { shown.font(font).color(pal.text) };
             let r = Rect::from_min_size(pos2(left_x, sy - 11.0), vec2(104.0, 22.0));
             let mut child = ui.new_child(
                 egui::UiBuilder::new().id_salt("bar-tc").max_rect(r).layout(egui::Layout::left_to_right(egui::Align::Center)),
             );
-            out.seek = preview::timecode_label(&mut child, edit, bar.t, dur, bar.fps);
-            child.min_rect().width().max(60.0)
+            out.seek = preview::timecode_label(&mut child, edit, shown, bar.t, dur, bar.fps);
+            child.min_rect().width().max(if bar.edit { 60.0 } else { 0.0 })
         }
         _ => {
             let g = p.layout_no_wrap(time_text(bar.t, bar.fps, bar.edit), font, pal.text);
@@ -243,7 +250,8 @@ pub fn show(
     let fs = if bar.fullscreen_button {
         let (fc, ftip) = if bar.fullscreen { (icon::EXIT_FULLSCREEN, "Exit full screen") } else { (icon::FULLSCREEN, "Full screen") };
         let ftip = format!("{ftip}{}", keys(Action::Fullscreen));
-        if pc::icon_button(ui, pal, fs, fc, 16.0, false, &ftip).clicked() {
+        let name = if bar.fullscreen { "Exit" } else { "Full Screen" };
+        if pc::named_button(ui, pal, fs, fc, 16.0, false, name, &ftip).clicked() {
             out.actions.push(Action::Fullscreen);
         }
         fs
@@ -278,15 +286,15 @@ pub fn show(
     // left edge: the editor's marks, then the caller's
     let mut lx = row.left();
     if bar.edit {
-        for (s, a) in [("{", Action::MarkIn), ("}", Action::MarkOut)] {
+        for (s, name, a) in [("{", "In", Action::MarkIn), ("}", "Out", Action::MarkOut)] {
             let b = Rect::from_min_size(pos2(lx, cy - BTN / 2.0), vec2(BTN - 4.0, BTN));
-            if text_button(ui, pal, b, s, &preview::tip(a)).clicked() {
+            if text_button(ui, pal, b, s, name, &preview::tip(a)).clicked() {
                 out.actions.push(a);
             }
             lx = b.right() + 2.0;
         }
         let b = Rect::from_min_size(pos2(lx, cy - BTN / 2.0), vec2(BTN, BTN));
-        if pc::icon_button(ui, pal, b, FLAG, 15.0, false, &preview::tip(Action::AddMarker)).clicked() {
+        if pc::named_button(ui, pal, b, FLAG, 15.0, false, "Marker", &preview::tip(Action::AddMarker)).clicked() {
             out.actions.push(Action::AddMarker);
         }
         lx = b.right() + 6.0;
@@ -337,7 +345,21 @@ pub fn show(
             }
             Ctl::Reverse => (icon::REVERSE, 15.0, reverse, "Reverse".into(), None),
         };
-        if pc::icon_button(ui, pal, b, glyph, px, on, &tip).clicked() {
+        // (each fits its button's place, so the names move nothing; the full ones are in the tooltips)
+        let name = match c {
+            Ctl::Prev if bar.edit => "Prev Cut",
+            Ctl::Next if bar.edit => "Next Cut",
+            Ctl::Prev => "Start",
+            Ctl::Next => "End",
+            Ctl::StepBack => "-1 Frame",
+            Ctl::StepFwd => "+1 Frame",
+            Ctl::Loop => "Loop",
+            Ctl::Reverse => "Reverse",
+            Ctl::Back10 => "Back",
+            Ctl::Fwd10 => "Forward",
+            Ctl::Play => "",
+        };
+        if pc::named_button(ui, pal, b, glyph, px, on, name, &tip).clicked() {
             match (c, act) {
                 (_, Some(a)) => out.actions.push(a),
                 (Ctl::Back10, _) => out.skip = Some(-10.0),
@@ -517,6 +539,76 @@ mod tests {
         let narrow = centre_controls(true, 260.0);
         assert!(!narrow.contains(&Ctl::Back10) && narrow.contains(&Ctl::StepBack) && narrow.contains(&Ctl::Play), "{narrow:?}");
         assert!(centre_controls(true, 0.0).contains(&Ctl::Play), "play never goes");
+    }
+
+    /// "Keep controls visible" names the transport's icons without moving or dropping one: the same rects at the
+    /// width the Edit page gives it on a 1280 pt window, each name inside the pane and clear of the next.
+    #[test]
+    fn transport_names_move_nothing_and_do_not_overlap() {
+        let ctx = egui::Context::default();
+        crate::theme::apply(&ctx, "dark", &Default::default(), "cozy");
+        let pal = Palette::new(true, Color32::WHITE);
+        let screen = Rect::from_min_size(egui::Pos2::ZERO, vec2(632.0, 300.0));
+        let rect = Rect::from_min_max(pos2(0.0, 300.0 - BAR_H), screen.max);
+        let rings = std::cell::Cell::new(0);
+        let run_with = |fullscreen: bool, events: Vec<egui::Event>| {
+            let mut group = Rect::NOTHING;
+            let out = ctx.run(egui::RawInput { screen_rect: Some(screen), events, ..Default::default() }, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    let mut thumb = |_t: f64| None;
+                    let bar = Bar {
+                        t: 2.0,
+                        dur: 10.0,
+                        fps: 30.0,
+                        playing: false,
+                        rate: 1.0,
+                        looping: false,
+                        edit: true,
+                        marks: (None, None),
+                        markers: Vec::new(),
+                        cuts: Vec::new(),
+                        fullscreen,
+                        fullscreen_button: true,
+                        tc_edit: None,
+                        thumb: &mut thumb,
+                    };
+                    group = show(ui, &pal, rect, bar, |_| {}, |_| {}).1;
+                });
+            });
+            rings.set(out.shapes.iter().filter(|c| matches!(&c.shape, egui::Shape::Rect(r) if r.stroke.width == 1.5)).count());
+            let row = Rect::from_min_max(pos2(0.0, rect.top() + ROW_Y), rect.max);
+            let names: Vec<(String, Rect)> = (out.shapes.iter())
+                .filter_map(|c| match &c.shape {
+                    egui::Shape::Text(t) if t.galley.text().chars().count() > 1 => Some((t.galley.text().to_string(), t.visual_bounding_rect())),
+                    _ => None,
+                })
+                .filter(|(_, r)| row.contains(r.center()) && r.height() < 13.0)
+                .collect();
+            (group, names)
+        };
+        let run = |fullscreen| run_with(fullscreen, vec![]);
+        let (at_rest, none) = run(false);
+        assert!(none.iter().all(|(n, _)| n == "1×"), "{none:?}");
+        crate::ui::set_always_show(true);
+        for full in [false, true] {
+            let (group, names) = run(full);
+            assert_eq!(group, at_rest, "nothing moves");
+            let want = ["In", "Out", "Marker", "Prev Cut", "-1 Frame", "+1 Frame", "Next Cut", "Loop", "Reverse", if full { "Exit" } else { "Full Screen" }];
+            assert!(want.iter().all(|w| names.iter().any(|(n, _)| n == w)), "{names:?}");
+            for (i, (n, a)) in names.iter().enumerate() {
+                assert!(rect.contains_rect(*a), "{n} is inside the pane: {a:?}");
+                assert!(names[..i].iter().all(|(_, b)| !a.expand2(vec2(1.0, 0.0)).intersects(*b)), "{n} is clear of the others: {names:?}");
+            }
+        }
+        assert!(!ctx.has_requested_repaint(), "the bar idles");
+        // Tab: from the seek bar to the full screen button, which shows it has the keys
+        let tab = || egui::Event::Key { key: egui::Key::Tab, physical_key: None, pressed: true, repeat: false, modifiers: egui::Modifiers::NONE };
+        assert_eq!(rings.get(), 0);
+        for _ in 0..2 {
+            run_with(false, vec![tab()]);
+        }
+        run(false);
+        assert_eq!(rings.get(), 1);
     }
 
     /// A click on the seek bar seeks there; the ringed play button plays; Loop / Reverse / skips report

@@ -29,6 +29,9 @@ works or the test hasn't finished yet. **auto** never picks HEVC or AV1, so the 
 Encoders that failed the test are left out of the **Encoder** list; if you had picked one, the export uses
 **auto** and says so.
 
+On a Mac the hardware encoder is **VideoToolbox**, part of macOS: H.264, HEVC and ProRes, first in the list and what **auto**
+uses for H.264.
+
 ## What the graphics card does
 
 When GPU rendering is on, each export frame is rendered on the graphics card with the same shaders as the

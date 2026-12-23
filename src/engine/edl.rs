@@ -92,7 +92,7 @@ impl Reels {
         if let Some(r) = self.by_asset.get(&a.id) {
             return r.clone();
         }
-        let stem = std::path::Path::new(&a.path).file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+        let stem = crate::paths::of(&a.path).file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
         let mut base: String =
             stem.chars().filter(|c| c.is_ascii_alphanumeric()).map(|c| c.to_ascii_uppercase()).take(8).collect();
         if base.is_empty() {

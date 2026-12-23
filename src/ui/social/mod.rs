@@ -631,7 +631,7 @@ pub fn menu_rows(ui: &mut eframe::egui::Ui, s: &crate::settings::Settings) -> Op
         }
     }
     ui.separator();
-    if menu::row(ui, Some(crate::ui::tools::Glyph::Guides), "Open Platform Emulator", "")
+    if menu::row(ui, Some(crate::ui::tools::Glyph::Guides), "Open Device Preview", "")
         .on_hover_text("The video inside real devices with the platform's app round it")
         .clicked()
     {

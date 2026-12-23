@@ -2,6 +2,78 @@
 
 ## Unreleased
 
+### Screen recording
+- **A second recording in the same session no longer crashes the app** (Windows): the system's capture library could be unloaded after the first one.
+- A window recorded the moment it opens is recorded at its real size (macOS).
+
+### Playback
+- A clip whose decoder failed for a moment (the Mac woke up, too many videos at once) comes back by itself; it used to stay empty from there on until the project was opened again (macOS).
+
+### A new look: Aero
+- **Aero** is the default look: a bright sky behind glass panes, glossy buttons, full-colour icons in the Library, bigger text and targets. Settings that still had Cozy move over once; Cozy and Sharp are in Settings ▸ Appearance.
+- **Navigator**: hold Alt alone for a card with every page, the everyday panels and jobs, and a search box over every command. Let go over a tile to run it, or press the key it shows.
+- **Status line** along the bottom: what is selected and how long it is, the tool, snapping, playing or paused.
+- **Page bar** with Edit, Color, Audio and Export; Media, Plan and Animate are in Window ▸ Pages ▸ Show in the page bar. The **Window menu** lists eight panels, the rest under More panels with a filter. The **Gallery** shows four tabs, the rest under More. Color wheels, curves and scopes share one strip.
+- **Timeline**: the mouse wheel zooms around the pointer (Shift sideways, Ctrl up and down, Alt track height; Settings ▸ General turns it off), and on a Mac's trackpad two fingers pan as before. **Z** zooms to the selection and back. The view keeps the whole project in sight until you zoom or scroll. The time on screen replaces the zoom slider. A double-click on the ruler shows everything, one on a gap selects it. Wider trim edges, a name on the snap line, hatched locked tracks, bigger track buttons, and the volume line and fade handles only on the clip under the pointer or selected.
+- **M** always adds a marker to the timeline, and so does the flag above it; Add Marker on Clip is in the clip's menu, for a playhead over the clip. A message offers Undo instead of the Markers panel opening.
+- **Voiceover** is one big Record button, which leads to the input list while no input is picked; after a take a card offers Keep or Again.
+- **Ask about the selection** in a small box over the Preview: its × folds it to an Ask button in the corner, and it stays away while the Assistant panel is on screen. The **Inspector** is quiet when nothing is selected, with the project's settings one click away.
+- **Plain words find commands** ("cut", "slow motion", "louder"). Plain names: Device Preview, Export Progress, Project Notes, References, Pre-render.
+- A clean timeline import skips the report, and What's New is a message with a button.
+- The wheel over a tab bar slides its tabs, and the tab in front is always whole.
+- Each timeline tab keeps its own zoom. The Audio page gives the Library and the Gallery back as they were.
+
+### macOS
+- **Simple Editor runs on Macs**: macOS 13 or later, Apple silicon and Intel, one app in a disk image. It has the features of the Windows app; what it can't do yet is at the end of this list. Projects open on both systems and find their media by folder and name, also XML, EDL and Shotcut files.
+- **Mac windows and menus**: the red, yellow and green buttons, full screen, zoom, a menu bar with Settings, New Window and Help. ⌘Q, the Dock's Quit and logging out ask about unsaved changes; ⌘W closes the window in front of the panels, the tab, the project, then the main window.
+- **Finder**: `.sedit` projects open with a double-click, video, audio and pictures with Open With or a drop on the Dock icon. File panels let you pick the format, media that is replaced on disk is shown at once, and Save Tags and Overwrite keep Finder's tags and dates.
+- **Mac shortcuts**, shown as ⌃⌥⇧⌘: ⌘ does what Ctrl does on Windows (Ctrl still works), the delete key deletes and ⇧⌫ also closes the gap, Control+click is a right click, a pinch zooms and two fingers pan, ⌃⌘F is full screen, ⌘⏎ Quick Export, ⌘← / ⌘→ go to start / end, ⌘/ lists the shortcuts. Final Cut Pro shortcuts can be imported, and Premiere's from a Mac.
+- **Playback in hardware**: H.264, HEVC, ProRes and VP9 in .mp4, .mov, .mkv and .webm stay on the graphics chip from the file to the preview. HDR clips show correctly without a special FFmpeg, and stepping back does not decode again.
+- **Export in hardware**: H.264, HEVC and ProRes with VideoToolbox, and HEVC with alpha for transparent MOVs.
+- **FFmpeg and yt-dlp in one click**, in Settings ▸ Add-ons or where the app misses one.
+- **Screen recording** of a screen, a region, a window or an app, with system, microphone and per-app sound, the webcam and its bubble, **Pause / Resume**, a Stop pill and ⌘⇧9 to stop from any app. macOS asks for Screen Recording, Microphone and Camera; the panel shows what is allowed. Voiceover too; it and Screen Snapshot need no FFmpeg.
+- **Add-ons**: the AI enhancer, speech denoise, faster-whisper, Kokoro, Chatterbox and the video describer. Background removal, object masks, stem separation and the fast HTML renderer say they are not available for macOS yet.
+- **HTML layers** are drawn by the Chrome, Edge, Brave, Chromium or Vivaldi you have. API keys are kept in the login keychain.
+- **Sound** never changes the device's sample rate, and follows headphones and a newly picked output. The Mac stays awake while playing, recording and exporting, and the caches shrink while memory is short.
+- **Burn to Disc** with a USB burner (audio CDs with the exact gap, or none; data discs; erase; eject), or a disc image without one. Contour ShuttlePRO and ShuttleXpress.
+- **Titles from Windows projects** use the closest Mac font and weight; other scripts and one-colour emoji draw in any title font.
+- **Two or three displays** keep their windows while a display sleeps, during a long export for example.
+- **Saving** keeps a project's Finder tags, and works through a link to the file. Undo no longer brings back the old length and size of a file that was replaced on disk.
+- **Damaged or unfinished videos** with long still pictures don't freeze the preview or an export. A ProRes export that fails in hardware is finished as ProRes, and one into a folder macOS protects says so.
+- **Not tried yet on real hardware**: an Intel Mac, macOS 13 to 26, a disc burner, a ShuttlePRO, a webcam. Tell us how it goes.
+
+### Easier to operate
+- **Timing in the Inspector**: Start, End, Duration, Source In and Track of the selected clip, to read and to type. Linked sound follows, and what does not fit says why.
+- **Typed numbers** apply on Enter, Tab or a click elsewhere, as one undo step instead of one per digit; Esc keeps the old value and Tab goes from value to value.
+- **Typed times**: click the time under the Preview and type a new one, also with a single clip. In and Out, markers, captions, effects, zones and keyframes take `00:00:01:15`, `1:30`, `+10` or `-2s`, and a time typed at 23.976, 29.97 or 59.94 fps lands on its frame. Export shows the In to Out range beside its checkbox.
+- **Add to Timeline and Append** buttons in the Library. **Move Earlier** and **Move Later** swap a clip with its neighbour, sound included.
+- **Typing right after Add Text** writes the title.
+- **Undo says what it undoes**: Edit ▸ Undo and Redo name the step, a message says what was undone, History names every timeline drag, and a step that changed nothing no longer costs a press. A message's Undo button goes away once something else was edited.
+- **Clicking a clip's volume line or fade handle** selects the clip instead of changing its level. Trim Start / End to Playhead trims the linked sound too, and no longer shrinks a clip to nothing when the playhead is outside it.
+- **The timeline shows more at rest**: the selected edit point, a clearer selection, a closed eye on disabled clips, R / M on rippling and magnetic tracks, the x on timeline tabs. Keys and drops that can't do anything say why. A new timeline shows 30 seconds and its first clips come into view.
+- **Export outcome**: Export Progress and Jobs say how the last export ended (the file, Done, Failed or Cancelled) and what to do next. Saving a project for the first time names it after its file, and Export suggests that name.
+- **Keep controls visible** (Settings ▸ Appearance, Window menu): icon buttons show their names, the timeline's edit tools too, fade handles and volume lines are on every clip, and the player's and full-screen bars stay up. Off by default.
+- **Questions take the keyboard**: in "Unsaved changes" Enter saves, Tab picks another button and Esc cancels; Esc closes more windows, Speed / Retime applies on Enter. Shortcuts keep working after Tab reached a button, Tab starts at the menus, and the focused button is outlined.
+- **The palette** finds commands by name without the `>`, and a clip's name no longer brings up a task first. Greyed menu rows say why.
+- **The project's name** is in the top bar, with a dot while there are unsaved changes.
+- **Closing while an export or a recording runs** asks first, in one question with unsaved changes, and so does opening another project. The Home page shows running jobs.
+- **Asked once**: closing twice no longer stacks two "Unsaved changes" questions. A number still being typed when you leave is kept. Opening the Assistant no longer marks the project as changed.
+- **Esc closes** What's New, Import URL and every other window with a close button.
+- **Keys go where the focus is**: Delete, Backspace, Shift+Delete and Ctrl+X with a word picked in the Transcript, and Home / End in the HTML preview, no longer reach the timeline. Ctrl shortcuts work from a focused slider, and the media player's keys work after Tab. Delete over the Beat Aligner's marks leaves the clips alone.
+- **1:00 is 00:01:00:00** at 23.976, 29.97 and 59.94 fps too, and **1,5 is 1.5** in every number and time.
+- **Trims on a magnetic track** are refused when a longer linked sound would end up under the next clip. A trim with J / K / L takes the linked sound along and says why it can't.
+- **A voiceover take that ends by itself** (the microphone was unplugged, the disk is full) no longer keeps showing REC: what was recorded is placed, and a message says why.
+- **Projects from the other system** keep titles, captions and notes that look like a path, and find the picture of a gradient wipe and linked folders.
+- **Easier to see**: unticked boxes and slider rails in every theme, selected text in value boxes, messages at a readable width.
+- **Delete over the Library** with nothing selected there deletes the timeline's selected clips (on a Mac: forward delete).
+- A proxy that failed says so and is not rebuilt over and over (**Regenerate proxy** tries again). No What's New on a first launch, and no graphics card message on every start. Seeking while playing no longer counts as dropped frames.
+- **Small windows**: the page tabs move closer and the last ones go into a More menu instead of lying under the Jobs and Script Editor buttons; the Library, Voiceover and the Inspector keep their controls inside a narrow pane, and Voiceover scrolls.
+- **Open Recent** shows each project's whole name and a short folder. The Speed / Retime presets can be read.
+- **First launch**: the format picked in Welcome opens a project in that format, and nothing asks to save it. The default is named as it is, 30 fps.
+- Fixed: with a large Preview, an export or the Export page's size estimate could leave another frame, or black, in the Preview.
+- Fixed: the Glitch transition compiles on Macs.
+- Fixed: API keys for stock and GIF sites are no longer visible in the list of running programs, and a malformed MP4 can no longer hang the Library's dates.
+
 ### Visualizer Helper
 - **A new add-on that builds a music visualizer in five steps**, from the Plugins pane's **From the Library**: Analyse Song, Visualizer Templates, Lyrics Karaoke, Drop FX and Background Loop, one button each, one undo step each. Running a step again replaces only what it made.
 - **Analyse Song** separates the stems with the Stem Separation add-on when it is installed, then finds every hit with its strength and the bar's downbeats (a kick gate stops hats and claps popping the visualizer), the drops, the calm part, the screeches, the vocal envelope (held when sung, small when talked), its syllable onsets and vibrato. It runs in the background (Jobs shows it), is stored with the project and puts markers at the drops. No Python needed.

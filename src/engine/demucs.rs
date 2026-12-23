@@ -19,12 +19,21 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 /// The AVX2 + FMA build (x86-64-v3): the one the install checks and most PCs run.
+#[cfg(windows)]
 pub const EXE: &str = "demucs_mt.cpp.main.exe";
+#[cfg(target_os = "macos")]
+pub const EXE: &str = "demucs_mt.cpp.main";
 /// The SSE4.2 build (x86-64-v2) beside it, for processors without AVX2 (`tools/demucs-helper/build.sh`).
+#[cfg(windows)]
 pub const EXE_V2: &str = "demucs_mt.cpp.main.v2.exe";
+#[cfg(target_os = "macos")]
+pub const EXE_V2: &str = "demucs_mt.cpp.main.v2";
 pub const MODEL: &str = "ggml-model-htdemucs-4s-f16.bin";
 /// The library file that names the download.
+#[cfg(windows)]
 pub const MANIFEST: &str = "bin/demucs.json";
+#[cfg(target_os = "macos")]
+pub const MANIFEST: &str = crate::mac_manifest!("demucs");
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Stem {
@@ -211,10 +220,13 @@ pub fn install(prog: &Progress) -> Result<PathBuf, String> {
         prog.set(0.9, "Unpacking…");
         std::fs::create_dir_all(&fresh).map_err(|e| e.to_string())?;
         // Windows' own tar (bsdtar) reads zip; git's GNU tar on PATH does not, so name it exactly
+        #[cfg(target_os = "macos")]
+        let tar = PathBuf::from("/usr/bin/tar"); // bsdtar too
+        #[cfg(windows)]
         let tar = std::env::var_os("SystemRoot")
             .map(|r| PathBuf::from(r).join("System32").join("tar.exe"))
             .filter(|p| p.is_file())
-            .ok_or("tar.exe not found")?;
+            .ok_or(ffpipe::missing("tar.exe not found"))?;
         let out = ffpipe::command(&tar)
             .arg("-xf")
             .arg(&zip)
@@ -243,6 +255,8 @@ pub fn install(prog: &Progress) -> Result<PathBuf, String> {
 
 /// It starts and is demucs.cpp (no arguments prints its usage and exits 1).
 fn check_runs(exe: &Path) -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    crate::mac::addons::ready(exe);
     let out = ffpipe::command(exe)
         .stdin(Stdio::null())
         .output()
@@ -369,11 +383,17 @@ fn run_child(mut cmd: Command, what: &str, prog: &Progress) -> Result<(), String
 }
 
 /// A child at below-normal priority with no console window.
+#[cfg(windows)]
 fn low(exe: &Path) -> Command {
     use std::os::windows::process::CommandExt;
     let mut c = Command::new(exe);
     c.creation_flags(0x0800_0000 | 0x0000_4000); // CREATE_NO_WINDOW | BELOW_NORMAL_PRIORITY_CLASS
     c
+}
+
+#[cfg(target_os = "macos")]
+fn low(exe: &Path) -> Command {
+    crate::media::bg::command(exe)
 }
 
 /// Separate `src`'s audio stream `stream` into the cache (or return the cached stems at once). Returns the
@@ -386,7 +406,7 @@ pub fn run(src: &Path, stream: usize, prog: &Progress) -> Result<PathBuf, String
     let (Some(sep), Some(weights)) = (exe(), model()) else {
         return Err("Stem Separation is not installed".into());
     };
-    let ffmpeg = ffpipe::ffmpeg_exe().ok_or("ffmpeg.exe not found")?;
+    let ffmpeg = ffpipe::ffmpeg_exe().ok_or(ffpipe::missing("ffmpeg.exe not found"))?;
     if !src.is_file() {
         return Err(format!("{} is offline", src.display()));
     }

@@ -529,7 +529,7 @@ pub const TOOLS: &[ToolDef] = &[
     },
     ToolDef {
         name: "gallery.save",
-        desc: "Save something of yours to your own Gallery (files in %APPDATA%\\SimpleEditor\\gallery\\<kind>\\, shown in the matching tab marked Mine). kind: look (a clip's effect stack) | effect (index = one effect, else the whole stack, added on use) | transition (transition_id, default the selected one: length, colour, direction, shader controls) | caption (the project's style) | speed (a clip's speed curve) | animate (a clip's keyframes) | template (the selected clips; titles too) | sound (an audio clip: its whole file, or the trimmed range) | shader_effect (index) | shader_transition | html (an HTML layer) | lut (index) - the last four go to the local library. A taken name is numbered unless replace=true. No undo (it is a file).",
+        desc: concat!("Save something of yours to your own Gallery (files in ", crate::paths::per_os!("%APPDATA%\\SimpleEditor\\gallery\\<kind>\\", "~/Library/Application Support/SimpleEditor/gallery/<kind>/"), ", shown in the matching tab marked Mine). kind: look (a clip's effect stack) | effect (index = one effect, else the whole stack, added on use) | transition (transition_id, default the selected one: length, colour, direction, shader controls) | caption (the project's style) | speed (a clip's speed curve) | animate (a clip's keyframes) | template (the selected clips; titles too) | sound (an audio clip: its whole file, or the trimmed range) | shader_effect (index) | shader_transition | html (an HTML layer) | lut (index) - the last four go to the local library. A taken name is numbered unless replace=true. No undo (it is a file)."),
         args: &[
             "kind:string:true:look|effect|transition|caption|speed|animate|template|sound|shader_effect|shader_transition|html|lut",
             "name:string:true:",
@@ -634,7 +634,7 @@ pub const TOOLS: &[ToolDef] = &[
     },
     ToolDef {
         name: "gallery.reveal",
-        desc: "Show a saved Gallery item's file in Explorer (kind + name), or - with only kind (or nothing) - open that gallery folder. The files are plain JSON (sounds: the audio file) you can zip and share.",
+        desc: concat!("Show a saved Gallery item's file in ", crate::paths::per_os!("Explorer", "Finder"), " (kind + name), or - with only kind (or nothing) - open that gallery folder. The files are plain JSON (sounds: the audio file) you can zip and share."),
         args: &["kind:string:false:look|effect|transition|caption|speed|animate|template|sound", "name:string:false:an item"],
         kind: ToolKind::Ui,
         run: |_app, args| {
@@ -654,7 +654,7 @@ pub const TOOLS: &[ToolDef] = &[
     },
     ToolDef {
         name: "gallery.tab",
-        desc: "Open the Gallery pane on a tab (Video side: Looks|Luts|Captions|SpeedRamps|Effects|Transitions|Templates|Titles|Animate, or the library tabs HTML|Icons|Skills; Audio side: AudioAnimate|AudioTransitions|AudioEffects|Visualizers|Sounds), the same as clicking it; the pane is shown if it was hidden. What Ctrl+3 (Effects) and Ctrl+4 (Transitions) do. UI-only, no undo.",
+        desc: concat!("Open the Gallery pane on a tab (Video side: Looks|Luts|Captions|SpeedRamps|Effects|Transitions|Templates|Titles|Animate, or the library tabs HTML|Icons|Skills; Audio side: AudioAnimate|AudioTransitions|AudioEffects|Visualizers|Sounds), the same as clicking it; the pane is shown if it was hidden. What ", crate::paths::per_os!("Ctrl+3", "Cmd+3"), " (Effects) and ", crate::paths::per_os!("Ctrl+4", "Cmd+4"), " (Transitions) do. UI-only, no undo."),
         args: &["tab:string:true:a tab name from gallery.list"],
         kind: ToolKind::Ui,
         run: |app, args| {

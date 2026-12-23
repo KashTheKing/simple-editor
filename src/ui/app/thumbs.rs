@@ -99,8 +99,10 @@ pub(super) fn write_image(frame: &Frame, opts: &frame_ui::FrameExport) -> Result
     if frame.is_empty() {
         return Err("empty frame".into());
     }
-    let exe = media::ffpipe::ffmpeg_exe().ok_or("ffmpeg.exe not found")?;
+    let exe = media::ffpipe::ffmpeg_exe().ok_or(crate::media::ffpipe::missing("ffmpeg.exe not found"))?;
     let ext = opts.out.extension().map(|e| e.to_string_lossy().to_ascii_lowercase()).unwrap_or_else(|| "png".into());
+    #[cfg(target_os = "macos")]
+    let exe = if ext == "webp" { crate::mac::programs::with("libwebp", "Saving WebP")? } else { exe };
     let mut cmd = media::ffpipe::command(&exe);
     cmd.args(["-y", "-v", "error", "-f", "rawvideo", "-pix_fmt", "rgba"]);
     cmd.args(["-s", &format!("{}x{}", frame.width, frame.height), "-i", "-"]);

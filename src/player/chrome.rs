@@ -51,7 +51,7 @@ pub mod icon {
     pub const UPSCALE: char = '\u{E740}'; // FullScreen arrows: bigger
     pub const TAG: char = '\u{E8EC}'; // Tag
     pub const VISUALIZER: char = '\u{E9E9}'; // Equalizer
-    pub const PHONE: char = '\u{E8EA}'; // CellPhone: the Platform Emulator
+    pub const PHONE: char = '\u{E8EA}'; // CellPhone: the Device Preview
     pub const ALL: [char; 34] = [
         EDIT, SHUFFLE, PREVIOUS, NEXT, PLAY, PAUSE, BACK10, FORWARD30, REPEAT_ALL, LOOP, CAPTIONS, VOLUME[0], VOLUME[1],
         VOLUME[2], VOLUME[3], MUTE, FULLSCREEN, EXIT_FULLSCREEN, MINI, UNMINI, MORE, MINIMIZE, MAXIMIZE, RESTORE, CLOSE, MUSIC,
@@ -90,6 +90,8 @@ pub(crate) fn glyph(p: &egui::Painter, at: Pos2, c: char, px: f32, col: Color32)
         p.line_segment([to, to - vec2(0.0, 3.0) * u], s);
         return;
     }
+    // the Mac build's icon font has a forward-10 of its own
+    #[cfg(windows)]
     if c == icon::FORWARD10 {
         // both glyphs put the arrow above ~0.44 of the size and the digits below (the ink has a gap
         // there), so the forward arrow and the back glyph's "10" join cleanly
@@ -117,6 +119,17 @@ fn radius(ui: &Ui) -> CornerRadius {
 /// A flat icon button: a soft highlight under the pointer, the glyph in the theme's text colour (the
 /// accent when `on`). The hit area is `rect` grown by `HIT`.
 pub(crate) fn icon_button(ui: &mut Ui, pal: &Palette, rect: Rect, c: char, px: f32, on: bool, tip: &str) -> Response {
+    flat_button(ui, pal, rect, c, px, on, "", tip)
+}
+
+/// `icon_button` with `name` under the glyph, in the same rect, while `ui::always_show()`.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn named_button(ui: &mut Ui, pal: &Palette, rect: Rect, c: char, px: f32, on: bool, name: &str, tip: &str) -> Response {
+    flat_button(ui, pal, rect, c, px, on, if crate::ui::always_show() { name } else { "" }, tip)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn flat_button(ui: &mut Ui, pal: &Palette, rect: Rect, c: char, px: f32, on: bool, name: &str, tip: &str) -> Response {
     let id = ui.id().with(("btn", c, rect.min.x as i32, rect.min.y as i32));
     let r = ui.interact(rect.expand(HIT), id, Sense::click()).on_hover_text(tip);
     let p = ui.painter();
@@ -125,8 +138,33 @@ pub(crate) fn icon_button(ui: &mut Ui, pal: &Palette, rect: Rect, c: char, px: f
     } else if r.hovered() {
         p.rect_filled(rect.shrink(2.0), 6.0, pal.text.gamma_multiply(0.1));
     }
-    glyph(p, rect.center(), c, px, if on { pal.accent } else { pal.text });
+    let col = if on { pal.accent } else { pal.text };
+    let up = if name.is_empty() { 0.0 } else { 6.0 };
+    glyph(p, rect.center() - vec2(0.0, up), c, px, col);
+    crate::ui::tools::caption(p, rect, name, col);
+    crate::ui::tools::focus_ring(p, rect.shrink(2.0), 6.0, &r, pal.accent, false);
     r
+}
+
+/// What a bar over the picture stands on: the theme's background, fading out into the picture (`over`: from the
+/// window's top edge down, else from its bottom edge up). In Aero a sheet of glass as deep as the bar, for its dark
+/// text has to read on a dark picture too.
+pub(crate) fn scrim(p: &egui::Painter, bar: Rect, pal: &Palette, over: bool) {
+    let (fade, deep) = if over { (32.0, 0.6) } else { (60.0, 0.85) };
+    if crate::theme::aero() {
+        let (edge, inner) = (pal.bg.gamma_multiply(0.92), pal.bg.gamma_multiply(0.8));
+        if over {
+            vgrad(p, bar, edge, inner);
+            vgrad(p, Rect::from_min_max(bar.left_bottom(), bar.right_bottom() + vec2(0.0, 24.0)), inner, Color32::TRANSPARENT);
+        } else {
+            vgrad(p, Rect::from_min_max(bar.left_top() - vec2(0.0, 24.0), bar.right_top()), Color32::TRANSPARENT, inner);
+            vgrad(p, bar, inner, edge);
+        }
+    } else if over {
+        vgrad(p, bar.with_max_y(bar.bottom() + fade), pal.bg.gamma_multiply(deep), Color32::TRANSPARENT);
+    } else {
+        vgrad(p, bar.with_min_y(bar.top() - fade), Color32::TRANSPARENT, pal.bg.gamma_multiply(deep));
+    }
 }
 
 /// A vertical gradient (`top` colour to `bottom` colour).
@@ -167,6 +205,9 @@ pub(crate) fn play_button(ui: &mut Ui, pal: &Palette, center: Pos2, radius: f32,
     }
     let c = if playing { icon::PAUSE } else { icon::PLAY };
     glyph(p, center + vec2(if playing { 0.0 } else { 1.5 }, 0.0), c, radius * 0.8, pal.text);
+    if r.has_focus() {
+        p.circle_stroke(center, radius + 2.0, Stroke::new(1.5, pal.accent));
+    }
     r
 }
 
@@ -383,6 +424,9 @@ fn body(app: &mut PlayerApp, ui: &mut Ui, pal: &Palette, now: f64) -> autohide::
         app.click_video(now);
     }
     if mini && surface.drag_started() {
+        #[cfg(target_os = "macos")]
+        crate::mac::window::start_drag();
+        #[cfg(windows)]
         ctx.send_viewport_cmd(egui::ViewportCommand::StartDrag);
     }
     // right-click: the menu (the editor's rows)
@@ -401,6 +445,7 @@ fn body(app: &mut PlayerApp, ui: &mut Ui, pal: &Palette, now: f64) -> autohide::
     let menu_open = egui::Popup::is_any_open(&ctx) || app.shot_menu.is_some();
     if menu_open && !app.symbols {
         app.symbols = true; // a submenu's arrow: Segoe UI Symbol, read only now
+        #[cfg(windows)]
         crate::theme::add_symbols(&ctx);
     }
 
@@ -465,22 +510,27 @@ fn body(app: &mut PlayerApp, ui: &mut Ui, pal: &Palette, now: f64) -> autohide::
 
 fn top_bar(app: &mut PlayerApp, ui: &mut Ui, pal: &Palette, top: Rect, maximized: bool) {
     let ctx = ui.ctx().clone();
-    let shade = Rect::from_min_size(top.min, vec2(top.width(), TOP_H + 32.0));
-    vgrad(ui.painter(), shade, pal.bg.gamma_multiply(0.6), Color32::TRANSPARENT);
+    scrim(ui.painter(), Rect::from_min_size(top.min, vec2(top.width(), TOP_H)), pal, true);
     if !app.fullscreen {
         titlebar::drag_area(ui, top, maximized);
     }
+    #[cfg(windows)]
     let b = Rect::from_min_size(top.min + vec2(4.0, 4.0), vec2(40.0, 32.0));
-    if icon_button(ui, pal, b, icon::EDIT, 15.0, false, "Open in Editor (Esc)").clicked() {
+    #[cfg(target_os = "macos")] // right of the traffic lights
+    let b = Rect::from_min_size(top.min + vec2(titlebar::inset(&ctx).max(4.0), 4.0), vec2(40.0, 32.0));
+    if named_button(ui, pal, b, icon::EDIT, 15.0, false, "Editor", "Open in Editor (Esc)").clicked() {
         app.open_editor();
     }
     let icon_at = pos2(b.right() + 10.0, top.center().y);
     if app.icon.is_none() {
         app.icon = titlebar::app_icon(&ctx);
     }
+    #[cfg(windows)]
     if let Some(i) = &app.icon {
         titlebar::paint_icon(ui, i, icon_at);
     }
+    #[cfg(target_os = "macos")] // no icon in a Mac title bar
+    let icon_at = icon_at - vec2(20.0, 0.0);
     ui.painter().text(icon_at + vec2(26.0, 0.0), Align2::LEFT_CENTER, app.title(), FontId::proportional(12.0), pal.text);
     if app.fullscreen {
         return;
@@ -491,10 +541,9 @@ fn top_bar(app: &mut PlayerApp, ui: &mut Ui, pal: &Palette, top: Rect, maximized
 fn bottom_bar(app: &mut PlayerApp, ui: &mut Ui, pal: &Palette, bottom: Rect) {
     let ctx = ui.ctx().clone();
     let p = ui.painter().clone();
-    let shade = Rect::from_min_max(pos2(bottom.left(), bottom.top() - 60.0), bottom.max);
-    vgrad(&p, shade, Color32::TRANSPARENT, pal.bg.gamma_multiply(0.85));
+    scrim(&p, bottom, pal, false);
     // the bar itself swallows clicks (no play/pause through it)
-    ui.interact(bottom, ui.id().with("bottom"), Sense::click());
+    ui.interact(bottom, ui.id().with("bottom"), Sense::CLICK);
     let dur = app.engine.duration();
     let t = app.scrub.map_or_else(|| app.engine.time(), |(t, _)| t);
     // seek row: elapsed | bar | total
@@ -521,22 +570,22 @@ fn bottom_bar(app: &mut PlayerApp, ui: &mut Ui, pal: &Palette, bottom: Rect) {
     let playing = app.engine.is_playing();
     let shuffle = app.playlist.shuffle;
     let stip = if shuffle { "Shuffle: on" } else { "Shuffle: off" };
-    if icon_button(ui, pal, sq(cx - step * 3.4), icon::SHUFFLE, 16.0, shuffle, stip).clicked() {
+    if named_button(ui, pal, sq(cx - step * 3.4), icon::SHUFFLE, 16.0, shuffle, "Shuffle", stip).clicked() {
         app.set_shuffle(!shuffle);
     }
-    if icon_button(ui, pal, sq(cx - step * 2.4), icon::PREVIOUS, 16.0, false, "Previous (Ctrl+Left)").clicked() {
+    if named_button(ui, pal, sq(cx - step * 2.4), icon::PREVIOUS, 16.0, false, "Previous", crate::hotkeys::words("Previous (Ctrl+Left)")).clicked() {
         app.prev(&ctx);
     }
-    if icon_button(ui, pal, sq(cx - step * 1.35), icon::BACK10, 20.0, false, "Skip back 10 seconds (Left)").clicked() {
+    if named_button(ui, pal, sq(cx - step * 1.35), icon::BACK10, 20.0, false, "Back", "Skip back 10 seconds (Left)").clicked() {
         app.skip(-SKIP_BACK);
     }
     if play_button(ui, pal, pos2(cx, cy), 22.0, playing).clicked() {
         app.toggle_play();
     }
-    if icon_button(ui, pal, sq(cx + step * 1.35), icon::FORWARD10, 20.0, false, "Skip forward 10 seconds (Right)").clicked() {
+    if named_button(ui, pal, sq(cx + step * 1.35), icon::FORWARD10, 20.0, false, "Forward", "Skip forward 10 seconds (Right)").clicked() {
         app.skip(SKIP_FORWARD);
     }
-    if icon_button(ui, pal, sq(cx + step * 2.4), icon::NEXT, 16.0, false, "Next (Ctrl+Right)").clicked() {
+    if named_button(ui, pal, sq(cx + step * 2.4), icon::NEXT, 16.0, false, "Next", crate::hotkeys::words("Next (Ctrl+Right)")).clicked() {
         app.next(&ctx);
     }
     // Loop: click cycles off -> for ever -> N times (a badge counts the rounds left) -> off;
@@ -548,7 +597,7 @@ fn bottom_bar(app: &mut PlayerApp, ui: &mut Ui, pal: &Palette, bottom: Rect) {
         None => "Loop: off (right-click: how many times)".into(),
     };
     let lb = sq(cx + step * 3.4);
-    let lr = icon_button(ui, pal, lb, icon::LOOP, 16.0, looping, &ltip);
+    let lr = named_button(ui, pal, lb, icon::LOOP, 16.0, looping, "Loop", &ltip);
     if lr.clicked() {
         app.click_loop();
     }
@@ -573,29 +622,29 @@ fn bottom_bar(app: &mut PlayerApp, ui: &mut Ui, pal: &Palette, bottom: Rect) {
         }
     });
     let rev = app.engine.is_reverse();
-    if icon_button(ui, pal, sq(cx + step * 4.4), icon::REVERSE, 16.0, rev, "Reverse").clicked() {
+    if named_button(ui, pal, sq(cx + step * 4.4), icon::REVERSE, 16.0, rev, "Reverse", "Reverse").clicked() {
         app.toggle_reverse();
     }
 
     // right side: speed, subtitles / audio, volume, full screen, mini player, more
     let rsq = |i: f32| Rect::from_center_size(pos2(bottom.right() - 30.0 - i * 44.0, cy), vec2(40.0, 40.0));
     let more = rsq(0.0);
-    if icon_button(ui, pal, more, icon::MORE, 16.0, app.flyout == Some(Flyout::More), "More options").clicked() {
+    if named_button(ui, pal, more, icon::MORE, 16.0, app.flyout == Some(Flyout::More), "More", "More options").clicked() {
         toggle(app, Flyout::More);
     }
-    if icon_button(ui, pal, rsq(1.0), icon::MINI, 16.0, false, "Mini player").clicked() {
+    if named_button(ui, pal, rsq(1.0), icon::MINI, 16.0, false, "Mini", "Mini player").clicked() {
         app.toggle_mini(&ctx);
     }
     let (fc, ftip) = if app.fullscreen { (icon::EXIT_FULLSCREEN, "Exit full screen (F)") } else { (icon::FULLSCREEN, "Full screen (F)") };
-    if icon_button(ui, pal, rsq(2.0), fc, 16.0, false, ftip).clicked() {
+    if named_button(ui, pal, rsq(2.0), fc, 16.0, false, if app.fullscreen { "Exit" } else { "Full Screen" }, ftip).clicked() {
         app.toggle_fullscreen(&ctx);
     }
     let von = app.flyout == Some(Flyout::Volume);
-    if icon_button(ui, pal, rsq(3.0), volume_icon(app), 16.0, von, "Volume (M mutes)").clicked() {
+    if named_button(ui, pal, rsq(3.0), volume_icon(app), 16.0, von, "Volume", "Volume (M mutes)").clicked() {
         toggle(app, Flyout::Volume);
     }
     let ton = app.flyout == Some(Flyout::Tracks);
-    if icon_button(ui, pal, rsq(4.0), icon::CAPTIONS, 16.0, ton, "Subtitles and audio").clicked() {
+    if named_button(ui, pal, rsq(4.0), icon::CAPTIONS, 16.0, ton, "Subtitles", "Subtitles and audio").clicked() {
         toggle(app, Flyout::Tracks);
         app.tracks();
     }
@@ -711,6 +760,9 @@ fn toast(app: &mut PlayerApp, ctx: &egui::Context, pal: &Palette, full: Rect, ch
                     let Some(out) = about else { return };
                     let shown = if crate::engine::convert::is_sequence(&out) { out.parent().map(Path::to_path_buf).unwrap_or(out.clone()) } else { out.clone() };
                     if ui.button("Open").clicked() {
+                        #[cfg(target_os = "macos")]
+                        crate::mac::workspace::open(&shown.to_string_lossy());
+                        #[cfg(windows)]
                         let _ = std::process::Command::new("explorer.exe").arg(&shown).spawn();
                     }
                     if ui.button("Open Folder").clicked() {
@@ -1135,7 +1187,7 @@ fn more_flyout(app: &mut PlayerApp, ui: &mut Ui, pal: &Palette) {
         app.set_autoplay(!auto);
     }
     let emu = app.social.emulator;
-    if toggle_row(ui, pal, emu, icon::PHONE, "Platform Emulator").clicked() {
+    if toggle_row(ui, pal, emu, icon::PHONE, "Device Preview").clicked() {
         app.social.emulator = !emu;
     }
     ui.separator();
@@ -1399,6 +1451,7 @@ mod tests {
     use super::*;
 
     /// Every icon the player draws exists in the installed Windows icon font(s).
+    #[cfg(windows)]
     #[test]
     fn player_icons_exist_in_the_icon_fonts() {
         let dir = std::path::PathBuf::from(std::env::var_os("WINDIR").unwrap_or_else(|| r"C:\Windows".into()));
@@ -1418,6 +1471,17 @@ mod tests {
             }
         }
         assert!(checked > 0, "no icon font installed");
+    }
+
+    /// The same for the Mac build's own icon font, and the glyph it adds: FORWARD10.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn player_icons_exist_in_the_bundled_font() {
+        use ab_glyph::Font;
+        let font = ab_glyph::FontRef::try_from_slice(crate::mac::fonts::ICONS).unwrap();
+        for c in icon::ALL.into_iter().chain([icon::FORWARD10]) {
+            assert!(font.outline(font.glyph_id(c)).is_some(), "U+{:04X} is missing", c as u32);
+        }
     }
 
     #[test]

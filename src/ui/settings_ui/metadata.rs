@@ -115,7 +115,7 @@ pub fn preset_fields(ui: &mut egui::Ui, p: &mut MetaPreset) -> bool {
             }
             ui.end_row();
         }
-        ui.label("Explorer tags").on_hover_text("Windows' Tags (Details ▸ Tags), separated by ; - M4A, MP4, MOV, WMA and WMV files hold them");
+        ui.label(crate::paths::per_os!("Explorer tags", "Finder tags")).on_hover_text(crate::paths::per_os!("Windows' Tags (Details ▸ Tags), separated by ; - M4A, MP4, MOV, WMA and WMV files hold them", "The file's tags in Finder, separated by ;"));
         changed |= ui.add(egui::TextEdit::singleline(&mut p.keywords).desired_width(260.0).hint_text("travel; 2026")).changed();
         ui.end_row();
     });

@@ -112,7 +112,7 @@ impl Meta {
             parts.push("the cover picture".into());
         }
         if !l.keywords.is_empty() {
-            parts.push(format!("the Explorer tags ({})", l.keywords.join("; ")));
+            parts.push(format!("the {} tags ({})", crate::paths::per_os!("Explorer", "Finder"), l.keywords.join("; ")));
         }
         format!("Removes {}. The sound and picture stay.", parts.join(", "))
     }
@@ -229,11 +229,11 @@ pub fn metadata_window(app: &mut PlayerApp, ctx: &egui::Context, pal: &Palette) 
                                 ui.add(edit.desired_width(300.0));
                                 ui.end_row();
                             }
-                            ui.label(egui::RichText::new("Tags").color(pal.text_dim)).on_hover_text("Explorer's Tags (Details ▸ Tags), separated by ;");
+                            ui.label(egui::RichText::new("Tags").color(pal.text_dim)).on_hover_text(crate::paths::per_os!("Explorer's Tags (Details ▸ Tags), separated by ;", "The file's tags in Finder, separated by ;"));
                             if kw_ok {
                                 ui.add(egui::TextEdit::singleline(&mut m.keywords).desired_width(300.0).hint_text("travel; 2026"));
                             } else {
-                                ui.label(egui::RichText::new(format!("{} files can't hold Explorer tags ({} can)", ext(&path), tags::KEYWORD_FORMATS.join(", ").to_uppercase())).size(12.0).color(pal.text_dim));
+                                ui.label(egui::RichText::new(format!("{} files can't hold {} tags ({} can)", ext(&path), crate::paths::per_os!("Explorer", "Finder"), tags::KEYWORD_FORMATS.join(", ").to_uppercase())).size(12.0).color(pal.text_dim));
                             }
                             ui.end_row();
                         });
@@ -507,6 +507,11 @@ pub fn context_menu(app: &mut PlayerApp, ui: &mut egui::Ui, ctx: &egui::Context)
     if menu::check(ui, auto, "Autoplay", "").on_hover_text("When a file ends, play the next one in the folder").clicked() {
         app.set_autoplay(!auto);
     }
+    let keep = crate::ui::always_show();
+    let tip = "The bars stay up while the mouse rests, and their buttons show their names";
+    if menu::check(ui, keep, "Keep Controls Visible", "").on_hover_text(tip).clicked() {
+        app.set_keep_controls(!keep);
+    }
     if menu::row(ui, None, "Back 10 seconds", "Left").clicked() {
         app.skip(-SKIP_BACK);
     }
@@ -628,7 +633,7 @@ pub fn context_menu(app: &mut PlayerApp, ui: &mut egui::Ui, ctx: &egui::Context)
     if menu::row(ui, None, "Rename", "").clicked() {
         app.renaming = Some(app.title());
     }
-    if menu::row(ui, None, "Open in Editor", "Esc").clicked() {
+    if menu::row(ui, None, "Open in Editor", crate::hotkeys::words("Esc")).clicked() {
         app.open_editor();
     }
     if menu::row(ui, None, "Show in folder", "").clicked() {

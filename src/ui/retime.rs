@@ -4,7 +4,7 @@
 //! (25 % 50 % 100 % 200 % 400 %), "Reverse" checkbox, "Freeze frame at playhead" button
 //! (Project::freeze_at(playhead, selection)) and "Unfreeze" (clear `freeze`), "Apply" → Project::set_speed
 //! (shows a note when the new length collides with a neighbour and nothing changed). Shows the resulting
-//! duration live. Undo once per applied change. Returns true when the project changed.
+//! duration live. Enter applies, Esc closes. Undo once per applied change. Returns true when the project changed.
 
 use crate::engine::presets::{apply_curve, builtin_speed_ramps};
 use crate::model::{Id, Project};
@@ -25,13 +25,17 @@ pub struct RetimeUi {
     pub want_curves: bool,
 }
 
-/// Painted-polyline preset buttons (Montage/Hero/Bullet/Jump/Flash); returns the clicked preset's index
+/// Painted-polyline preset buttons (Montage, Hero... and the plain Speed Up / Slow Down ones); returns the clicked preset's index
 /// into `presets` for the caller to apply via `apply_curve`.
 pub fn speed_ramp_row(ui: &mut egui::Ui, presets: &[crate::settings::CurvePreset]) -> Option<usize> {
     let mut clicked = None;
-    ui.horizontal(|ui| {
+    let font = egui::FontId::proportional(9.0);
+    ui.horizontal_wrapped(|ui| {
         for (i, p) in presets.iter().enumerate() {
-            let (rect, r) = ui.allocate_exact_size(egui::vec2(48.0, 36.0), egui::Sense::click());
+            // as wide as its name, so no two run together
+            let name = ui.painter().layout_no_wrap(p.name.clone(), font.clone(), ui.visuals().text_color());
+            let size = egui::vec2((name.size().x + 8.0).max(48.0), 36.0);
+            let (rect, r) = ui.allocate_exact_size(size, egui::Sense::click());
             let plot = egui::Rect::from_min_max(rect.min + egui::vec2(2.0, 2.0), rect.max - egui::vec2(2.0, 12.0));
             let painter = ui.painter();
             let stroke = egui::Stroke::new(1.2, ui.visuals().text_color());
@@ -48,13 +52,7 @@ pub fn speed_ramp_row(ui: &mut egui::Ui, presets: &[crate::settings::CurvePreset
             if pts.len() >= 2 {
                 painter.add(egui::Shape::line(pts, stroke));
             }
-            painter.text(
-                rect.center_bottom(),
-                egui::Align2::CENTER_BOTTOM,
-                &p.name,
-                egui::FontId::proportional(9.0),
-                ui.visuals().text_color(),
-            );
+            painter.galley(rect.center_bottom() - egui::vec2(name.size().x / 2.0, name.size().y), name, ui.visuals().text_color());
             painter.rect_stroke(
                 rect,
                 2.0,
@@ -70,7 +68,7 @@ pub fn speed_ramp_row(ui: &mut egui::Ui, presets: &[crate::settings::CurvePreset
     clicked
 }
 
-const NO_ROOM: &str = "No room: the new length would collide with a neighbouring clip.";
+pub(crate) const NO_ROOM: &str = "No room: the new length would collide with a neighbouring clip.";
 
 /// Apply speed/reverse to the selection with a single undo. False (and a note) when nothing changed.
 fn apply_speed(
@@ -132,6 +130,7 @@ pub fn show(
     playhead: f64,
     undo: &mut dyn FnMut(&Project),
 ) -> bool {
+    crate::ui::esc_closes(ctx, &mut state.open);
     if !state.open {
         state.last_clip = None;
         return false;
@@ -147,6 +146,7 @@ pub fn show(
     }
     let mut changed = false;
     let mut open = state.open;
+    let mut enter = false;
     egui::Window::new("Speed / Retime").open(&mut open).resizable(false).show(ctx, |ui| {
         let Some(clip) = first.and_then(|id| project.clip(id)).cloned() else {
             ui.weak("Select a clip in the timeline.");
@@ -154,7 +154,12 @@ pub fn show(
         };
         ui.horizontal(|ui| {
             ui.label("Speed");
-            ui.add(egui::DragValue::new(&mut state.percent).range(1.0..=10000.0).suffix(" %").speed(1.0));
+            let r = crate::ui::num(ui, &mut state.percent, |v| {
+                egui::DragValue::new(v).range(1.0..=10000.0).suffix(" %").speed(1.0)
+            });
+            enter = r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+            #[cfg(test)]
+            ui.data_mut(|d| d.insert_temp(egui::Id::new("test_retime_percent"), r.rect.center()));
         });
         ui.horizontal(|ui| {
             for p in [25.0, 50.0, 100.0, 200.0, 400.0] {
@@ -192,7 +197,12 @@ pub fn show(
             ui.weak(format!("Frozen at source {}", duration_text(f)));
         }
         ui.horizontal(|ui| {
-            if ui.button("Apply").clicked() {
+            // Enter in the number, or over the window with nothing focused, applies too
+            let free = crate::ui::keyboard(ctx) == crate::ui::Keyboard::Free;
+            enter |= free
+                && ui.rect_contains_pointer(ui.clip_rect())
+                && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Enter));
+            if ui.button("Apply").clicked() || enter {
                 changed |= apply_speed(project, selection, state.percent / 100.0, state.reverse, &mut state.note, undo);
             }
             if ui
@@ -353,5 +363,70 @@ mod tests {
         undo(&pre);
         assert_eq!(undos, 1);
         assert!(p.clip(id).unwrap().speed_curve.is_animated());
+    }
+
+    /// Enter in the Speed number, or over the window, applies; Esc leaves the number first, then closes.
+    #[test]
+    fn enter_applies_and_esc_closes() {
+        struct S(RetimeUi, Project, Id, usize);
+        let (p, id) = project_10s();
+        let ui = RetimeUi { open: true, ..Default::default() };
+        let mut b = crate::ui::tests::Bench::new(S(ui, p, id, 0), |s, ui| {
+            show(ui.ctx(), &mut s.0, &mut s.1, &[s.2], 0.0, &mut |_| s.3 += 1);
+        });
+        b.frame(vec![]);
+        let at = b.ctx.data(|d| d.get_temp::<egui::Pos2>(egui::Id::new("test_retime_percent"))).unwrap();
+        b.type_into(at, "200");
+        let speed = |s: &S| (s.1.clip(s.2).unwrap().speed, s.3);
+        assert_eq!(speed(&b.st), (2.0, 1), "Enter in the number");
+        let preset = b.text_at("400 %");
+        b.click(preset);
+        b.key(egui::Key::Enter);
+        assert_eq!(speed(&b.st), (4.0, 2), "a preset, then Enter");
+        b.click(at);
+        b.text("50");
+        b.key(egui::Key::Escape);
+        assert!(b.st.0.open && b.st.0.percent == 400.0, "Esc leaves the number");
+        b.key(egui::Key::Escape);
+        assert!(!b.st.0.open, "and then the window");
+        assert_eq!(speed(&b.st), (4.0, 2));
+        b.key(egui::Key::Enter);
+        assert_eq!(speed(&b.st), (4.0, 2), "closed: Enter is not its key");
+    }
+
+    /// Every preset's name can be read: whole, inside its own tile, and no two over each other or past the window.
+    #[test]
+    fn speed_ramp_names_do_not_overlap() {
+        let ramps = builtin_speed_ramps();
+        let ctx = egui::Context::default();
+        ctx.set_fonts(crate::theme::test_fonts());
+        let mut right = 0.0;
+        let mut draw = || {
+            ctx.run(egui::RawInput::default(), |ctx| {
+                egui::Window::new("Speed / Retime").resizable(false).show(ctx, |ui| {
+                    ui.label("Speed ramp presets");
+                    speed_ramp_row(ui, &ramps);
+                    right = ui.min_rect().right();
+                });
+            })
+        };
+        draw(); // (a window is as wide as its content from the second frame)
+        let out = draw();
+        let mut names: Vec<(String, egui::Rect)> = Vec::new();
+        for c in &out.shapes {
+            if let egui::Shape::Text(t) = &c.shape {
+                if ramps.iter().any(|p| p.name == t.galley.text()) {
+                    let r = t.galley.rect.translate(t.pos.to_vec2());
+                    assert!(c.clip_rect.contains_rect(r), "{} is cut: {r:?} in {right} pt", t.galley.text());
+                    names.push((t.galley.text().to_string(), r));
+                }
+            }
+        }
+        assert_eq!(names.len(), ramps.len());
+        for (i, (a, ra)) in names.iter().enumerate() {
+            for (b, rb) in &names[i + 1..] {
+                assert!(!ra.intersects(*rb), "{a} and {b} are printed over each other");
+            }
+        }
     }
 }

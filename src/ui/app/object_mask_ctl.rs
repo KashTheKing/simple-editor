@@ -110,8 +110,13 @@ pub(crate) fn active_clip() -> Option<Id> {
 pub(crate) fn offer_install() {
     crate::ui::confirm::ask_app(
         "Install object masks?",
+        #[cfg(windows)]
         "Object Mask uses SAM 2 (Meta's Segment Anything 2), an optional add-on: about 400 MB, downloaded once, \
          runs on the graphics card through DirectML or on the processor. Download and install it now? \
+         Nothing else is sent anywhere. Uninstall any time in Settings ▸ Add-ons.",
+        #[cfg(target_os = "macos")]
+        "Object Mask uses SAM 2 (Meta's Segment Anything 2), an optional add-on: about 210 MB, downloaded once, \
+         runs on this Mac. Download and install it now? \
          Nothing else is sent anywhere. Uninstall any time in Settings ▸ Add-ons.",
         |app| {
             sam2::start_install();
@@ -513,7 +518,7 @@ pub(super) fn overlay(app: &mut App, ui: &mut egui::Ui) {
                     );
                     if let Some(d) = sam2::device() {
                         ui.weak(if d == "gpu" { "GPU" } else { "CPU" })
-                            .on_hover_text("Where SAM 2 runs: the graphics card through DirectML, or the processor");
+                            .on_hover_text(if cfg!(windows) { "Where SAM 2 runs: the graphics card through DirectML, or the processor" } else { "Where SAM 2 runs" });
                     }
                     let can_track = tracking.is_none() && points.iter().any(|p| p.add);
                     if ui
@@ -688,7 +693,7 @@ pub(crate) const TOOLS: &[ToolDef] = &[
     },
     ToolDef {
         name: "mask.install",
-        desc: "Install the object-mask add-on (job): SAM 2.1 tiny with ONNX Runtime + DirectML, about 400 MB from the library's bin/sam2.json, every file checked by SHA-256. Already installed = done at once. uninstall=true removes it instead (cached masks stay).",
+        desc: concat!("Install the object-mask add-on (job): SAM 2.1 tiny with ", crate::paths::per_os!("ONNX Runtime + DirectML", "ONNX Runtime"), ", about 400 MB from the library's bin/sam2.json, every file checked by SHA-256. Already installed = done at once. uninstall=true removes it instead (cached masks stay)."),
         args: &["uninstall:boolean:false:remove the add-on"],
         kind: ToolKind::Job,
         run: |_, args| {

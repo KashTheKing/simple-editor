@@ -4,7 +4,6 @@
 
 use serde::{Deserialize, Serialize};
 use std::hash::{Hash, Hasher};
-use std::path::Path;
 
 pub type Id = u64;
 /// Smallest clip length / trim epsilon.

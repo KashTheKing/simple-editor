@@ -16,8 +16,15 @@
 //!    "points":[[x,y,l],..],"dir":D,"w":W,"h":H}             propagate from frame K both ways; D/NNNNNN.png
 //!   {"cmd":"quit"}
 //! Track prints {"progress":i,"of":N} lines as it goes, then the reply. Cancel = kill the process.
+//! On macOS: libonnxruntime.dylib, and CoreML in DirectML's place (src/mac.rs).
 
-use ort::session::{builder::GraphOptimizationLevel, Session};
+#[cfg(target_os = "macos")]
+mod mac;
+#[cfg(target_os = "macos")]
+use mac::session;
+#[cfg(not(target_os = "macos"))]
+use ort::session::builder::GraphOptimizationLevel;
+use ort::session::Session;
 use ort::value::Tensor;
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
@@ -88,6 +95,8 @@ struct Sam {
     load_ms: u128,
     /// the seed frame's encoder outputs (`frame`)
     seed: Option<Enc>,
+    #[cfg(target_os = "macos")]
+    later: Option<mac::Later>,
 }
 
 /// One frame's vision-encoder outputs.
@@ -114,6 +123,7 @@ struct Mem {
     ptr: Vec<f32>,
 }
 
+#[cfg(not(target_os = "macos"))]
 fn session(path: &Path, gpu: bool) -> R<Session> {
     let mut b = Session::builder().map_err(e)?;
     let lvl = match std::env::var("SE_SAM2_OPT").ok().as_deref() {
@@ -145,7 +155,10 @@ fn session(path: &Path, gpu: bool) -> R<Session> {
 impl Sam {
     fn load(exe_dir: &Path, models: &Path, cpu: bool) -> R<Sam> {
         let t = Instant::now();
+        #[cfg(not(target_os = "macos"))]
         let dll = exe_dir.join("onnxruntime.dll");
+        #[cfg(target_os = "macos")]
+        let dll = exe_dir.join(mac::RUNTIME);
         ort::init_from(&dll).map_err(|x| format!("{}: {x}", dll.display()))?.with_name("se-sam2").commit();
         let k = consts(&models.join("constants.json"))?;
         // The mask decoder stays on the CPU by default: on DirectML it recompiles for every new number of
@@ -163,6 +176,9 @@ impl Sam {
                 session(&models.join("pointer_tpos.onnx"), false)?,
             ])
         };
+        #[cfg(target_os = "macos")]
+        let (s, device) = (open(false)?, "cpu"); // and the GPU when it is ready (`later`)
+        #[cfg(not(target_os = "macos"))]
         let (s, device) = if cpu {
             (open(false)?, "cpu")
         } else {
@@ -175,7 +191,21 @@ impl Sam {
             }
         };
         let [enc, dec, menc, mattn, ptpos] = s;
-        Ok(Sam { enc, dec, menc, mattn, ptpos, k, device, load_ms: t.elapsed().as_millis(), seed: None })
+        #[cfg(target_os = "macos")]
+        let later = (!cpu && mac::gpu_fits()).then(|| mac::Later::start(models));
+        Ok(Sam {
+            #[cfg(target_os = "macos")]
+            later,
+            enc,
+            dec,
+            menc,
+            mattn,
+            ptpos,
+            k,
+            device,
+            load_ms: t.elapsed().as_millis(),
+            seed: None,
+        })
     }
 
     fn describe(&self) -> Value {
@@ -191,6 +221,8 @@ impl Sam {
 
     /// `rgb` = 1024×1024 RGB24.
     fn encode(&mut self, rgb: &[u8]) -> R<Enc> {
+        #[cfg(target_os = "macos")]
+        self.upgrade();
         let mut px = vec![0f32; 3 * S * S];
         for (i, p) in rgb.chunks_exact(3).enumerate() {
             for c in 0..3 {
@@ -502,6 +534,10 @@ fn serve(mut sam: Sam) -> R<()> {
             Ok(mut o) => {
                 o["ok"] = json!(true);
                 o["ms"] = json!(t.elapsed().as_millis());
+                #[cfg(target_os = "macos")]
+                {
+                    o["device"] = json!(sam.device); // it changes on the way
+                }
                 o
             }
             Err(err) => json!({"ok": false, "error": err}),

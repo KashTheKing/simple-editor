@@ -76,11 +76,29 @@ Every page remembers its own arrangement. Changing the Color page never touches 
 
 - Click the **+** at the right end of a tab bar. It lists every panel that isn't on screen and adds the
   one you pick to that group.
-- Tick it in the **Window** menu. The less common ones are under **Window ▸ More**.
+- Tick it in the **Window** menu. The less common ones are under **Window ▸ More panels**.
 - Press its shortcut, like <kbd>Ctrl+1</kbd> for the Library (see [shortcuts](shortcuts.md#panels--pages)).
 - Type its name into the command palette (<kbd>Ctrl+P</kbd>).
 
 ![The + button lists hidden panels](/img/tutorial/add-panel-menu.png)
+
+### The Navigator
+
+Hold <kbd>Alt</kbd> on its own (on a Mac <kbd>Option</kbd>) for a moment: a card with every page, the everyday panels and the
+everyday jobs floats up, with a search box over every command in plain words ("slow motion" finds Speed). Let go over a
+tile to run it, press the key it shows (<kbd>Alt+5</kbd> for Color), or let go anywhere else and click or type. <kbd>Esc</kbd> closes it. Holding the key for something else, a
+drag, a click, the wheel or another key, never opens it. **Settings ▸ General** turns it off.
+
+### Ask about the selection
+
+While something is selected, a small box over the Preview takes a request about it for the
+[Assistant](assistant.mdx), with a few ready ones under it. Its × folds it to an **Ask** button in the corner. It is not there
+while you play or while the Assistant panel is open, and **Settings ▸ General ▸ Assistant bubble over the Preview** turns it off.
+
+### The status line
+
+The row along the bottom says what is selected and how long it is, the tool in use (click: back to Select), whether
+snapping is on (click to switch) and whether it plays.
 
 ### Right-click a tab
 
@@ -203,11 +221,11 @@ on the [keyboard shortcuts](shortcuts.md) page.
   drive, say), then **Move existing cache** moves the files there in the background (a row in Jobs; a file
   still being written stays behind) or **Start fresh** leaves the old folder (tick *and delete the old
   folder* to remove it). The new folder is used at once. **Reset to default** goes back to
-  `%LOCALAPPDATA%\SimpleEditor\cache`.
+  `%LOCALAPPDATA%\SimpleEditor\cache` (Mac: `~/Library/Caches/SimpleEditor/cache`).
 
   **Web browser** is **Default** (the Windows default browser) or any browser installed, or **Other…** for
   a program of your own.
-- **Performance**: GPU preview, **Processing mode**, preview quality, the playback cache, proxies, movie mode.
+- **Performance**: GPU preview, **Processing mode**, preview quality, the playback cache, proxies, pre-render.
   **Processing mode** is **8-bit** (the fastest, the default), **16-bit float** (no rounding between effects,
   and HEVC / AV1 / HDR exports written with 10 bits) or **16-bit float, linear** (layers, opacity and
   crossfades mix in linear light, so fades look natural). It needs the GPU preview on.
@@ -220,7 +238,7 @@ on the [keyboard shortcuts](shortcuts.md) page.
 - **Social**: the account the social-media guides show (handle, name, picture, caption, sample comments) ([Social guides](social-guides.mdx)).
 - **Permissions**: every MCP tool as Allow, Ask or Block ([Permissions](assistant.mdx#permissions)).
 - **Metadata**: metadata presets for exports and the media player ([Media player](media-player.mdx#metadata)).
-- **Appearance**: Cozy (rounded) or Sharp look, 25+ built-in themes, your own colours, clip colours, a
+- **Appearance**: the Aero (glossy, the default), Cozy (rounded) or Sharp look, 25+ built-in themes, your own colours, clip colours, a
   background image, and icons. Themes can be exported and imported as `.sedit-theme` files.
   Built in: Premiere Pro, DaVinci Resolve and CapCut, each Dark and Light (their colours and feel only).
   **Import theme** also accepts other editors' settings, mapped as closely as the file allows: Premiere Pro

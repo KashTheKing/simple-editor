@@ -134,6 +134,7 @@ fn the_folder_watch_picks_up_an_added_file() {
     let cache = Cache::new(EXTS, |_| None);
     assert_eq!(ready(cache.listing_now(&t.0)).files.len(), 1);
     assert!(!cache.poll(), "nothing changed yet");
+    std::thread::sleep(Duration::from_millis(50)); // Windows stamps folders by a clock that ticks every 16 ms
     t.file("two.mp4");
     // the watcher thread (started by the listing) re-reads it within a couple of passes
     let t0 = Instant::now();
@@ -158,14 +159,14 @@ fn a_missing_root_reads_offline_and_comes_back() {
     let cache = Cache::new(EXTS, |_| None);
     let (here, there) = (t.path(), gone.to_string_lossy().into_owned());
     cache.set_roots([here.as_str(), there.as_str()].into_iter());
-    assert_eq!(cache.online(&there), None, "unknown until checked");
-    assert!(cache.poll());
+    assert_ne!(cache.online(&there), Some(true), "unknown until checked (by the watcher's own first pass at the soonest)");
+    cache.poll(); // (the watcher's own first pass may have been quicker)
     assert_eq!(cache.online(&there), Some(false));
     assert_eq!(cache.online(&here), Some(true));
     assert_eq!(cache.listing_now(&gone), State::Missing);
     std::fs::create_dir_all(&gone).unwrap();
     std::fs::write(gone.join("a.mp4"), b"x").unwrap();
-    assert!(cache.poll());
+    cache.poll();
     assert_eq!(cache.online(&there), Some(true));
     assert_eq!(ready(cache.listing_now(&gone)).files.len(), 1, "read again once it is back");
 }

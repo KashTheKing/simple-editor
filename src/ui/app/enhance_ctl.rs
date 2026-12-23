@@ -80,7 +80,7 @@ pub(super) fn start(app: &mut App, clip: Id, scale: u32, model: Model) -> Result
         );
     }
     if media::ffpipe::ffmpeg_exe().is_none() {
-        return Err("ffmpeg.exe not found".into());
+        return Err(crate::media::ffpipe::missing("ffmpeg.exe not found").into());
     }
     if !matches!(scale, 2 | 4) {
         return Err("scale must be 2 or 4".into());

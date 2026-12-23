@@ -1,0 +1,24 @@
+<!-- The icon of .sedit and .setemplate files: the app's tile on a page. scripts/mac-icon.sh turns it into Document.icns. -->
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <defs>
+    <linearGradient id="page" x1="0" y1="40" x2="0" y2="984" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#ffffff"/>
+      <stop offset="1" stop-color="#eef0f4"/>
+    </linearGradient>
+    <linearGradient id="fold" x1="640" y1="264" x2="752" y2="152" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#ffffff"/>
+      <stop offset="0.5" stop-color="#d3d7df"/>
+      <stop offset="1" stop-color="#c3c8d2"/>
+    </linearGradient>
+    <linearGradient id="tile" x1="0" y1="376" x2="0" y2="776" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#4a72ff"/>
+      <stop offset="1" stop-color="#2450f0"/>
+    </linearGradient>
+  </defs>
+  <path d="M204 40H640L864 264V940Q864 984 820 984H204Q160 984 160 940V84Q160 40 204 40Z" fill="url(#page)" stroke="#b4bac6" stroke-width="6"/>
+  <path d="M640 40L864 264H684Q640 264 640 220Z" fill="url(#fold)" stroke="#b4bac6" stroke-width="6"/>
+  <rect x="312" y="376" width="400" height="400" rx="90" ry="90" fill="url(#tile)"/>
+  <g transform="translate(512 576) scale(0.36) translate(-275.6 259.3)">
+    <path fill="#ffffff" fill-rule="nonzero" d="M420.898 -166.992L511.719 -155.762Q490.234 -76.1719 432.129 -32.2266Q374.023 11.7188 283.691 11.7188Q169.922 11.7188 103.271 -58.3496Q36.6211 -128.418 36.6211 -254.883Q36.6211 -385.742 104.004 -458.008Q171.387 -530.273 278.809 -530.273Q382.812 -530.273 448.73 -459.473Q514.648 -388.672 514.648 -260.254Q514.648 -252.441 514.16 -236.816L127.441 -236.816Q132.324 -151.367 175.781 -105.957Q219.238 -60.5469 284.18 -60.5469Q332.52 -60.5469 366.699 -85.9375Q400.879 -111.328 420.898 -166.992ZM132.324 -309.082L421.875 -309.082Q416.016 -374.512 388.672 -407.227Q346.68 -458.008 279.785 -458.008Q219.238 -458.008 177.979 -417.48Q136.719 -376.953 132.324 -309.082Z"/>
+  </g>
+</svg>

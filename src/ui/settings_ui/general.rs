@@ -7,8 +7,12 @@ use crate::settings::Settings;
 use crate::ui::combo;
 use eframe::egui;
 
+#[cfg(windows)]
 const DECODERS: [(&str, &str); 3] =
     [("auto", "Auto (Media Foundation, ffmpeg fallback)"), ("mf", "Media Foundation"), ("ffmpeg", "ffmpeg")];
+#[cfg(target_os = "macos")]
+const DECODERS: [(&str, &str); 3] =
+    [("auto", "Auto (AVFoundation, ffmpeg fallback)"), ("mf", "AVFoundation"), ("ffmpeg", "ffmpeg")];
 
 pub(super) fn general(ui: &mut egui::Ui, state: &mut SettingsUi, s: &mut Settings, mcp_status: &str) -> bool {
     let mut changed = false;
@@ -32,7 +36,12 @@ pub(super) fn general(ui: &mut egui::Ui, state: &mut SettingsUi, s: &mut Setting
 
         ui.label("");
         if let Some(st) = &state.status {
+            #[cfg(windows)]
             ui.weak(&st.ffmpeg);
+            #[cfg(target_os = "macos")]
+            if found_or_get(ui, &st.ffmpeg, "Get FFmpeg") {
+                state.tab = super::ADDONS_TAB;
+            }
         }
         ui.end_row();
 
@@ -51,7 +60,12 @@ pub(super) fn general(ui: &mut egui::Ui, state: &mut SettingsUi, s: &mut Setting
 
         ui.label("");
         if let Some(st) = &state.status {
+            #[cfg(windows)]
             ui.weak(&st.ytdlp);
+            #[cfg(target_os = "macos")]
+            if found_or_get(ui, &st.ytdlp, "Get yt-dlp") {
+                state.tab = super::ADDONS_TAB;
+            }
         }
         ui.end_row();
 
@@ -79,7 +93,7 @@ pub(super) fn general(ui: &mut egui::Ui, state: &mut SettingsUi, s: &mut Setting
         ui.label("Downloads folder");
         ui.horizontal(|ui| {
             changed |= ui
-                .add(egui::TextEdit::singleline(&mut s.download_dir).desired_width(200.0).hint_text("Videos"))
+                .add(egui::TextEdit::singleline(&mut s.download_dir).desired_width(200.0).hint_text(crate::paths::per_os!("Videos", "Movies")))
                 .changed();
             if ui.button("Browse…").clicked() {
                 if let Some(p) = rfd::FileDialog::new().pick_folder() {
@@ -165,6 +179,26 @@ pub(super) fn general(ui: &mut egui::Ui, state: &mut SettingsUi, s: &mut Setting
         .on_disabled_hover_text("Used when the Home page is off")
         .changed();
     changed |= ui.checkbox(&mut s.snap, "Snapping in the timeline").changed();
+    changed |= ui
+        .checkbox(&mut s.timeline_wheel_zoom, "Mouse wheel zooms the timeline")
+        .on_hover_text(crate::hotkeys::words("Off: the wheel scrolls tracks, Ctrl+wheel zooms. Shift+wheel always scrolls sideways, Alt+wheel sizes tracks."))
+        .changed();
+    changed |= ui
+        .checkbox(&mut s.inspector_auto, "Quiet Inspector when nothing is selected")
+        .on_hover_text("The Inspector shows Project settings as a button instead of filling up with them")
+        .changed();
+    changed |= ui
+        .checkbox(&mut s.status_bar, "Status line")
+        .on_hover_text("A row along the bottom: what is selected, the tool, snapping and playback")
+        .changed();
+    changed |= ui
+        .checkbox(&mut s.radial_menu, crate::hotkeys::words("Hold Alt to open the Navigator"))
+        .on_hover_text(crate::hotkeys::words("Hold Alt on its own: the editor frosts over and a card of pages, panels and everyday jobs floats up, with a search box over every command. Let go of Alt over a tile to run it, or click one."))
+        .changed();
+    changed |= ui
+        .checkbox(&mut s.assistant_bubble, "Assistant bubble over the Preview")
+        .on_hover_text("With clips selected, a small box on the Preview to ask the assistant about them")
+        .changed();
     let mut detailed = s.timeline_waveform == "detailed";
     if ui
         .checkbox(&mut detailed, "Detailed waveforms in the timeline")
@@ -186,8 +220,8 @@ pub(super) fn general(ui: &mut egui::Ui, state: &mut SettingsUi, s: &mut Setting
     changed |= ui
         .checkbox(&mut s.scripts_external, "Open scripts externally")
         .on_hover_text(
-            "Window ▸ Scripts ▸ Open and Add Script open the file in the program Windows uses for .luau files \
-             (Notepad when there is none) instead of the Script Editor",
+            concat!("Window ▸ Scripts ▸ Open and Add Script open the file in ", crate::paths::per_os!("the program Windows uses", "the app your Mac uses"), " for .luau files \
+             (", crate::paths::per_os!("Notepad", "TextEdit"), " when there is none) instead of the Script Editor"),
         )
         .changed();
     let save = match crate::ui::menu::shortcut(crate::hotkeys::Action::Save) {
@@ -197,6 +231,7 @@ pub(super) fn general(ui: &mut egui::Ui, state: &mut SettingsUi, s: &mut Setting
     let lossless =
         format!("{save} uses the instant lossless cut when the project is a plain cut (cuts snap to keyframes)");
     changed |= ui.checkbox(&mut s.lossless_save, lossless).changed();
+    #[cfg(windows)] // (Finder's Open With lists the app as soon as it is installed)
     ui.horizontal(|ui| {
         changed |= ui
             .checkbox(&mut s.context_menu, "Add 'Edit with Simple Editor' to the right-click menu of video files")
@@ -255,6 +290,16 @@ pub(super) fn general(ui: &mut egui::Ui, state: &mut SettingsUi, s: &mut Setting
     changed
 }
 
+/// Where a program was found, or a button to Add-ons, which installs it. True = clicked.
+#[cfg(target_os = "macos")]
+fn found_or_get(ui: &mut egui::Ui, status: &str, get: &str) -> bool {
+    ui.horizontal(|ui| {
+        ui.weak(status);
+        status.contains("not found") && ui.button(get).on_hover_text("Opens Add-ons").clicked()
+    })
+    .inner
+}
+
 /// MCP port DragValue. The app restarts the server whenever `settings.mcp_port` changes, so the value is
 /// held in `state.port_edit` while the user drags or types and only written when the gesture ends -
 /// otherwise a drag from 7337 to 7400 walks through ~60 ports and one busy port in between turns the
@@ -263,6 +308,12 @@ pub(super) fn general(ui: &mut egui::Ui, state: &mut SettingsUi, s: &mut Setting
 pub(super) fn addons_tab(ui: &mut egui::Ui, s: &mut Settings) -> bool {
     let mut changed = false;
     egui::Grid::new("addons").num_columns(2).spacing([12.0, 6.0]).show(ui, |ui| {
+        #[cfg(target_os = "macos")]
+        for p in crate::mac::programs::Program::ALL {
+            ui.label(p.label());
+            ui.horizontal(|ui| crate::ui::app::programs_ctl::row(ui, p));
+            ui.end_row();
+        }
         // ---- ws:ai-enhancer ----
         ui.label("AI enhancer");
         ui.horizontal(enhancer_row);
@@ -507,7 +558,10 @@ fn object_masks_row(ui: &mut egui::Ui) {
         if ui
             .button("Install")
             .on_hover_text(
+                #[cfg(windows)]
                 "SAM 2 object masks: click an object in the Preview and its outline is followed through the clip (Inspector ▸ Mask ▸ Object Mask). Runs on the graphics card through DirectML, or on the processor. About 400 MB, downloaded once.",
+                #[cfg(target_os = "macos")]
+                "SAM 2 object masks: click an object in the Preview and its outline is followed through the clip (Inspector ▸ Mask ▸ Object Mask). Runs on this Mac. About 210 MB, downloaded once.",
             )
             .clicked()
         {
@@ -515,7 +569,10 @@ fn object_masks_row(ui: &mut egui::Ui) {
         }
         match sam2::install_error() {
             Some(e) => ui.colored_label(ui.visuals().error_fg_color, format!("install failed: {e}")),
+            #[cfg(windows)]
             None => ui.weak("optional, about 400 MB"),
+            #[cfg(target_os = "macos")]
+            None => ui.weak("optional, about 210 MB"),
         };
     }
 }
@@ -605,6 +662,9 @@ fn cache_folder_row(ui: &mut egui::Ui, state: &mut SettingsUi, s: &Settings) {
             }
             if ui.button("Open folder").clicked() {
                 let _ = std::fs::create_dir_all(&dir);
+                #[cfg(target_os = "macos")]
+                crate::mac::workspace::open(&dir.to_string_lossy());
+                #[cfg(windows)]
                 let _ = std::process::Command::new("explorer").arg(&dir).spawn();
             }
             if ui
@@ -626,6 +686,8 @@ fn cache_folder_row(ui: &mut egui::Ui, state: &mut SettingsUi, s: &Settings) {
             st
         });
         let drive = dir.components().next().map(|c| c.as_os_str().to_string_lossy().into_owned()).unwrap_or_default();
+        #[cfg(target_os = "macos")]
+        let drive = ui.data_mut(|d| d.get_temp_mut_or_insert_with(id.with(&dir), || crate::mac::workspace::volume_name(&dir).unwrap_or(drive)).clone());
         ui.weak(match free {
             Some(f) => format!("{} used · {} free on {drive}", gb(used), gb(f)),
             None => format!("{} used", gb(used)),
@@ -674,7 +736,7 @@ fn browser_row(ui: &mut egui::Ui, state: &mut SettingsUi, s: &mut Settings) -> b
     let (default, installed) = state.browsers.get_or_insert_with(|| (browsers::default_browser(), browsers::installed()));
     let default_label = match default {
         Some(b) => format!("Default ({})", b.name),
-        None => "Default (Windows)".into(),
+        None => crate::paths::per_os!("Default (Windows)", "Default").into(),
     };
     let current = if s.web_browser.is_empty() {
         default_label.clone()
@@ -691,7 +753,11 @@ fn browser_row(ui: &mut egui::Ui, state: &mut SettingsUi, s: &mut Settings) -> b
         other = ui.selectable_label(false, "Other…").clicked();
     });
     if other {
-        if let Some(p) = rfd::FileDialog::new().add_filter("Program", &["exe"]).pick_file() {
+        #[cfg(windows)]
+        let pick = rfd::FileDialog::new().add_filter("Program", &["exe"]);
+        #[cfg(target_os = "macos")]
+        let pick = rfd::FileDialog::new().add_filter("App", &["app"]).set_directory("/Applications");
+        if let Some(p) = pick.pick_file() {
             s.web_browser = p.to_string_lossy().into_owned();
             changed = true;
         }

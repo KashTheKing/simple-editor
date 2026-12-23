@@ -121,7 +121,7 @@ pub fn cues(path: &Path, track: &Track) -> Result<Vec<(f64, f64, String)>, Strin
     let text = match &track.file {
         Some(f) => crate::engine::subtitles::read_file(f)?,
         None => {
-            let exe = ffpipe::ffmpeg_exe().ok_or("ffmpeg not found")?;
+            let exe = ffpipe::ffmpeg_exe().ok_or(ffpipe::missing("ffmpeg not found"))?;
             let out = ffpipe::command(&exe)
                 .args(["-v", "error", "-i"])
                 .arg(path)
@@ -146,16 +146,19 @@ pub(crate) mod tests {
     /// A 4 s 320x180 clip with two audio tracks (English, Commentary) and one English subtitle track,
     /// made once per test run with ffmpeg. None (test skipped) without ffmpeg.
     pub(crate) fn two_audio_one_sub() -> Option<PathBuf> {
+        static P: std::sync::OnceLock<Option<PathBuf>> = std::sync::OnceLock::new();
+        P.get_or_init(make_two_audio_one_sub).clone()
+    }
+
+    /// Once per run: tests making it side by side wrote into each other's file, and then skipped themselves or
+    /// played a broken one.
+    fn make_two_audio_one_sub() -> Option<PathBuf> {
         let ff = ffpipe::ffmpeg_exe()?;
         let dir = std::env::temp_dir().join(format!("se-player-tracks-{}", std::process::id()));
         let out = dir.join("tracks.mkv");
-        if out.is_file() {
-            return Some(out);
-        }
         std::fs::create_dir_all(&dir).ok()?;
         let srt = dir.join("subs.srt");
         std::fs::write(&srt, "1\n00:00:00,500 --> 00:00:02,000\nHello there\n\n2\n00:00:02,500 --> 00:00:03,500\nSecond line\n\n").ok()?;
-        let tmp = dir.join("tracks.tmp.mkv");
         let ok = ffpipe::command(&ff)
             .args(["-y", "-v", "error", "-f", "lavfi", "-i", "testsrc2=size=320x180:rate=30:duration=4"])
             .args(["-f", "lavfi", "-i", "sine=frequency=440:duration=4", "-f", "lavfi", "-i", "sine=frequency=880:duration=4"])
@@ -165,15 +168,11 @@ pub(crate) mod tests {
             .args(["-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-c:s", "srt"])
             .args(["-metadata:s:a:0", "language=eng", "-metadata:s:a:1", "language=eng", "-metadata:s:a:1", "title=Commentary"])
             .args(["-metadata:s:s:0", "language=eng"])
-            .arg(&tmp)
+            .arg(&out)
             .status()
             .ok()?
             .success();
-        if !ok {
-            return None;
-        }
-        std::fs::rename(&tmp, &out).ok()?;
-        Some(out)
+        ok.then_some(out)
     }
 
     #[test]

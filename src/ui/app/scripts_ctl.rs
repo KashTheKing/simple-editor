@@ -90,7 +90,7 @@ fn delete_now(app: &mut App, path: &Path) {
         Ok(()) => {
             app.script_editor.deleted(path);
             invalidate(app);
-            app.toast(format!("Moved {} to the Recycle Bin", file_name(path)));
+            app.toast(format!("Moved {} to the {}", file_name(path), crate::paths::per_os!("Recycle Bin", "Trash")));
         }
         Err(e) => app.toast(e),
     }
@@ -119,7 +119,7 @@ fn menu_act(app: &mut App, act: MenuAct, external: bool) {
             let more = if unsaved { " Its unsaved changes in the Script Editor go too." } else { "" };
             crate::ui::confirm::ask_app(
                 format!("Delete {}?", file_name(&p)),
-                format!("It moves to the Recycle Bin, where you can restore it.{more}"),
+                format!("It moves to the {}, where you can restore it.{more}", crate::paths::per_os!("Recycle Bin", "Trash")),
                 move |app| delete_now(app, &p),
             );
         }
@@ -242,9 +242,8 @@ pub(super) fn act(app: &mut App, a: Action) -> bool {
 pub(super) fn button(app: &mut App, ui: &mut egui::Ui) {
     let id = egui::Id::new("se-script-editor-button");
     let open = app.pane_drawn(Pane::ScriptEditor);
-    if crate::ui::titlebar::panel_toggle_button(ui, &app.palette, id, tools::Glyph::Terminal, "Script Editor", open)
-        .clicked()
-    {
+    // (after it: Jobs and the project's name)
+    if crate::ui::titlebar::named_button(ui, &app.palette, id, tools::Glyph::Terminal, "Script Editor", 120.0, open).clicked() {
         app.toggle_panel(Pane::ScriptEditor);
     }
 }
@@ -318,7 +317,7 @@ pub(super) const TOOLS: &[ToolDef] = &[
     },
     ToolDef {
         name: "scripts.delete",
-        desc: "Move a script (by name) to the Recycle Bin. The guard asks first.",
+        desc: crate::paths::per_os!("Move a script (by name) to the Recycle Bin. The guard asks first.", "Move a script (by name) to the Trash. The guard asks first."),
         args: &["name:string:true:the script"],
         kind: ToolKind::Ui,
         run: |app, args| {
@@ -331,9 +330,9 @@ pub(super) const TOOLS: &[ToolDef] = &[
     },
     ToolDef {
         name: "scripts.open",
-        desc: "Open a script (by name) in the Script Editor pane, or with 'external' in the program Windows uses \
-               for .luau files (Notepad when none; the guard asks first). The 'Open scripts externally' setting \
-               does not apply here: omit 'external' for the pane.",
+        desc: concat!("Open a script (by name) in the Script Editor pane, or with 'external' in ", crate::paths::per_os!("the program Windows uses", "the app your Mac uses"), " \
+               for .luau files (", crate::paths::per_os!("Notepad", "TextEdit"), " when none; the guard asks first). The 'Open scripts externally' setting \
+               does not apply here: omit 'external' for the pane."),
         args: &["name:string:true:the script", "external:boolean:false:open it in another program"],
         kind: ToolKind::Ui,
         run: |app, args| {

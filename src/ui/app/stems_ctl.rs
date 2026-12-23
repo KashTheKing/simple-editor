@@ -128,14 +128,14 @@ pub(super) fn start(app: &mut App, clip: Id, mode: Mode) -> Result<(Arc<Progress
             return Err("Stem Separation is not installed (Settings ▸ Add-ons ▸ Stem Separation, or audio.stems action=install)".into());
         }
         if media::ffpipe::ffmpeg_exe().is_none() {
-            return Err("ffmpeg.exe not found".into());
+            return Err(crate::media::ffpipe::missing("ffmpeg.exe not found").into());
         }
         // ponytail: one at a time - two separations side by side each take half the cores anyway
         if !jobs().is_empty() {
             return Err("A stem separation is already running - try again when it finishes".into());
         }
     }
-    let name = Path::new(&a.path).file_stem().unwrap_or_default().to_string_lossy().into_owned();
+    let name = crate::paths::of(&a.path).file_stem().unwrap_or_default().to_string_lossy().into_owned();
     let dir = demucs::stems_dir(&src, stream);
     let (backend, probed): (_, Probed) = (app.backend(), Arc::new(Mutex::new(None)));
     let slot = probed.clone();

@@ -81,6 +81,18 @@ pub fn have_model(file: &str) -> bool {
 
 /// A whisper.cpp binary, or None. `main.exe` is only accepted from a directory we were pointed at -
 /// a `main.exe` picked up off PATH would be anything at all.
+/// On a Mac that goes for `whisper` too: there it is nearly always OpenAI's Python program, which takes other
+/// arguments. Homebrew's whisper.cpp is `whisper-cli`.
+#[cfg(target_os = "macos")]
+pub fn exe() -> Option<PathBuf> {
+    let set = settings().0;
+    let dirs: Vec<PathBuf> = [PathBuf::from(&set), exe_dir()].into_iter().filter(|d| d.is_absolute()).collect();
+    let in_dirs = |name: &str| dirs.iter().map(|d| d.join(name)).find(|p| p.is_file());
+    in_dirs("whisper-cli").or_else(|| ffpipe::find_exe("whisper-cli", "")).or_else(|| in_dirs("whisper")).or_else(|| in_dirs("main"))
+}
+
+/// A whisper.cpp binary, or None (see the macOS twin above).
+#[cfg(windows)]
 pub fn exe() -> Option<PathBuf> {
     let dirs = [PathBuf::from(settings().0), exe_dir()];
     for name in ["whisper-cli.exe", "whisper.exe", "main.exe"] {
@@ -97,6 +109,15 @@ pub fn exe() -> Option<PathBuf> {
 }
 
 /// Exactly what to install and where it is expected (shown in the pane when `exe()` is None).
+#[cfg(target_os = "macos")]
+pub fn install_hint() -> String {
+    "Transcription is not installed. Get faster-whisper in Settings ▸ Add-ons ▸ Transcription, or whisper.cpp \
+     from Homebrew (brew install whisper-cpp)."
+        .to_string()
+}
+
+/// Exactly what to install and where it is expected (shown in the pane when `exe()` is None).
+#[cfg(windows)]
 pub fn install_hint() -> String {
     format!(
         "whisper.cpp not found. Put whisper-cli.exe (github.com/ggml-org/whisper.cpp → Releases) in {}, \
@@ -120,7 +141,7 @@ fn download(file: &str, prog: &Progress) -> Result<(), String> {
     }
     let dir = models_dir();
     std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-    let curl = ffpipe::find_exe("curl.exe", "").ok_or("curl.exe not found (it ships with Windows 10 1803+)")?;
+    let curl = ffpipe::find_exe("curl.exe", "").ok_or(ffpipe::missing("curl.exe not found (it ships with Windows 10 1803+)"))?;
     let tmp = dir.join(format!("{file}.part"));
     let _ = std::fs::remove_file(&tmp);
     let expect = MODELS.iter().find(|m| m.1 == file).map_or(0.0, |m| m.2 as f64 * 1_000_000.0);
@@ -272,7 +293,7 @@ pub fn start(opts: Options) -> Job {
 
 /// 16 kHz mono wav of `[start, start+dur)` source seconds, through the ffmpeg we already ship next to.
 pub(crate) fn extract_wav(path: &str, start: f64, dur: f64, prog: &Progress) -> Result<PathBuf, String> {
-    let ffmpeg = ffpipe::ffmpeg_exe().ok_or("ffmpeg.exe not found")?;
+    let ffmpeg = ffpipe::ffmpeg_exe().ok_or(ffpipe::missing("ffmpeg.exe not found"))?;
     let wav = temp_wav();
     let mut child = crate::media::bg::command(&ffmpeg)
         .args(["-v", "error", "-y", "-ss"])
@@ -406,6 +427,10 @@ fn whisper_once(
 /// One plain whisper run over a 16 kHz mono `wav` (dictation): the settings' model, no word timings,
 /// no progress - the recognised segments joined with spaces. Blocks, so call it off the UI thread.
 pub(crate) fn plain_text(wav: &std::path::Path) -> Result<String, String> {
+    #[cfg(target_os = "macos")]
+    if exe().is_none() && crate::engine::fast_whisper::available() {
+        return plain_text_fast(wav, MODELS[default_model()].1);
+    }
     let exe = exe().ok_or_else(install_hint)?;
     let file = MODELS[default_model()].1;
     let model = model_path(file);
@@ -430,6 +455,36 @@ pub(crate) fn plain_text(wav: &std::path::Path) -> Result<String, String> {
     }
     let text = String::from_utf8_lossy(&out.stdout);
     Ok(text.lines().filter_map(parse_line).map(|s| s.2).collect::<Vec<_>>().join(" "))
+}
+
+/// `plain_text` through the faster-whisper add-on: what a Mac usually has (whisper.cpp publishes no program for
+/// macOS, only Homebrew does).
+#[cfg(target_os = "macos")]
+pub(crate) fn plain_text_fast(wav: &std::path::Path, file: &str) -> Result<String, String> {
+    use crate::engine::fast_whisper;
+    let opts = Options {
+        path: wav.to_string_lossy().into_owned(),
+        src_start: 0.0,
+        src_duration: ffpipe::probe(&wav.to_string_lossy())?.duration,
+        model: file.into(),
+        language: if file.contains(".en.") { "en" } else { "auto" }.into(),
+        words: false,
+        prompt: String::new(),
+        islands: Vec::new(),
+        engine: fast_whisper::Engine::Faster,
+        align: false,
+    };
+    let sink = Mutex::new(Vec::new());
+    fast_whisper::run(&opts, &Progress::new(), &sink, &Mutex::default())?;
+    let words = sink.into_inner().unwrap_or_else(|e| e.into_inner());
+    Ok(words.iter().map(|s: &Segment| s.text.trim()).collect::<Vec<_>>().join(" "))
+}
+
+/// Can anything here turn speech into text with `model`: whisper.cpp, or (a Mac) the faster-whisper add-on?
+#[cfg(target_os = "macos")]
+pub fn can_hear(model: &str) -> bool {
+    use crate::engine::fast_whisper;
+    (exe().is_some() && have_model(model)) || (fast_whisper::available() && fast_whisper::have_model(model))
 }
 
 // ---------------------------------------------------------------- parsing
@@ -1051,7 +1106,7 @@ mod tests {
         assert!(model_url("ggml-base.en.bin").ends_with("/ggml-base.en.bin"));
         assert!(model_path("ggml-base.en.bin").ends_with("ggml-base.en.bin"));
         assert!(!have_model("ggml-nope-does-not-exist.bin"));
-        assert!(install_hint().contains("whisper-cli.exe"));
+        assert!(install_hint().contains(if cfg!(windows) { "whisper-cli.exe" } else { "brew install whisper-cpp" }));
         assert_eq!(short_label("a very long transcript line", 6), "a very…");
         assert_eq!(short_label("short", 20), "short");
     }

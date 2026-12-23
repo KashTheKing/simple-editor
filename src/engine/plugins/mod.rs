@@ -131,7 +131,7 @@ impl Permissions {
             });
         }
         if self.run_programs {
-            out.push("Run programs on this PC".to_string());
+            out.push(crate::paths::per_os!("Run programs on this PC", "Run programs on this Mac").to_string());
         }
         if !self.mcp_tools.is_empty() {
             out.push(format!("App tools: {}", self.mcp_tools.join(", ")));

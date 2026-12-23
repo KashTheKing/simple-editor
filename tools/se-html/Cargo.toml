@@ -25,6 +25,11 @@ image = { version = "0.25", default-features = false, features = ["png", "jpeg",
 png = "0.18"
 serde_json = "1"
 
+# macOS: Apple Color Emoji is a font of PNG pictures. vello_cpu is in the build already; without its "png" feature emoji
+# come out empty (Windows' emoji font is made of outlines).
+[target.'cfg(target_os = "macos")'.dependencies]
+vello_cpu = { version = "0.3", default-features = false, features = ["png"] }
+
 [profile.release]
 opt-level = "s"
 lto = "fat"

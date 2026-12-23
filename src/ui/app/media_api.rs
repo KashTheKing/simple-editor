@@ -614,7 +614,7 @@ pub(super) fn linked_list(p: &Project, bin: &str, sub: &str) -> Result<Value, St
         .ok_or_else(|| format!("no linked bin '{bin}' (linked: {})", roots.iter().map(|r| r.0.as_str()).collect::<Vec<_>>().join(", ")))?;
     let parts: Vec<&str> = sub.split(['/', '\\']).filter(|s| !s.is_empty() && *s != ".").collect();
     if parts.iter().any(|s| *s == ".." || s.contains(':')) {
-        return Err("sub: a folder below the linked bin (no '..' or drive letters)".into());
+        return Err(crate::paths::per_os!("sub: a folder below the linked bin (no '..' or drive letters)", "sub: a folder below the linked bin (no '..' or ':')").into());
     }
     let mut dir = std::path::PathBuf::from(root);
     dir.extend(&parts);

@@ -482,7 +482,14 @@ fn resolve_ref(r: &str, dir: &Path) -> Option<PathBuf> {
         return None;
     }
     let r = r.split(['?', '#']).next().unwrap_or("");
+    #[cfg(windows)]
     let r = r.strip_prefix("file:///").unwrap_or(r);
+    // (the third slash is the path's own, unless a page from a Windows PC names a drive)
+    #[cfg(not(windows))]
+    let r = match r.strip_prefix("file:///") {
+        Some(p) if p.as_bytes().get(1) != Some(&b':') => &r["file://".len()..],
+        p => p.unwrap_or(r),
+    };
     if r.is_empty() {
         return None;
     }
@@ -687,11 +694,11 @@ fn find_media(r: &str, m: &Media) -> Option<MediaRef> {
     pool.dedup_by(|a, b| a == b);
     let fname = |p: &PathBuf| p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     let stem = |p: &PathBuf| p.file_stem().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-    let mut hits: Vec<&PathBuf> = pool.iter().copied().filter(|p| fname(p).eq_ignore_ascii_case(&file)).collect();
+    let mut hits: Vec<&PathBuf> = pool.iter().copied().filter(|p| crate::paths::same(&fname(p), &file)).collect();
     // "logo" (no extension) is logo.png when only one file is called logo
     if hits.is_empty() && Path::new(&file).extension().is_none() {
         let want = Path::new(&file).file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
-        hits = pool.iter().copied().filter(|p| stem(p).eq_ignore_ascii_case(&want)).collect();
+        hits = pool.iter().copied().filter(|p| crate::paths::same(&stem(p), &want)).collect();
         let mut uniq = hits.clone();
         uniq.sort();
         uniq.dedup();
@@ -775,7 +782,7 @@ fn valid_color(s: &str) -> bool {
 /// CSS `url()` or an attribute, quoted or not).
 pub fn file_url(path: &Path) -> String {
     let mut s = String::from("file:///");
-    for b in path.to_string_lossy().replace('\\', "/").trim_start_matches('/').bytes() {
+    for b in crate::paths::slashes(&path.to_string_lossy()).trim_start_matches('/').bytes() {
         if b.is_ascii_alphanumeric() || b"/:._~-".contains(&b) {
             s.push(b as char);
         } else {
@@ -870,6 +877,11 @@ fn font_stack(family: &str) -> String {
     let family = family.trim().trim_matches(|c| c == '"' || c == '\'');
     if family.is_empty() {
         return "'Segoe UI', Arial, sans-serif".into();
+    }
+    // a font only Windows has: what stands in for it in text clips here
+    #[cfg(target_os = "macos")]
+    if let Some((names, _)) = crate::engine::text::mac::stand_in(family).filter(|_| !family.eq_ignore_ascii_case("Segoe UI")) {
+        return format!("'{family}', '{}', 'Segoe UI', Arial, sans-serif", names.join("', '"));
     }
     format!("'{family}', 'Segoe UI', Arial, sans-serif")
 }
@@ -1130,7 +1142,7 @@ pub fn lint(src: &str) -> Vec<String> {
     }
     for (bad, why) in [
         ("@import", "@import (no network, no other files)"),
-        ("@font-face", "@font-face (web fonts): use installed Windows fonts with fallbacks"),
+        ("@font-face", crate::paths::per_os!("@font-face (web fonts): use installed Windows fonts with fallbacks", "@font-face (web fonts): use installed fonts with fallbacks")),
         ("<link", "<link> (no external stylesheets)"),
         (":hover", ":hover (nothing reacts to a pointer)"),
         ("prefers-", "a prefers-* media query"),
@@ -1445,6 +1457,7 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 /// msedge.exe: the usual Windows place, then Program Files, then a per-user install.
+#[cfg(windows)]
 pub fn edge_exe() -> Option<PathBuf> {
     let mut c = vec![PathBuf::from(r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe")];
     for var in ["ProgramFiles(x86)", "ProgramFiles", "LOCALAPPDATA"] {
@@ -1455,10 +1468,57 @@ pub fn edge_exe() -> Option<PathBuf> {
     c.into_iter().find(|p| p.is_file())
 }
 
+/// The Chromium browser that draws pages here (they all take the same switches and DevTools calls): the one
+/// picked in Settings when it is one, else Edge, Chrome and so on, wherever they are installed. Looked up
+/// again after a few seconds: one may just have been installed.
+#[cfg(target_os = "macos")]
+pub fn edge_exe() -> Option<PathBuf> {
+    type Found = (String, Instant, Option<PathBuf>);
+    static FOUND: Mutex<Option<Found>> = Mutex::new(None);
+    let choice = super::browsers::choice();
+    let mut g = lock(&FOUND);
+    if let Some((c, at, p)) = g.as_ref() {
+        if *c == choice && at.elapsed() < Duration::from_secs(5) {
+            return p.clone();
+        }
+    }
+    let p = super::browsers::renderer(&choice);
+    *g = Some((choice, Instant::now(), p.clone()));
+    p
+}
+
+/// What the page renderer's browser is called in the app's text: "Edge" on Windows, on a Mac whichever is used.
+#[cfg(windows)]
+pub fn browser_label() -> String {
+    "Edge".into()
+}
+
+#[cfg(target_os = "macos")]
+pub fn browser_label() -> String {
+    edge_exe().and_then(|p| p.file_name().map(|n| n.to_string_lossy().into_owned())).unwrap_or_else(|| "a browser".into())
+}
+
+/// An error about the browser, with the name of the one in use.
+#[cfg(windows)]
+fn browser_words(e: String) -> String {
+    e
+}
+
+#[cfg(target_os = "macos")]
+fn browser_words(e: String) -> String {
+    let name = browser_label();
+    if e.contains(&name) {
+        return e;
+    }
+    let name = if name == "a browser" { "Browser".into() } else { name };
+    e.replace("Microsoft Edge", "Edge").replace("Edge", &name).replace("The PC", "The Mac")
+}
+
 /// Put `child` (and so every process it starts: Edge's renderers, GPU process) in a job of ours that
 /// Windows closes when this process ends, however it ends - a crash, a killed test run - and closing it
 /// kills them all. Before this, every test run or crash left a headless Edge tree behind (~0.3-0.9 GB
 /// each). Best effort: without the job, `close` / `shutdown` still do the normal clean-up.
+#[cfg(windows)]
 pub(crate) fn tie_to_us(child: &Child) {
     use std::os::windows::io::AsRawHandle;
     use windows::Win32::Foundation::HANDLE;
@@ -1477,7 +1537,13 @@ pub(crate) fn tie_to_us(child: &Child) {
     }
 }
 
+#[cfg(target_os = "macos")]
+pub(crate) fn tie_to_us(child: &Child) {
+    crate::mac::proc::tie(child);
+}
+
 /// Kill the process tree of `pid` (an Edge browser that is not our direct child), never by image name.
+#[cfg(windows)]
 fn kill_pid_tree(pid: u32) {
     let _ = ffpipe::command(Path::new("taskkill"))
         .args(["/PID", &pid.to_string(), "/T", "/F"])
@@ -1487,7 +1553,13 @@ fn kill_pid_tree(pid: u32) {
         .status();
 }
 
+#[cfg(target_os = "macos")]
+fn kill_pid_tree(pid: u32) {
+    crate::mac::proc::kill_tree(pid);
+}
+
 /// Kill a process tree by the root's own pid (never by image name).
+#[cfg(windows)]
 pub(crate) fn kill_tree(child: &mut Child) {
     let pid = child.id().to_string();
     let _ = ffpipe::command(Path::new("taskkill"))
@@ -1496,6 +1568,15 @@ pub(crate) fn kill_tree(child: &mut Child) {
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .status();
+    let _ = child.kill();
+}
+
+#[cfg(target_os = "macos")]
+pub(crate) fn kill_tree(child: &mut Child) {
+    // an exited child was reaped by std: its pid may be someone else's by now
+    if matches!(child.try_wait(), Ok(None)) {
+        crate::mac::proc::kill_tree(child.id());
+    }
     let _ = child.kill();
 }
 
@@ -1523,6 +1604,18 @@ fn remove_profile(dir: &Path) {
     }
 }
 
+/// A browser on a Mac follows the system's Dark Mode, Reduce Motion and contrast settings: a layer would turn
+/// dark in the evening, or lose its animations. A page is drawn as a plain light screen shows it, everywhere.
+#[cfg(target_os = "macos")]
+fn plain_media() -> Value {
+    json!({"features": [
+        {"name": "prefers-color-scheme", "value": "light"},
+        {"name": "prefers-reduced-motion", "value": "no-preference"},
+        {"name": "prefers-contrast", "value": "no-preference"},
+        {"name": "prefers-reduced-transparency", "value": "no-preference"},
+    ]})
+}
+
 impl Edge {
     fn launch() -> Result<Edge, String> {
         Self::launch_with(false)
@@ -1532,7 +1625,11 @@ impl Edge {
     /// where a page must not fetch anything.
     fn launch_with(network: bool) -> Result<Edge, String> {
         let exe = edge_exe()
-            .ok_or("Microsoft Edge not found - HTML layers are rendered with the Edge that ships with Windows")?;
+            .ok_or(if cfg!(target_os = "macos") {
+                "No Chromium browser found - HTML layers are rendered with Microsoft Edge, Google Chrome, Brave or Vivaldi: install one"
+            } else {
+                "Microsoft Edge not found - HTML layers are rendered with the Edge that ships with Windows"
+            })?;
         static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
         let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         // a profile left behind by a crash or a killed run is swept at start-up (`sweep_stale_profiles`)
@@ -1549,6 +1646,10 @@ impl Edge {
             .args(["--hide-scrollbars", "--mute-audio", "--disable-extensions", "--disable-background-networking"])
             .args(["--disable-sync", "--disable-component-update"])
             .args(if network { vec![] } else { vec!["--host-resolver-rules=MAP * ~NOTFOUND"] })
+            // (a throw-away profile has no secrets: never a keychain prompt for it)
+            .args(if cfg!(target_os = "macos") && !network { vec!["--use-mock-keychain"] } else { vec![] })
+            // (a page's #rrggbb must come back as it is, whatever display the Mac has)
+            .args(if cfg!(target_os = "macos") { vec!["--force-color-profile=srgb"] } else { vec![] })
             .arg(format!("--user-data-dir={}", data.display()))
             .arg("about:blank")
             .stdin(Stdio::null())
@@ -1609,6 +1710,8 @@ impl Edge {
         c.call("Page.enable", json!({}))?;
         c.call("Emulation.setScriptExecutionDisabled", json!({"value": true}))?;
         c.call("Emulation.setDefaultBackgroundColorOverride", json!({"color": {"r": 0, "g": 0, "b": 0, "a": 0}}))?;
+        #[cfg(target_os = "macos")]
+        c.call("Emulation.setEmulatedMedia", plain_media())?;
         Ok(c)
     }
 
@@ -1621,7 +1724,8 @@ impl Edge {
         let _ = self.cdp.ws.w.shutdown(std::net::Shutdown::Both);
         if relaunched {
             // the browser is another process than `child`: give Browser.close a moment, then make sure
-            if let Some(pid) = self.browser_pid {
+            // (`child` itself has ended: its pid may be another program's by now)
+            if let Some(pid) = self.browser_pid.filter(|p| *p != self.child.id()) {
                 std::thread::sleep(Duration::from_millis(500));
                 kill_pid_tree(pid);
             }
@@ -1841,7 +1945,7 @@ fn with_edge<T>(short: bool, mut f: impl FnMut(&mut Edge) -> Result<T, String>) 
     };
     for attempt in 0..2 {
         if g.is_none() {
-            *g = Some(launch_retrying(Edge::launch)?);
+            *g = Some(launch_retrying(Edge::launch).map_err(browser_words)?);
             std::thread::Builder::new().name("edge-idle".into()).spawn(reap_when_idle).map_err(|e| e.to_string())?;
         }
         let e = g.as_mut().expect("just started");
@@ -1854,10 +1958,10 @@ fn with_edge<T>(short: bool, mut f: impl FnMut(&mut Edge) -> Result<T, String>) 
                     e.close();
                 }
                 if attempt == 1 {
-                    return Err(err);
+                    return Err(browser_words(err));
                 }
             }
-            r => return r,
+            r => return r.map_err(browser_words),
         }
     }
     unreachable!()
@@ -1906,6 +2010,7 @@ fn sweep_stale_profiles_in(dir: &Path, alive: impl Fn(u32) -> bool) -> usize {
 }
 
 /// Is process `pid` running? (Unknown = yes: only a pid that is certainly gone loses its folders.)
+#[cfg(windows)]
 fn pid_alive(pid: u32) -> bool {
     use windows::Win32::Foundation::{CloseHandle, ERROR_INVALID_PARAMETER, STILL_ACTIVE};
     use windows::Win32::System::Threading::*;
@@ -1923,6 +2028,11 @@ fn pid_alive(pid: u32) -> bool {
     }
 }
 
+#[cfg(target_os = "macos")]
+fn pid_alive(pid: u32) -> bool {
+    crate::mac::proc::alive(pid)
+}
+
 /// A page from the web as an MHTML archive, the way a browser's own "save as single file" makes it: loaded
 /// in a private Edge (network and scripts on, nothing kept), scrolled once to wake lazy images, then
 /// snapshotted. It is what a visitor who is not signed in sees; the page you are signed in to comes from
@@ -1933,8 +2043,8 @@ pub fn capture_mhtml(url: &str, width: u32, height: u32, prog: &Progress) -> Res
     if !(url.starts_with("http://") || url.starts_with("https://")) {
         return Err("only http and https addresses can be snapshotted".into());
     }
-    prog.set(0.05, "Starting Edge…");
-    let mut e = launch_retrying(|| Edge::launch_with(true))?;
+    prog.set(0.05, browser_words("Starting Edge…".into()));
+    let mut e = launch_retrying(|| Edge::launch_with(true)).map_err(browser_words)?;
     let r = (|| -> Result<Vec<u8>, String> {
         let c = &mut e.cdp;
         c.call("Emulation.setScriptExecutionDisabled", json!({"value": false}))?;
@@ -1970,7 +2080,7 @@ pub fn capture_mhtml(url: &str, width: u32, height: u32, prog: &Progress) -> Res
         Ok(data.as_bytes().to_vec())
     })();
     e.close();
-    r
+    r.map_err(browser_words)
 }
 
 /// Closes the shared Edge once it has been idle for `IDLE` (one such thread per started Edge).
@@ -2272,6 +2382,8 @@ fn live_run(slot: usize) -> Result<(), String> {
     c.call("Page.enable", json!({}))?;
     c.call("Emulation.setScriptExecutionDisabled", json!({"value": true}))?;
     c.call("Emulation.setDefaultBackgroundColorOverride", json!({"color": {"r": 0, "g": 0, "b": 0, "a": 0}}))?;
+    #[cfg(target_os = "macos")]
+    c.call("Emulation.setEmulatedMedia", plain_media())?;
     let file = std::env::temp_dir().join(format!("se-live-{}-{slot}.html", std::process::id()));
     let (mut cur, mut frame_id, mut casting) = (None::<LiveReq>, String::new(), false);
     let mut loop_at: Option<Instant> = None;
@@ -2668,7 +2780,10 @@ fn slow_reasons_uncached(h: &crate::model::HtmlSource) -> Vec<String> {
     let choice = blitz::choose(h.renderer, &h.src);
     if choice.engine == blitz::Engine::Edge {
         why.push(match choice.reason {
-            Some(r) => format!("Edge renderer: {r}"),
+            Some(r) => browser_words(format!("Edge renderer: {r}")),
+            #[cfg(target_os = "macos")]
+            None => browser_words("Edge renderer: fewer frames at once than the fast renderer".into()),
+            #[cfg(windows)]
             None => "Edge renderer: fewer frames at once than the fast renderer".into(),
         });
     }
@@ -2878,7 +2993,7 @@ pub fn render_to_file(spec: &Spec, prog: &Progress) -> Result<Rendered, String> 
             r => return r,
         }
     }
-    render_to_file_with(spec, prog, false)
+    render_to_file_with(spec, prog, false).map_err(browser_words)
 }
 
 /// `render_to_file` with the renderer decided: `fast` = the `se-html` helper, else Edge. The GPU's H.264
@@ -2913,6 +3028,10 @@ fn encode_args(enc: Option<&str>, alpha: bool, size: (u32, u32), fps: f64) -> Ve
         }
         Some("h264_qsv") => &["-c:v", "h264_qsv", "-preset", "slow", "-global_quality", "19"],
         Some("h264_amf") => &["-c:v", "h264_amf", "-quality", "quality", "-rc", "cqp", "-qp_i", "19", "-qp_p", "21"],
+        #[cfg(target_os = "macos")] // (an Intel Mac has no constant quality: x264 there)
+        Some("h264_videotoolbox") if crate::engine::encoders::constant_quality() => {
+            &["-c:v", "h264_videotoolbox", "-q:v", "76", "-profile:v", "high"]
+        }
         _ => &["-c:v", "libx264", "-preset", "medium", "-crf", "18"],
     };
     let rate = format!("{}/1000", (fps * 1000.0).round());
@@ -2957,7 +3076,7 @@ fn render_encoded(spec: &Spec, prog: &Progress, fast: bool, enc: Option<&str>) -
     let (scale, fps) = (spec.scale.clamp(0.05, 4.0), spec.fps.clamp(1.0, 240.0));
     let frames = (spec.duration.clamp(0.04, 3600.0) * fps).ceil().max(1.0) as usize;
     std::fs::create_dir_all(dir()).map_err(|e| format!("{}: {e}", dir().display()))?;
-    let ffmpeg = ffpipe::ffmpeg_exe().ok_or("ffmpeg.exe not found")?;
+    let ffmpeg = ffpipe::ffmpeg_exe().ok_or(ffpipe::missing("ffmpeg.exe not found"))?;
     prog.set(0.0, "Rendering HTML…");
     // a keyframed param or a mouse moves the picture as surely as a CSS animation does
     let moving = animated_params(&tpl, &spec.params) || spec.mouse.is_some();
@@ -3280,7 +3399,7 @@ struct MovOut {
 
 impl MovOut {
     fn start(out: &Path, fps: f64, job: &Job) -> Result<MovOut, String> {
-        let ffmpeg = ffpipe::ffmpeg_exe().ok_or("ffmpeg.exe not found")?;
+        let ffmpeg = ffpipe::ffmpeg_exe().ok_or(ffpipe::missing("ffmpeg.exe not found"))?;
         let tmp = export::temp_output(out);
         let mut child = crate::media::bg::command(&ffmpeg)
             .args(["-y", "-hide_banner", "-loglevel", "error", "-f", "image2pipe"])
@@ -4555,7 +4674,10 @@ mod edge_start_tests {
         std::fs::create_dir_all(&profile).unwrap();
         let server = fake_edge(&profile, Duration::from_millis(700));
         // a "browser" that keeps running, as Edge does
+        #[cfg(windows)]
         let mut child = std::process::Command::new("cmd").args(["/c", "ping -n 20 127.0.0.1 >nul"]).spawn().unwrap();
+        #[cfg(not(windows))]
+        let mut child = std::process::Command::new("sleep").arg("20").spawn().unwrap();
         let c = Edge::connect(&mut child, &profile);
         let _ = child.kill();
         let _ = child.wait();
@@ -4563,6 +4685,11 @@ mod edge_start_tests {
         assert_eq!(c.session.as_deref(), Some("s1"));
         drop(c); // the fake's read ends: it returns what it was asked
         let methods = server.join().unwrap();
+        #[cfg(target_os = "macos")]
+        let methods = {
+            assert_eq!(methods.last().map(String::as_str), Some("Emulation.setEmulatedMedia"));
+            methods[..methods.len() - 1].to_vec()
+        };
         assert_eq!(
             methods,
             [
@@ -4574,6 +4701,77 @@ mod edge_start_tests {
             ]
         );
         let _ = std::fs::remove_dir_all(&profile);
+    }
+
+    /// A page's colours arrive as they were written: solid, half transparent, and nothing at all.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn page_colours_are_exact() {
+        if edge_exe().is_none() {
+            eprintln!("skipped: no Chromium browser");
+            return;
+        }
+        let page = r#"<body style="margin:0;background:transparent"><div style="width:50px;height:100px;background:#c83c1e"></div>
+<div style="position:absolute;left:50px;top:0;width:50px;height:100px;background:rgba(30,200,60,.5)"></div></body>"#;
+        let mut png = Vec::new();
+        with_edge(true, |e| {
+            e.load(page, (150, 100), 1.0)?;
+            e.shot(&mut png)
+        })
+        .unwrap();
+        let f = decode_png(&png).unwrap();
+        let px = |x: usize| f.rgba[(50 * f.width as usize + x) * 4..][..4].to_vec();
+        assert_eq!(px(10), [200, 60, 30, 255]);
+        // the system's Dark Mode and Reduce Motion don't reach the page
+        let dark = with_edge(true, |e| e.cdp.eval("matchMedia('(prefers-color-scheme:dark)').matches||matchMedia('(prefers-reduced-motion:reduce)').matches"));
+        assert_eq!(dark.unwrap(), json!(false));
+        let half = px(60);
+        assert!(half[3] == 128 && [(half[0], 30), (half[1], 200), (half[2], 60)].iter().all(|(a, b): &(u8, i32)| (*a as i32 - b).abs() <= 1), "{half:?}");
+        assert_eq!(px(120)[3], 0);
+    }
+
+    /// The app is killed outright: the browser it started goes with it. (Runs this test binary again as the app.)
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_killed_app_leaves_no_browser_behind() {
+        const APP: &str = "SE_TEST_BROWSER_OWNER";
+        if edge_exe().is_none() {
+            eprintln!("skipped: no Chromium browser");
+            return;
+        }
+        if std::env::var_os(APP).is_some() {
+            with_edge(true, |_| Ok(())).unwrap();
+            std::thread::sleep(Duration::from_secs(60)); // killed long before
+            return;
+        }
+        let mut app = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", &format!("{}::a_killed_app_leaves_no_browser_behind", module_path!().split_once("::").unwrap().1), "--nocapture"])
+            .env(APP, "1")
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
+        let ours = format!("se-edge-{}-", app.id());
+        let running = || {
+            let o = std::process::Command::new("/usr/bin/pgrep").args(["-f", &ours]).output().unwrap();
+            String::from_utf8_lossy(&o.stdout).lines().count()
+        };
+        let until = |d: u64, ok: &dyn Fn() -> bool| {
+            let t = Instant::now();
+            while !ok() && t.elapsed() < Duration::from_secs(d) {
+                std::thread::sleep(Duration::from_millis(100));
+            }
+            ok()
+        };
+        let port = std::env::temp_dir().join(format!("{ours}0/p/DevToolsActivePort"));
+        let up = until(40, &|| port.is_file() && running() > 2);
+        app.kill().unwrap(); // SIGKILL: nothing of ours runs any more
+        app.wait().unwrap();
+        assert!(up, "the browser started");
+        assert!(until(10, &|| running() == 0), "{} browser processes left", running());
+        // and the profile it left is swept by the next start
+        assert!(sweep_stale_profiles_in(&std::env::temp_dir(), pid_alive) >= 1 || !port.exists());
+        assert!(!port.exists());
     }
 
     /// Regression (1.3.0: "Edge failed to start"): Edge was started below normal priority, and with every

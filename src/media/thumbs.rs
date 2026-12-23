@@ -290,6 +290,7 @@ fn decode_thumb(pool: &mut DecoderPool, path: &str, t: f64, h: u32) -> Option<Fr
 
 /// `path` decoded by Windows Imaging Component and scaled to `h` px tall (aspect kept, never upscaled past
 /// 2160), straight RGBA. None when WIC cannot read it.
+#[cfg(windows)]
 pub(crate) fn wic_thumb(path: &str, h: u32) -> Option<Frame> {
     use windows::core::{Interface, HSTRING};
     use windows::Win32::Foundation::GENERIC_READ;
@@ -326,6 +327,15 @@ pub(crate) fn wic_thumb(path: &str, h: u32) -> Option<Frame> {
         conv.CopyPixels(std::ptr::null(), w * 4, &mut out.rgba).ok()?;
         Some(out)
     }
+}
+
+/// `path` decoded by ImageIO, same shape (`wic_` is what the callers know it by; it reads webp, heic and psd too).
+#[cfg(target_os = "macos")]
+pub(crate) fn wic_thumb(path: &str, h: u32) -> Option<Frame> {
+    let (rgba, w, h) = crate::mac::image::decode_scaled(path, h.clamp(1, 2160))?;
+    let mut out = Frame::new(w, h);
+    out.rgba = rgba;
+    Some(out)
 }
 
 /// Drop least-recently-used decoded thumbnails beyond CAP entries or BUDGET bytes (failed memos are

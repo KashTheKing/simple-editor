@@ -11,6 +11,8 @@ use eframe::egui;
 pub struct ImportUi {
     pub open: bool,
     pub report: Option<ImportReport>,
+    /// A report without a problem has been taken already (it does not wait for a click), so it is not again.
+    pub taken: bool,
 }
 
 /// True when the user accepted the imported project (the app swaps it in).
@@ -83,6 +85,7 @@ pub fn show(ctx: &egui::Context, state: &mut ImportUi, palette: &Palette) -> boo
             crate::engine::import::relocate_report(report, &dir);
         }
     }
+    crate::ui::esc_closes(ctx, &mut open);
     state.open = open && !close;
     if !state.open && !accepted {
         state.report = None;
@@ -130,7 +133,7 @@ mod tests {
     fn show_headless() {
         let ctx = egui::Context::default();
         let palette = Palette::new(true, egui::Color32::BLUE);
-        let mut state = ImportUi { open: true, report: Some(report(3)) };
+        let mut state = ImportUi { open: true, report: Some(report(3)), ..Default::default() };
         for _ in 0..2 {
             let _ = ctx.run(egui::RawInput::default(), |ctx| assert!(!show(ctx, &mut state, &palette)));
         }
@@ -139,7 +142,7 @@ mod tests {
         state.open = false;
         let _ = ctx.run(egui::RawInput::default(), |ctx| assert!(!show(ctx, &mut state, &palette)));
         assert!(state.report.is_some(), "a closed window is not asked to clean up");
-        let mut empty = ImportUi { open: true, report: None };
+        let mut empty = ImportUi { open: true, ..Default::default() };
         let _ = ctx.run(egui::RawInput::default(), |ctx| assert!(!show(ctx, &mut empty, &palette)));
     }
 }

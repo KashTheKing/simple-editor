@@ -163,12 +163,16 @@ pub fn check_name(stem: &str) -> Result<String, String> {
     if let Some(c) = s.chars().find(|c| r#"<>:"/\|?*"#.contains(*c) || c.is_control()) {
         return Err(format!("A name can't contain {c}"));
     }
+    #[cfg(target_os = "macos")]
+    if s.starts_with('.') {
+        return Err("A name can't start with a dot: Finder would hide the file".into());
+    }
     let upper = s.to_ascii_uppercase();
     let base = upper.split('.').next().unwrap_or("");
     let reserved = ["CON", "PRN", "AUX", "NUL"].contains(&base)
         || (base.len() == 4 && (base.starts_with("COM") || base.starts_with("LPT")) && base.as_bytes()[3].is_ascii_digit());
     if reserved {
-        return Err(format!("{s} is a name Windows reserves"));
+        return Err(format!(crate::paths::per_os!("{} is a name Windows reserves", "{} can't be used: some systems keep that name for themselves"), s));
     }
     Ok(s)
 }
@@ -188,8 +192,7 @@ pub fn open_elsewhere(path: &Path, own_pid: u32) -> Option<u32> {
         return None;
     }
     // "" when the process is gone; the test binary is simple_editor-<hash>.exe
-    let exe = crate::engine::wgc::exe_name(pid).to_ascii_lowercase().replace('_', "-");
-    exe.starts_with("simple-editor").then_some(pid)
+    crate::crashguard::is_editor(&crate::engine::wgc::exe_name(pid)).then_some(pid)
 }
 
 /// Rename a project file in its own folder to `<stem>.sedit`: refuses a missing file, a name that's
@@ -281,7 +284,7 @@ pub struct RowView<'a> {
 }
 
 const CARD_W: f32 = 132.0;
-const CARD_H: f32 = 124.0;
+const CARD_H: f32 = 128.0;
 const PIC_H: f32 = 74.0;
 pub const ROW_H: f32 = 64.0;
 const THUMB: egui::Vec2 = vec2(96.0, 54.0);
@@ -395,7 +398,14 @@ fn card(ui: &mut egui::Ui, c: &CardInfo) -> egui::Response {
     let p = ui.painter_at(rect);
     let fill = if resp.hovered() { v.widgets.hovered.weak_bg_fill } else { v.faint_bg_color };
     let border = if resp.hovered() { v.selection.stroke.color } else { v.widgets.noninteractive.bg_stroke.color };
-    p.rect(rect, 6.0, fill, Stroke::new(1.0, border), StrokeKind::Inside);
+    if crate::theme::aero() {
+        crate::theme::gloss(&p, rect, 8.0, crate::theme::lighten_pub(fill, 0.35), resp.is_pointer_button_down_on());
+        if resp.hovered() {
+            p.rect_stroke(rect, 8.0, Stroke::new(1.5, border), StrokeKind::Inside);
+        }
+    } else {
+        p.rect(rect, 6.0, fill, Stroke::new(1.0, border), StrokeKind::Inside);
+    }
     let pic = Rect::from_min_size(rect.min + vec2(8.0, 8.0), vec2(CARD_W - 16.0, PIC_H));
     p.rect_filled(pic, 4.0, v.extreme_bg_color);
     let ink = v.text_color();
@@ -471,8 +481,12 @@ fn row(ui: &mut egui::Ui, r: &RowView) -> Option<PageAction> {
     let gap = 6.0;
     let mut x = rect.right() - 6.0;
     let mut slots = [Rect::NOTHING; 3];
-    for (k, (_, bw)) in BUTTONS.iter().enumerate().rev() {
-        slots[k] = Rect::from_min_size(Pos2::new(x - bw, rect.center().y - 12.0), vec2(*bw, 24.0));
+    let font = egui::TextStyle::Button.resolve(ui.style());
+    let (pad, h) = (ui.spacing().button_padding.x, ui.spacing().interact_size.y.max(24.0));
+    for (k, (name, bw)) in BUTTONS.iter().enumerate().rev() {
+        // (wider where the look's text and padding ask for it)
+        let bw = bw.max(ui.painter().layout_no_wrap((*name).into(), font.clone(), Color32::PLACEHOLDER).size().x + 2.0 * pad + 2.0);
+        slots[k] = Rect::from_min_size(Pos2::new(x - bw, rect.center().y - h / 2.0), vec2(bw, h));
         x -= bw + gap;
     }
     // title and folder: what is left, truncated
@@ -495,7 +509,7 @@ fn row(ui: &mut egui::Ui, r: &RowView) -> Option<PageAction> {
     let first = if missing { "Remove" } else { BUTTONS[0].0 };
     let tips = [
         if missing { "Remove from the list (the file is gone)" } else { "Rename the project file" },
-        "Show it in File Explorer",
+        crate::paths::per_os!("Show it in File Explorer", "Show it in Finder"),
         "Open the project (or double-click the row)",
     ];
     let folder_ok = Path::new(&folder).is_dir();

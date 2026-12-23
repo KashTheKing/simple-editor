@@ -15,9 +15,15 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
+#[cfg(windows)]
 pub const EXE: &str = "realesrgan-ncnn-vulkan.exe";
+#[cfg(target_os = "macos")]
+pub const EXE: &str = "realesrgan-ncnn-vulkan";
 /// The library file that names the download.
+#[cfg(windows)]
 pub const MANIFEST: &str = "bin/enhancer.json";
+#[cfg(target_os = "macos")]
+pub const MANIFEST: &str = crate::mac_manifest!("enhancer");
 /// Frames per upscaler run: bounds the temporary PNGs on disk (a 4K PNG is ~20 MB).
 const CHUNK: usize = 24;
 /// A clip zoomed past this gets the upscale offered by name in its menu (the zoom is where it shows).
@@ -70,12 +76,18 @@ impl Pri {
     }
 }
 
+#[cfg(windows)]
 fn set_low(child: &std::process::Child, low: bool) -> bool {
     use std::os::windows::io::AsRawHandle;
     use windows::Win32::System::Threading::{SetPriorityClass, BELOW_NORMAL_PRIORITY_CLASS, NORMAL_PRIORITY_CLASS};
     let class = if low { BELOW_NORMAL_PRIORITY_CLASS } else { NORMAL_PRIORITY_CLASS };
     // SAFETY: the handle belongs to `child`, which outlives this call; a failure leaves the class as it was.
     unsafe { SetPriorityClass(windows::Win32::Foundation::HANDLE(child.as_raw_handle()), class).is_ok() }
+}
+
+#[cfg(target_os = "macos")]
+fn set_low(child: &std::process::Child, low: bool) -> bool {
+    crate::mac::sys::set_child_low(child, low)
 }
 
 /// `export::wait_ffmpeg` with the priority kept in step with playback while it waits.
@@ -176,10 +188,13 @@ pub fn install(prog: &Progress) -> Result<PathBuf, String> {
         prog.set(0.88, "Unpacking…");
         std::fs::create_dir_all(&fresh).map_err(|e| e.to_string())?;
         // Windows' own tar (bsdtar) reads zip; git's GNU tar on PATH does not, so name it exactly
+        #[cfg(target_os = "macos")]
+        let tar = PathBuf::from("/usr/bin/tar"); // bsdtar too
+        #[cfg(windows)]
         let tar = std::env::var_os("SystemRoot")
             .map(|r| PathBuf::from(r).join("System32").join("tar.exe"))
             .filter(|p| p.is_file())
-            .ok_or("tar.exe not found")?;
+            .ok_or(ffpipe::missing("tar.exe not found"))?;
         let out = ffpipe::command(&tar)
             .arg("-xf")
             .arg(&part)
@@ -191,7 +206,7 @@ pub fn install(prog: &Progress) -> Result<PathBuf, String> {
         if !out.status.success() {
             return Err(format!("could not unpack: {}", String::from_utf8_lossy(&out.stderr).trim()));
         }
-        let root = find_exe(&fresh).ok_or("the download has no realesrgan-ncnn-vulkan.exe")?;
+        let root = find_exe(&fresh).ok_or(format!("the download has no {EXE}"))?;
         check_runs(&root.join(EXE))?;
         // the demo video and sample pictures in the upstream zip are not needed
         for junk in ["onepiece_demo.mp4", "input.jpg", "input2.jpg"] {
@@ -211,13 +226,16 @@ pub fn install(prog: &Progress) -> Result<PathBuf, String> {
 
 /// It starts and is the upscaler (`-h` prints its usage; it exits non-zero after that).
 fn check_runs(exe: &Path) -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    crate::mac::addons::ready(exe); // the zip has it without the execute permission
     let out = ffpipe::command(exe)
         .arg("-h")
         .stdin(Stdio::null())
         .output()
         .map_err(|e| format!("the upscaler does not start: {e}"))?;
     let text = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
-    if text.contains("realesrgan-ncnn-vulkan") {
+    // (a Mac's shell tries to run a file that is no program, and names it in its complaint)
+    if text.contains(if cfg!(windows) { "realesrgan-ncnn-vulkan" } else { "Usage: realesrgan-ncnn-vulkan" }) {
         Ok(())
     } else {
         Err("the installed file is not the Real-ESRGAN upscaler".into())
@@ -352,7 +370,7 @@ fn run_child(mut cmd: Command, what: &str, prog: &Progress) -> Result<(), String
 /// Upscale `req` into `req.out`. Blocking; a background job (`export::spawn_job`) only.
 pub fn run(req: &Request, prog: &Progress) -> Result<(), String> {
     let up = exe().ok_or("The AI enhancer is not installed")?;
-    let ffmpeg = ffpipe::ffmpeg_exe().ok_or("ffmpeg.exe not found")?;
+    let ffmpeg = ffpipe::ffmpeg_exe().ok_or(ffpipe::missing("ffmpeg.exe not found"))?;
     let parent = req.out.parent().ok_or("no output folder")?;
     let tmp = parent.join(format!(".{}.enhance-tmp", req.out.file_stem().unwrap_or_default().to_string_lossy()));
     let _ = std::fs::remove_dir_all(&tmp);
@@ -551,7 +569,7 @@ mod tests {
         assert_eq!(Model::parse("x"), None);
         assert_eq!(Model::Real.run_as(2), ("realesrgan-x4plus", 4));
         assert_eq!(Model::Game.run_as(2), ("realesr-animevideov3", 2));
-        assert_eq!(output_name(Path::new(r"C:\v\shot.mov"), 2, Model::Game, false), "shot_x2_game.mp4");
+        assert_eq!(output_name(Path::new(if cfg!(windows) { r"C:\v\shot.mov" } else { "/v/shot.mov" }), 2, Model::Game, false), "shot_x2_game.mp4");
         assert_eq!(output_name(Path::new("a.jpg"), 4, Model::Real, true), "a_x4_real.png");
     }
 
@@ -587,15 +605,21 @@ mod tests {
     }
 
     /// Children start at normal priority, drop below normal while playing and come back after.
+    #[cfg(windows)] // on macOS `mac::sys` tests the same round trip
     #[test]
     fn children_run_normal_and_drop_below_normal_only_while_playing() {
         use std::os::windows::io::AsRawHandle;
-        use windows::Win32::System::Threading::{GetPriorityClass, BELOW_NORMAL_PRIORITY_CLASS, NORMAL_PRIORITY_CLASS};
+        use windows::Win32::System::Threading::{
+            GetCurrentProcess, GetPriorityClass, BELOW_NORMAL_PRIORITY_CLASS, IDLE_PRIORITY_CLASS, NORMAL_PRIORITY_CLASS,
+        };
         let class = |c: &std::process::Child| unsafe {
             GetPriorityClass(windows::Win32::Foundation::HANDLE(c.as_raw_handle()))
         };
         let mut c = child(Path::new("ping.exe")).args(["-n", "30", "127.0.0.1"]).stdout(Stdio::null()).spawn().unwrap();
-        assert_eq!(class(&c), NORMAL_PRIORITY_CLASS.0, "starts at normal, not below");
+        // (Windows starts the child of a low-priority process low: a CI runner's jobs are)
+        let own = unsafe { GetPriorityClass(GetCurrentProcess()) };
+        let start = if own == BELOW_NORMAL_PRIORITY_CLASS.0 || own == IDLE_PRIORITY_CLASS.0 { own } else { NORMAL_PRIORITY_CLASS.0 };
+        assert_eq!(class(&c), start, "starts at normal, not below");
         let mut pri = Pri::default();
         pri.sync_to(&c, false);
         assert_eq!(class(&c), NORMAL_PRIORITY_CLASS.0);

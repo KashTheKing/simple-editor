@@ -67,7 +67,14 @@ impl App {
                 g.set_mode(self.settings.processing_mode); // ws:parity-color-pipeline
                 self.gpu = Some(g);
                 self.set_players_gpu(true);
-                self.toast(format!("GPU preview: {}", self.gpu_name));
+                // said when the card is another one than last time (a laptop's second GPU), not on every launch
+                if whatsnew::should_show(&self.settings.last_gpu, &self.gpu_name) {
+                    self.toast(format!("GPU preview: {}", self.gpu_name));
+                }
+                if self.settings.last_gpu != self.gpu_name {
+                    self.settings.last_gpu = self.gpu_name.clone();
+                    self.settings.save();
+                }
             }
             Some(Err(e)) => self.gpu_off(&e),
             None => self.gpu_off("the renderer panicked"),
@@ -296,7 +303,7 @@ impl App {
             let prerender = &mut self.prerender;
             if guarded(|| prerender.request(&view, a, b)).is_none() {
                 self.settings.movie_mode = false;
-                self.toast("Movie mode is not available in this build");
+                self.toast("Pre-render is not available in this build");
             }
         }
     }
@@ -315,7 +322,7 @@ impl App {
         let prerender = &mut self.prerender;
         if guarded(|| prerender.request(&view, a, b)).is_none() {
             self.settings.movie_mode = false;
-            return Err("Movie mode is not available in this build");
+            return Err("Pre-render is not available in this build");
         }
         Ok(())
     }

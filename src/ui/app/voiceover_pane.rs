@@ -15,10 +15,16 @@ pub(super) fn draw(app: &mut App, ui: &mut egui::Ui, pane: Pane) -> bool {
     if app.audio_inputs_pending() && !app.settings.voice_device.is_empty() {
         devices.push((app.settings.voice_device.clone(), false));
     }
+    // (all of it scrolls: the Speech section ends below a small window's pane)
+    egui::ScrollArea::vertical().id_salt("voiceover").auto_shrink(false).show(ui, |ui| body(app, ui, &devices));
+    true
+}
+
+fn body(app: &mut App, ui: &mut egui::Ui, devices: &[(String, bool)]) {
     let takes = voiceover_ui::takes(&app.project);
     let r = {
         let App { capture_ui, settings, voice_rec, playhead, palette, .. } = app;
-        voiceover_ui::show(ui, capture_ui, settings, &devices, voice_rec.is_some(), *playhead, &takes, palette)
+        voiceover_ui::show(ui, capture_ui, settings, devices, voice_rec.is_some(), *playhead, &takes, palette)
     };
     if r.stop {
         app.stop_voiceover();
@@ -41,5 +47,4 @@ pub(super) fn draw(app: &mut App, ui: &mut egui::Ui, pane: Pane) -> bool {
     // ---- ws:addon-voice ----
     ui.separator();
     egui::CollapsingHeader::new("Speech").id_salt("vo_speech").default_open(true).show(ui, |ui| super::speech_ctl::draw(app, ui));
-    true
 }

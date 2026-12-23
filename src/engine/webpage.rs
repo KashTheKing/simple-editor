@@ -330,7 +330,7 @@ pub fn sign_in_profile() -> PathBuf {
 
 /// Open a visible Edge window on the sign-in profile at `url`, for the user to sign in themselves.
 pub fn open_sign_in(url: &str) -> Result<(), String> {
-    let exe = html::edge_exe().ok_or("Microsoft Edge not found")?;
+    let exe = html::edge_exe().ok_or(crate::paths::per_os!("Microsoft Edge not found", "No Chromium browser found: install Google Chrome, Microsoft Edge or Brave"))?;
     let dir = sign_in_profile();
     std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     std::process::Command::new(exe)
@@ -339,7 +339,7 @@ pub fn open_sign_in(url: &str) -> Result<(), String> {
         .arg(if url.is_empty() { "about:blank" } else { url })
         .spawn()
         .map(|_| ())
-        .map_err(|e| format!("Microsoft Edge: {e}"))
+        .map_err(|e| format!("{}: {e}", crate::paths::per_os!("Microsoft Edge".to_string(), html::browser_label())))
 }
 
 #[cfg(test)]

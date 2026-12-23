@@ -103,7 +103,7 @@ fn opts(list: &[&str]) -> Vec<(String, String)> {
 
 /// A project image (by file name) or a file: shown as its name, picked from the project's pictures.
 fn image(ui: &mut Ui, g: &mut Gesture, salt: impl std::hash::Hash, cur: &mut String, images: &[String]) {
-    let shown = if cur.is_empty() { "(none)".to_string() } else { std::path::Path::new(cur.as_str()).file_name().map_or(cur.clone(), |n| n.to_string_lossy().into_owned()) };
+    let shown = if cur.is_empty() { "(none)".to_string() } else { crate::paths::of(cur.as_str()).file_name().map_or(cur.clone(), |n| n.to_string_lossy().into_owned()) };
     let mut chosen: Option<String> = None;
     egui::ComboBox::from_id_salt(salt).selected_text(shown).width(130.0).show_ui(ui, |ui| {
         if ui.selectable_label(cur.is_empty(), "(none)").clicked() {
@@ -551,7 +551,7 @@ fn project_images(project: &Project) -> Vec<String> {
         .assets
         .iter()
         .filter(|a| a.html.is_none() && a.kind == crate::model::ClipKind::Image)
-        .filter_map(|a| std::path::Path::new(&a.path).file_name().map(|n| n.to_string_lossy().into_owned()))
+        .filter_map(|a| crate::paths::of(&a.path).file_name().map(|n| n.to_string_lossy().into_owned()))
         .collect();
     v.sort();
     v.dedup();

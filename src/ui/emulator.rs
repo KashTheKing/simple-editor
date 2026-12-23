@@ -367,7 +367,7 @@ mod tests {
                 for _ in 0..3 {
                     assert!(run(&ctx, &mut st, &s, &mut prefs, vec![]).is_empty());
                 }
-                assert!(!ctx.has_requested_repaint(), "Platform Emulator repainted while idle ({device}, gallery {gallery})");
+                assert!(!ctx.has_requested_repaint(), "Device Preview repainted while idle ({device}, gallery {gallery})");
             }
         }
     }

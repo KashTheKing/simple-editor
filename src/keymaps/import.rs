@@ -21,15 +21,22 @@ pub enum App {
     Premiere,
     Resolve,
     CapCut,
+    #[cfg(target_os = "macos")]
+    FinalCut,
 }
 
 impl App {
+    #[cfg(windows)]
     pub const ALL: [App; 3] = [App::Premiere, App::Resolve, App::CapCut];
+    #[cfg(target_os = "macos")]
+    pub const ALL: [App; 4] = [App::Premiere, App::Resolve, App::FinalCut, App::CapCut];
     pub fn name(self) -> &'static str {
         match self {
             App::Premiere => "Premiere Pro",
             App::Resolve => "DaVinci Resolve",
             App::CapCut => "CapCut",
+            #[cfg(target_os = "macos")]
+            App::FinalCut => "Final Cut Pro",
         }
     }
     fn preset(self) -> Option<&'static str> {
@@ -37,6 +44,8 @@ impl App {
             App::Premiere => Some("Premiere"),
             App::Resolve => Some("Resolve"),
             App::CapCut => None,
+            #[cfg(target_os = "macos")]
+            App::FinalCut => None,
         }
     }
 }
@@ -129,6 +138,12 @@ pub fn apply(plan: &Plan, s: &mut Settings, hk: &mut Hotkeys) -> Snapshot {
 
 // ---------------------------------------------------------------- detection
 
+#[cfg(target_os = "macos")]
+pub use super::import_mac::installed;
+#[cfg(target_os = "macos")]
+use super::import_mac::{premiere_files, resolve_dir};
+
+#[cfg(windows)]
 fn env(k: &str) -> PathBuf {
     PathBuf::from(std::env::var_os(k).unwrap_or_default())
 }
@@ -142,6 +157,7 @@ fn dir(p: &Path) -> impl Iterator<Item = PathBuf> {
 }
 
 /// Premiere: (newest .kys, newest prefs file). Walks `<ver>\Profile-*\` - two levels, no recursion.
+#[cfg(windows)]
 fn premiere_files() -> (Option<PathBuf>, Option<PathBuf>) {
     let root = env("USERPROFILE").join("Documents").join("Adobe").join("Premiere Pro");
     let profiles: Vec<PathBuf> = dir(&root)
@@ -154,15 +170,18 @@ fn premiere_files() -> (Option<PathBuf>, Option<PathBuf>) {
     (kys, prefs)
 }
 
+#[cfg(windows)]
 fn resolve_dir() -> PathBuf {
     env("APPDATA").join("Blackmagic Design").join("DaVinci Resolve").join("Preferences")
 }
 
+#[cfg(windows)]
 fn capcut_dir() -> PathBuf {
     env("LOCALAPPDATA").join("CapCut").join("User Data")
 }
 
 /// Is the app's preference folder present? (drives the "(found)" hint on the menu)
+#[cfg(windows)]
 pub fn installed(app: App) -> bool {
     match app {
         App::Premiere => env("USERPROFILE").join("Documents").join("Adobe").join("Premiere Pro").is_dir(),
@@ -202,6 +221,8 @@ pub fn detect(app: App) -> Plan {
             }
         }
         App::CapCut => plan.notes.push(capcut_note()),
+        #[cfg(target_os = "macos")]
+        App::FinalCut => return super::import_mac::detect_final_cut(),
     }
     finish(plan)
 }
@@ -214,6 +235,10 @@ fn capcut_note() -> String {
 
 /// "Choose file…": dispatch on content, not only extension.
 pub fn from_file(path: &Path) -> Plan {
+    #[cfg(target_os = "macos")]
+    if let Some(plan) = super::import_mac::from_file(path) {
+        return plan;
+    }
     let mut plan = Plan::default();
     let text = match std::fs::read(path) {
         Ok(b) => String::from_utf8_lossy(&b).into_owned(),
@@ -305,7 +330,7 @@ const PREMIERE: &[(&str, &str)] = &[
 
 /// Text of every `<tag>text</tag>` leaf, in order. ponytail: flat scan, no XML crate - both Adobe files
 /// are simple leaf-per-line XML.
-fn leaves(xml: &str) -> Vec<(&str, &str)> {
+pub(super) fn leaves(xml: &str) -> Vec<(&str, &str)> {
     let mut out = Vec::new();
     let mut rest = xml;
     while let Some(i) = rest.find('<') {
@@ -327,7 +352,7 @@ fn leaves(xml: &str) -> Vec<(&str, &str)> {
 
 /// Premiere's `<virtualkey>`: a character code with the top bit set (0x80000047 = 'G') or a plain
 /// Windows virtual-key code (0x25 = Left).
-fn premiere_key(vk: u64) -> Option<Key> {
+pub(super) fn premiere_key(vk: u64) -> Option<Key> {
     let c = (vk & 0xFFFF) as u32;
     let named = match c {
         0x08 => "Backspace",
@@ -355,7 +380,7 @@ fn premiere_key(vk: u64) -> Option<Key> {
     Key::from_name(named).or_else(|| named.chars().next().and_then(symbol_key))
 }
 
-fn symbol_key(ch: char) -> Option<Key> {
+pub(super) fn symbol_key(ch: char) -> Option<Key> {
     Some(match ch {
         ',' => Key::Comma,
         '.' => Key::Period,
@@ -373,6 +398,10 @@ fn symbol_key(ch: char) -> Option<Key> {
 }
 
 fn premiere_kys(plan: &mut Plan, xml: &str) {
+    #[cfg(target_os = "macos")]
+    if super::import_mac::premiere_kys(plan, xml) {
+        return;
+    }
     let (mut vk, mut m) = (None, Modifiers::NONE);
     for (tag, v) in leaves(xml) {
         let on = v == "true";
@@ -504,7 +533,7 @@ fn resolve_txt(plan: &mut Plan, text: &str) {
 
 // ---------------------------------------------------------------- shared
 
-fn push_key(plan: &mut Plan, their: &str, chord: Option<KeyboardShortcut>, table: &[(&str, &str)]) {
+pub(super) fn push_key(plan: &mut Plan, their: &str, chord: Option<KeyboardShortcut>, table: &[(&str, &str)]) {
     let ours = table.iter().find(|(t, _)| *t == their).and_then(|(_, id)| Action::from_id(id));
     let reserved = |k| matches!(Hotkeys::defaults().conflict_all(k), Some(crate::hotkeys::Claim::Fixed(_)));
     match (ours, chord) {
@@ -514,10 +543,10 @@ fn push_key(plan: &mut Plan, their: &str, chord: Option<KeyboardShortcut>, table
                 plan.keys.push((a, k, their.to_string()));
             }
         }
-        (Some(_), Some(k)) => plan.skipped.push(format!("{their} ({}): reserved here", Hotkeys::format(&k))),
+        (Some(_), Some(k)) => plan.skipped.push(format!("{their} ({}): reserved here", Hotkeys::show(&k))),
         (Some(_), None) => plan.skipped.push(format!("{their}: key not understood")),
         (None, _) => {
-            let k = chord.map(|k| Hotkeys::format(&k)).unwrap_or_default();
+            let k = chord.map(|k| Hotkeys::show(&k)).unwrap_or_default();
             if !plan.skipped.iter().any(|s| s.starts_with(their)) {
                 plan.skipped.push(format!("{their} {k}: no equivalent"));
             }
@@ -607,16 +636,16 @@ mod tests {
     fn apply_then_restore_round_trips() {
         let mut s = Settings::default();
         let mut hk = Hotkeys::from_settings(&s);
-        let before = (hk.text(Action::Split), s.autosave_secs, s.snap);
+        let before = (hk.chord(Action::Split), s.autosave_secs, s.snap);
         let mut plan = Plan::default();
         resolve_txt(&mut plan, RESOLVE_TXT);
         plan.settings.push(Change::AutosaveSecs(999));
         plan.settings.push(Change::Snap(!s.snap));
         let snap = apply(&plan, &mut s, &mut hk);
-        assert_eq!(hk.text(Action::Split), "Ctrl+K");
+        assert_eq!(hk.chord(Action::Split), "Ctrl+K");
         assert_eq!(s.autosave_secs, 999);
         snap.restore(&mut s, &mut hk);
-        assert_eq!((hk.text(Action::Split), s.autosave_secs, s.snap), before);
+        assert_eq!((hk.chord(Action::Split), s.autosave_secs, s.snap), before);
     }
 
     #[test]

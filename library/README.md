@@ -299,6 +299,15 @@ real tools only. Keep the user in control: one undo group, no export or file del
 Optional programs the app installs on a click, never bundled in the exe. Each manifest names one download:
 `{"version", "url", "sha256", "size"}` (`url` is relative to the library or a full address).
 
+**macOS** reads its own twins, `bin/<name>-mac-arm64.json` (Apple silicon) and `bin/<name>-mac-x64.json` (Intel), in the
+same formats and never the Windows file. `"min_macos": "13.4"` in one refuses an older system before anything downloads.
+Both kinds of Mac are always there together (the test `mac_manifests_are_pinned_and_paired`). An add-on without them says
+"This add-on is not available for macOS yet", so the committed manifest is the switch here too: commit it only once its
+files are uploaded. Today `se-html`, `bgremove`, `sam2` and `demucs` have none (`scripts/build-helpers-mac.sh` builds
+the programs and writes the manifests; its first lines say how to publish them). FFmpeg and
+yt-dlp are installed from here by the app itself (Settings ▸ Add-ons); on Windows the setup program does that. A manifest
+the app should know without a network has a row in `BUNDLED_MAC` (`src/engine/library.rs`).
+
 - `bin/se-html.json`: the fast HTML renderer (`tools/se-html/README.md` ▸ "Ship (and update) the helper").
 - `bin/enhancer.json`: the AI enhancer, Real-ESRGAN `realesrgan-ncnn-vulkan` for Windows (a zip with the
   exe, `vcomp140.dll` and `models/`; `engine::enhance::install` unpacks it with Windows' `tar.exe` into

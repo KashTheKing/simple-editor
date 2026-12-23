@@ -24,6 +24,8 @@
 //! Started from `main` before the window exists (`Engine::start`), so opening the file and decoding the
 //! first frame overlap window and GL creation.
 
+#[cfg(target_os = "macos")]
+use crate::mac::audio_out as cpal; // the same calls; leaves the device's own format alone
 use crate::media::{self, AudioSource, Backend, Frame, VideoSource, SAMPLE_RATE};
 use crate::model::{AudioStreamInfo, ClipKind};
 use std::collections::VecDeque;
@@ -539,7 +541,11 @@ const UPGRADE_LEAD: f64 = 0.5;
 /// Up to this size the software reader (`mf::open_video`, no D3D) starts the picture: its first frame
 /// is out in ~0.25 s, where the hardware decoder's setup took 1-2.5 s (measured on an RTX 2060,
 /// 1080p60 H.264). Bigger sources go straight to zero-copy - software decode would not keep up.
+#[cfg(windows)]
 const SOFTWARE_FIRST_PIXELS: u64 = 2560 * 1440;
+/// On a Mac there is no software reader to be quicker: every size starts on the hardware one.
+#[cfg(target_os = "macos")]
+const SOFTWARE_FIRST_PIXELS: u64 = 0;
 
 /// Open the video and probe the file. Up to `SOFTWARE_FIRST_PIXELS` the software reader comes back at
 /// once and `upgrade` brings up zero-copy behind it; bigger, it is zero-copy (else the usual source).
@@ -632,6 +638,9 @@ fn take_upgrade(up: &Option<Upgrade>, pending: &mut Option<(Box<dyn VideoSource>
 }
 
 fn video_thread(s: Arc<Shared>) {
+    // before the file is opened: AVFoundation's decode queues take on the class of the thread that starts them
+    #[cfg(target_os = "macos")]
+    crate::media::bg::raise_thread();
     crate::perf::startup_mark("player: video thread");
     let opened = open(&s);
     crate::perf::startup_mark("player: file open");
@@ -762,6 +771,14 @@ fn reverse_chunk_start(hi: f64, key: f64, dur: f64) -> f64 {
     }
 }
 
+/// How many frames past a keyframe the chunk starting on it is asked for (see `reverse_chunk`).
+#[cfg(windows)]
+const PAST_KEY: f64 = 3.0;
+/// AVFoundation lands on the very keyframe: no frame has to be left to the next chunk (and a chunk of only the
+/// keyframe, with less than three frames in it, is not taken for the start of the file).
+#[cfg(target_os = "macos")]
+const PAST_KEY: f64 = 0.25;
+
 /// Reversing: decode the chunk before `hi` (`reverse_chunk_start`) forwards and queue it newest first.
 /// Returns where the next chunk ends (this one's first frame); at the start of the file, marks the end.
 #[allow(clippy::too_many_arguments)]
@@ -778,7 +795,7 @@ fn reverse_chunk(s: &Shared, src: &mut dyn VideoSource, gen: u64, want: (u32, u3
     // delay: measured ~2 frames on a 1080p60 H.264 mp4) - a whole GOP decoded for nothing. Starting on
     // a keyframe, ask for a few frames past it (not at 0: no chunk follows); the chunk after this one (decoding from the keyframe
     // before anyway) runs on through those frames. Else a quarter frame in: the frame at `lo`.
-    let mut t = if lo == *key && lo > 0.0 { lo + *dur * 3.0 } else { lo + *dur * 0.25 };
+    let mut t = if lo == *key && lo > 0.0 { lo + *dur * PAST_KEY } else { lo + *dur * 0.25 };
     while t < hi && hi > 0.0 {
         if lock(&s.video).gen != gen || s.quit.load(Ordering::Relaxed) {
             return hi; // a seek or a direction change: the video thread starts over
@@ -856,8 +873,12 @@ impl Drop for AudioGone {
 }
 
 fn audio_thread(s: Arc<Shared>) {
+    #[cfg(target_os = "macos")]
+    crate::media::bg::raise_thread(); // or the sound starts late (reversing: the clock waits for it)
     use cpal::traits::StreamTrait;
     let _gone = AudioGone(s.clone());
+    #[cfg(target_os = "macos")]
+    crate::media::bg::raise_thread(); // (default-class threads run dry on a Mac busy with a build)
     crate::media::mf::init_thread();
     let p = s.path.to_string_lossy().into_owned();
     let stream = open_output(s.clone());
@@ -1103,10 +1124,7 @@ mod tests {
         let Some(f) = crate::player::tracks::tests::two_audio_one_sub() else { return };
         let e = Engine::start(&f, 1.0, false, false);
         e.set_audio_streams(Some(vec![]));
-        let end = Instant::now() + Duration::from_secs(8);
-        while e.info().is_none() && Instant::now() < end {
-            std::thread::sleep(Duration::from_millis(10));
-        }
+        assert!(until(|| e.info().is_some()), "the file opens");
         std::thread::sleep(Duration::from_millis(300));
         assert!(!e.audio_running(), "no audio thread with no track ticked");
         assert!(lock(&e.s.audio).ring.is_empty(), "nothing decoded");
@@ -1115,11 +1133,9 @@ mod tests {
         std::thread::sleep(Duration::from_millis(300));
         assert!(e.time() > 1.2, "the clock runs on the system timer: {}", e.time());
         e.set_audio_streams(Some(vec![1]));
-        let end = Instant::now() + Duration::from_secs(8);
-        while lock(&e.s.audio).ring.is_empty() && Instant::now() < end {
-            std::thread::sleep(Duration::from_millis(10));
-        }
-        assert!(e.audio_running() && !lock(&e.s.audio).ring.is_empty(), "ticking a track starts the sound again");
+        // (seen once is enough: the device takes from the ring as it is filled, and may just have emptied it)
+        assert!(until(|| !lock(&e.s.audio).ring.is_empty()), "ticking a track starts the sound again");
+        assert!(e.audio_running());
     }
 
     /// Audio Only: the video decoder delivers nothing (and the sound still decodes); off again, the
@@ -1179,11 +1195,19 @@ mod tests {
     /// The engine's clock in reverse, with the sound driving it: 1x and 2x backwards in real time.
     #[test]
     fn reverse_plays_backwards_at_the_speed() {
+        #[cfg(windows)]
+        if crate::media::d3d::test_device().is_none() {
+            eprintln!("SKIPPED: no hardware video decoder (reversing decodes whole runs, faster than they play)");
+            return;
+        }
         let Some(f) = crate::player::tracks::tests::two_audio_one_sub() else { return };
         let e = Engine::start(&f, 3.8, false, false);
         assert!(until(|| e.info().is_some()));
         e.set_reverse(true);
         e.set_playing(true);
+        // the speed is measured once it runs: a Mac has one video decoder, and the tests beside this one use it
+        #[cfg(target_os = "macos")]
+        assert!(until(|| e.time() < 3.79), "it never started");
         for rate in [1.0, 2.0] {
             e.set_rate(rate);
             std::thread::sleep(Duration::from_millis(100)); // the sound starts (the clock waits for it)
@@ -1222,6 +1246,46 @@ mod tests {
         assert!(*pts.last().unwrap() < 1e-3, "ends on the first frame: {:?}", pts.last());
         for w in pts.windows(2) {
             assert!(w[1] < w[0] && w[0] - w[1] < fd * 1.5, "gap or step {} -> {}: {pts:?}", w[0], w[1]);
+        }
+    }
+
+    /// Reversing runs on through every keyframe, wherever the chunks happen to meet them.
+    #[test]
+    #[cfg(target_os = "macos")]
+    fn reverse_runs_on_through_keyframes() {
+        let Some(ff) = media::ffpipe::ffmpeg_exe() else { return };
+        for (gop, from) in [(20, 3.9), (37, 3.5), (35, 3.0)] {
+            let f = std::env::temp_dir().join(format!("se-rev-keys-{}-{gop}.mp4", std::process::id()));
+            let g = gop.to_string();
+            let made = media::ffpipe::command(&ff)
+                .args(["-y", "-v", "error", "-f", "lavfi", "-i", "testsrc2=size=320x180:rate=30:duration=4", "-c:v", "libx264"])
+                .args(["-g", &g, "-keyint_min", &g, "-sc_threshold", "0", "-pix_fmt", "yuv420p"])
+                .arg(&f)
+                .status()
+                .is_ok_and(|s| s.success());
+            assert!(made);
+            let e = Engine::start(&f, from, false, true);
+            assert!(until(|| e.info().is_some()));
+            e.set_reverse(true);
+            let mut pts: Vec<f64> = Vec::new();
+            loop {
+                assert!(until(|| {
+                    let v = lock(&e.s.video);
+                    !v.queue.is_empty() || v.eof
+                }));
+                let mut v = lock(&e.s.video);
+                let eof = v.eof;
+                pts.extend(v.queue.drain(..).map(|f| f.pts));
+                drop(v);
+                e.s.video_cv.notify_all();
+                if eof {
+                    break;
+                }
+            }
+            assert!(pts.last().is_some_and(|p| *p < 1e-3), "GOP {gop}: stopped at {:?}", pts.last());
+            assert!(pts.windows(2).all(|w| w[0] - w[1] > 0.02 && w[0] - w[1] < 0.05), "GOP {gop}: {pts:?}");
+            drop(e);
+            let _ = std::fs::remove_file(f);
         }
     }
 
@@ -1324,6 +1388,8 @@ mod tests {
         if !e.s.audio_clock.load(Ordering::Relaxed) {
             return; // no output device on this machine
         }
+        #[cfg(target_os = "macos")]
+        assert!(until(|| e.tap().iter().any(|v| v.abs() > 0.02)), "no sound"); // (see above)
         let a = e.tap();
         std::thread::sleep(Duration::from_millis(200));
         let b = e.tap();

@@ -228,7 +228,7 @@ pub fn avatar(p: &SocialProfile, wait: bool) -> Option<Arc<Frame>> {
 
 /// Any picture file (or an https image that was downloaded to `path`) -> the 96x96 cropped PNG, base64.
 pub fn avatar_from_file(path: &std::path::Path) -> Result<String, String> {
-    let exe = crate::media::ffpipe::ffmpeg_exe().ok_or("ffmpeg.exe not found")?;
+    let exe = crate::media::ffpipe::ffmpeg_exe().ok_or(crate::media::ffpipe::missing("ffmpeg.exe not found"))?;
     let out = crate::media::ffpipe::command(&exe)
         .args(["-v", "error", "-i"])
         .arg(path)
@@ -389,7 +389,7 @@ fn curl_args(url: &str) -> Result<std::process::Command, String> {
     if !(url.starts_with("https://") || url.starts_with("http://")) {
         return Err("only http(s) links are fetched".into());
     }
-    let curl = crate::media::ffpipe::find_exe("curl.exe", "").ok_or("curl.exe not found (it ships with Windows 10 1803+)")?;
+    let curl = crate::media::ffpipe::find_exe("curl.exe", "").ok_or(crate::media::ffpipe::missing("curl.exe not found (it ships with Windows 10 1803+)"))?;
     NET_CALLS.fetch_add(1, Ordering::SeqCst);
     let mut cmd = crate::media::ffpipe::command(&curl);
     cmd.args(["--silent", "--show-error", "--location", "--max-time", "20", "--max-filesize", "4000000"])

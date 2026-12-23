@@ -24,6 +24,8 @@ pub(super) fn draw(app: &mut App, ui: &mut egui::Ui, pane: Pane) -> bool {
     }
     app.capture_ui.live = true;
     sync_cam(app);
+    #[cfg(target_os = "macos")]
+    app.refresh_access();
     let recording = app.screen_rec.is_some();
     feed_meters(app, recording);
     let minimized = ui.ctx().input(|i| i.viewport().minimized.unwrap_or(false));
@@ -52,7 +54,19 @@ pub(super) fn draw(app: &mut App, ui: &mut egui::Ui, pane: Pane) -> bool {
     }
     if r.open_folder {
         let dir = capture_ui::capture_dir(&app.settings);
+        #[cfg(target_os = "macos")]
+        crate::mac::workspace::open(&dir.to_string_lossy());
+        #[cfg(windows)]
         let _ = std::process::Command::new("explorer").arg(dir).spawn();
+    }
+    #[cfg(target_os = "macos")]
+    {
+        if let Some(a) = r.ask {
+            app.capture_ask(a, ui.ctx());
+        }
+        if r.pause {
+            app.pause_screen_capture(!app.capture_ui.paused);
+        }
     }
     let meters = !app.capture_ui.meter_taps.is_empty() || recording;
     if showing {
@@ -90,6 +104,10 @@ fn feed_preview(app: &mut App, recording: bool, minimized: bool) -> bool {
         } else if st.preview.as_ref().is_none_or(|p| p.source != src || p.cursor != cursor) {
             st.preview = None; // stop the old one first: two grabs of one screen cost twice
             st.preview = crate::engine::screen_grab::Preview::start(src, cursor);
+            #[cfg(target_os = "macos")]
+            {
+                st.preview_tex = None; // the last source's picture isn't this one's
+            }
         }
         st.slot = st.preview.as_ref().map(|p| p.slot.clone());
     }
@@ -140,6 +158,10 @@ fn feed_meters(app: &mut App, recording: bool) {
     if let Some((c, _)) = &app.screen_rec {
         st.levels = c.levels();
         st.audio_error = c.tap_error();
+        #[cfg(target_os = "macos")]
+        {
+            st.paused = c.pauses().is_some_and(|p| p.paused());
+        }
         return;
     }
     if recording || st.finishing {
@@ -179,6 +201,9 @@ fn feed_meters(app: &mut App, recording: bool) {
     }
     st.levels = levels;
     st.audio_error = st.meter_taps.iter().find_map(|t| t.state.error());
+    // the permission rows say this one, with the button for it
+    #[cfg(target_os = "macos")]
+    st.audio_error.take_if(|e| *e == crate::mac::access::SCREEN_OFF || *e == crate::mac::access::MIC_OFF);
 }
 
 use super::tools_helpers::*;
@@ -187,8 +212,12 @@ use serde_json::{json, Value};
 
 /// What `capture.screen` reports: recording / finishing / idle, the audio choice, the last file.
 fn status_json(app: &App) -> Value {
+    #[cfg(target_os = "macos")]
+    let recording = if app.capture_ui.paused { "paused" } else { "recording" };
+    #[cfg(windows)]
+    let recording = "recording";
     let state = if app.screen_rec.is_some() {
-        "recording"
+        recording
     } else if app.capture_ui.finishing {
         "finishing"
     } else {
@@ -216,7 +245,10 @@ pub const TOOLS: &[ToolDef] = &[ToolDef {
            library; poll with 'status' until state is 'idle'). 'snapshot' takes a still of the source into the \
            library; 'devices' lists the webcams and the picked one's formats. 'audio' sets the remembered choice first.",
     args: &[
+        #[cfg(windows)]
         "action:string:true:'open' | 'start' | 'stop' | 'status' | 'snapshot' | 'devices'",
+        #[cfg(target_os = "macos")]
+        "action:string:true:'open' | 'start' | 'pause' | 'resume' | 'stop' | 'status' | 'snapshot' | 'devices'",
         "audio:string:false:'system' | 'mic' | 'both' | 'none'",
         "source:string:false:'screen:<n>' (0 = main) | 'desktop' | 'window' | 'region' | 'app' | 'webcam'",
         "camera:string:false:webcam name for source 'webcam' and the bubble ('' = the first found), remembered",
@@ -224,7 +256,7 @@ pub const TOOLS: &[ToolDef] = &[ToolDef {
         "bubble:boolean:false:put a round webcam picture in a corner of screen recordings, remembered",
         "preview:boolean:false:show (true) or pause (false) the live preview, remembered",
         "dock:boolean:false:with 'open': true docks the pane into the current page, false pops it out",
-        "window:string:false:window title for source 'window'; for 'app' part of the title, the program name (RobloxStudioBeta.exe) or pid:<process id>",
+        concat!("window:string:false:window title for source 'window'; for 'app' part of the title, the program name (", crate::paths::per_os!("RobloxStudioBeta.exe", "RobloxStudio"), ") or pid:<process id>"),
     ],
     kind: ToolKind::Ui,
     run: |app, args| {
@@ -322,6 +354,12 @@ pub const TOOLS: &[ToolDef] = &[ToolDef {
                 app.capture_ui.finishing = true;
             }
             "status" => {}
+            #[cfg(target_os = "macos")]
+            "pause" | "resume" => {
+                if !app.pause_screen_capture(arg_str(args, "action") == Some("pause")) {
+                    return Err("not recording".into());
+                }
+            }
             other => return Err(format!("unknown action '{other}'")),
         }
         Ok(ToolOutcome::Done(status_json(app)))

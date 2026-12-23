@@ -45,8 +45,8 @@ pub const TOOLS: &[ToolDef] = &[
     // ---- ws:pages ----
     ToolDef {
         name: "layout.page",
-        desc: "Switch to a page (Media, Plan, Edit, Color, Audio, Export - see layout.list's 'pages'), the same as \
-               Alt+1..6 / the menu-bar switcher. Each page keeps its own arrangement.",
+        desc: concat!("Switch to a page (Media, Plan, Edit, Color, Audio, Export - see layout.list's 'pages'), the same as \
+               ", crate::paths::per_os!("Alt+1..6 / the menu-bar switcher", "Option+1..6 / the menu-bar switcher"), ". Each page keeps its own arrangement."),
         args: &["name:string:true:a page name from layout.list's pages"],
         kind: ToolKind::Ui,
         run: |app, args| switch(app, req(arg_str(args, "name"), "name")?),

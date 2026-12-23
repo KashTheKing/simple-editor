@@ -28,7 +28,7 @@ fn library_act(app: &mut App, act: gallery::LibAct) {
             if library::remove(kind, &short) {
                 app.online.installed.remove(&id);
                 gallery::forget_lut_listing();
-                let msg = format!("Removed {} from this PC", app.online.name_of(&id));
+                let msg = format!("Removed {} from {}", app.online.name_of(&id), crate::paths::per_os!("this PC", "this Mac"));
                 app.toast(msg);
             }
         }
@@ -41,7 +41,7 @@ fn library_act(app: &mut App, act: gallery::LibAct) {
             if p.is_file() {
                 crate::contextmenu::reveal(&p);
             } else {
-                app.toast("Not on this PC yet: Install it first");
+                app.toast(crate::paths::per_os!("Not on this PC yet: Install it first", "Not on this Mac yet: Install it first"));
             }
         }
         LibAct::Refresh => library_ctl::ensure(app, true),

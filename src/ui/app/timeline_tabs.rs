@@ -15,9 +15,7 @@ use std::collections::HashMap;
 #[derive(Clone, Default)]
 pub(crate) struct TabView {
     playhead: f64,
-    zoom: f32,
-    scroll_x: f64,
-    scroll_y: f32,
+    timeline: crate::ui::timeline::View,
     selection: Vec<Id>,
     in_out: (Option<f64>, Option<f64>),
 }
@@ -40,9 +38,7 @@ pub(crate) fn tab_name(p: &Project, tab: Option<Id>) -> String {
 fn capture(app: &App) -> TabView {
     TabView {
         playhead: app.playhead,
-        zoom: app.timeline.zoom,
-        scroll_x: app.timeline.scroll_x,
-        scroll_y: app.timeline.scroll_y,
+        timeline: app.timeline.view(),
         selection: app.selection.clone(),
         in_out: (app.project.in_point, app.project.out_point),
     }
@@ -64,7 +60,7 @@ fn restore(app: &mut App, in_out: bool) {
             let p = &app.project;
             app.selection = v.selection.into_iter().filter(|&id| p.clip(id).is_some()).collect();
             app.seek(v.playhead);
-            (app.timeline.zoom, app.timeline.scroll_x, app.timeline.scroll_y) = (v.zoom, v.scroll_x, v.scroll_y);
+            app.timeline.set_view(v.timeline);
         }
         None => {
             app.selection.clear();

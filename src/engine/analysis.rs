@@ -340,7 +340,7 @@ fn seed_key(a: &mut Animated, t: f64, v: f64, count: &mut usize) {
 /// the calling thread) - documented ceiling, see the audio-analysis plan's ponytail notes.
 /// Returned times are SOURCE seconds.
 pub fn scene_cuts(path: &std::path::Path, thr: f32) -> Result<Vec<f64>, String> {
-    let exe = crate::media::ffpipe::ffmpeg_exe().ok_or("ffmpeg not found")?;
+    let exe = crate::media::ffpipe::ffmpeg_exe().ok_or(crate::media::ffpipe::missing("ffmpeg not found"))?;
     let filter = format!("select='gt(scene,{thr})',showinfo");
     let out = crate::media::ffpipe::command(&exe)
         .args(["-i"])

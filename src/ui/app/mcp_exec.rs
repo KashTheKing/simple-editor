@@ -285,7 +285,7 @@ impl App {
 
     pub(super) fn start_tool_job(&mut self, name: &str, args: &Value) -> Result<(Arc<Progress>, PathBuf), String> {
         if media::ffpipe::ffmpeg_exe().is_none() {
-            return Err("ffmpeg.exe not found".into());
+            return Err(crate::media::ffpipe::missing("ffmpeg.exe not found").into());
         }
         let out_size = match (arg_u64(args, "width"), arg_u64(args, "height")) {
             (Some(w), Some(h)) => Some((w as u32, h as u32)),

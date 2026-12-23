@@ -122,7 +122,7 @@ fn gpu_tick(app: &mut App) {
             let choice = gpu_pick::Choice::parse(&want);
             match gpu_pick::apply_windows_pref(&choice) {
                 Ok(()) => app.toast(format!("GPU: {} - restart Simple Editor to switch", choice.label())),
-                Err(e) => app.toast(format!("Couldn't set the GPU preference, Windows said: {e}")),
+                Err(e) => app.toast(format!(crate::paths::per_os!("Couldn't set the GPU preference, Windows said: {}", "Couldn't set the GPU preference: {}"), e)),
             }
         }
     }
@@ -396,7 +396,7 @@ fn stream_window(app: &mut App, ctx: &egui::Context) {
 fn open_stream(app: &mut App, url: &str) -> Result<(), String> {
     let url = netstream::validate(url)?;
     if crate::media::ffpipe::ffmpeg_exe().is_none() {
-        return Err("ffmpeg.exe not found - set its folder in Settings ▸ General".into());
+        return Err(crate::media::ffpipe::missing("ffmpeg.exe not found - set its folder in Settings ▸ General").into());
     }
     app.io.stream_ui.error = None;
     app.io.stream_ui.url = url.clone();
@@ -589,7 +589,7 @@ pub const TOOLS: &[ToolDef] = &[
     },
     ToolDef {
         name: "gpu.list",
-        desc: "The graphics adapters (name, vendor / device id, video memory, Windows' high-performance and power-saving order) and the GPU chosen in Settings (gpu_adapter: \"\" automatic, power, performance or an adapter name; set it with settings.set, it applies after a restart).",
+        desc: concat!("The graphics adapters (name, vendor / device id, video memory, ", crate::paths::per_os!("Windows' high-performance", "the high-performance"), " and power-saving order) and the GPU chosen in Settings (gpu_adapter: \"\" automatic, power, performance or an adapter name; set it with settings.set, it applies after a restart)."),
         args: &[],
         kind: ToolKind::Read,
         run: |app, _| {

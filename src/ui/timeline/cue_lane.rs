@@ -258,7 +258,7 @@ pub(super) fn draw(
                 }
                 state.cue_drag = Some(drag);
             } else if drag.changed {
-                (c.undo)(&drag.before, "");
+                (c.undo)(&drag.before, "Move subtitle");
                 c.project.sort_cues();
                 out.edited = true;
             } else {
@@ -266,7 +266,12 @@ pub(super) fn draw(
             }
         }
         if let Some(a) = sub_act {
-            (c.undo)(c.project, "");
+            let label = match a {
+                SubAct::Convert(_) => "Subtitles to text",
+                SubAct::Split(_) => "Split subtitle",
+                _ => "Delete subtitles",
+            };
+            (c.undo)(c.project, label);
             match a {
                 SubAct::Convert(ids) => {
                     c.project.cues_to_text_clips(Some(&ids));

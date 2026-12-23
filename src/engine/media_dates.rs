@@ -111,10 +111,11 @@ fn find_box<R: Read + Seek>(r: &mut R, mut at: u64, to: u64, name: &[u8; 4]) -> 
         if size < body - at {
             return None; // corrupt
         }
+        let next = at.saturating_add(size).min(to); // (a crafted size must not lead back)
         if &h[4..8] == name {
-            return Some((body, (at + size).min(to)));
+            return Some((body, next));
         }
-        at += size;
+        at = next;
     }
     None
 }
@@ -182,6 +183,10 @@ mod tests {
         let zero = bx(b"moov", &bx(b"mvhd", &[0; 24]));
         assert_eq!(mvhd_time(&mut Cursor::new(zero)), None);
         assert_eq!(mvhd_time(&mut Cursor::new(b"not a movie".to_vec())), None);
+        // a box of almost 2^64 bytes leads past the end, not round to the start again
+        let wrap = 24u64.wrapping_neg().to_be_bytes();
+        let endless = [&bx(b"ftyp", &[0; 16])[..], &[0, 0, 0, 1], b"free", &wrap].concat();
+        assert_eq!(mvhd_time(&mut Cursor::new(endless)), None);
     }
 
     #[test]

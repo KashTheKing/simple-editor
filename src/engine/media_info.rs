@@ -193,7 +193,7 @@ pub fn colour_text(st: &StreamInfo) -> String {
 /// Run ffprobe for the headers. Blocking (tens of ms): call it on a worker thread.
 pub fn properties(path: &str) -> Result<MediaInfo, String> {
     let exe =
-        crate::media::ffpipe::ffprobe_exe().ok_or("ffprobe.exe not found (Settings ▸ General ▸ FFmpeg folder)")?;
+        crate::media::ffpipe::ffprobe_exe().ok_or(crate::media::ffpipe::missing("ffprobe.exe not found (Settings ▸ General ▸ FFmpeg folder)"))?;
     let out = crate::media::ffpipe::command(&exe)
         .args(["-v", "error", "-print_format", "json", "-show_format", "-show_streams", path])
         .stdin(Stdio::null())
@@ -260,7 +260,7 @@ pub fn buckets(csv: &str, step: f64) -> Bitrate {
 
 /// Demux `sel` ("v:0", "a:0") and bucket it. Blocking (reads the whole file): a worker thread only.
 pub fn bitrate(path: &str, sel: &str, step: f64) -> Result<Bitrate, String> {
-    let exe = crate::media::ffpipe::ffprobe_exe().ok_or("ffprobe.exe not found")?;
+    let exe = crate::media::ffpipe::ffprobe_exe().ok_or(crate::media::ffpipe::missing("ffprobe.exe not found"))?;
     let out = crate::media::ffpipe::command(&exe)
         .args(["-v", "error", "-select_streams", sel, "-show_entries", "packet=pts_time,dts_time,size,flags"])
         .args(["-of", "csv=p=0", path])

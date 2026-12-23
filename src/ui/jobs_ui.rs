@@ -208,7 +208,8 @@ fn fmt_dur(d: Duration) -> String {
     }
 }
 
-pub fn show(ui: &mut egui::Ui, st: &mut JobsState, rows: &[JobRow], pal: &Palette) -> JobsResponse {
+/// `last` draws what stays under the heading: how the last export ended.
+pub fn show(ui: &mut egui::Ui, st: &mut JobsState, rows: &[JobRow], pal: &Palette, last: impl FnOnce(&mut egui::Ui)) -> JobsResponse {
     let mut out = JobsResponse::default();
     let [running, queued, recent] = grouped(rows, &st.done_log);
     let any_cache = rows.iter().any(|r| r.kind.is_cache());
@@ -226,6 +227,7 @@ pub fn show(ui: &mut egui::Ui, st: &mut JobsState, rows: &[JobRow], pal: &Palett
             }
         });
     });
+    last(ui);
     if running.is_empty() && queued.is_empty() {
         ui.weak("No background jobs");
     }
@@ -349,7 +351,7 @@ mod tests {
                 ..Default::default()
             };
             let full = ctx.run(input, |ctx| {
-                egui::CentralPanel::default().show(ctx, |ui| resp = show(ui, st, rows, pal));
+                egui::CentralPanel::default().show(ctx, |ui| resp = show(ui, st, rows, pal, |_| {}));
             });
             *shapes = full.shapes;
             resp

@@ -190,9 +190,18 @@ impl Project {
   \"assistant_chats\": {c}
 }}");
         }
+        // (through a link to the project itself: the rename would put a copy in the link's place)
+        #[cfg(target_os = "macos")]
+        let real = std::fs::canonicalize(path);
+        #[cfg(target_os = "macos")]
+        let path = real.as_deref().unwrap_or(path);
         let mut tmp = path.as_os_str().to_owned();
         tmp.push(".tmp");
         std::fs::write(&tmp, json)?;
+        #[cfg(target_os = "macos")]
+        if path.exists() {
+            crate::mac::sys::keep_attributes(path, Path::new(&tmp)); // Finder's tags
+        }
         std::fs::rename(&tmp, path)
     }
     pub fn load(path: &Path) -> Result<Self, String> {
@@ -210,6 +219,29 @@ mod tests {
         let mut p = Project::new();
         p.tracks[0].clips.push(crate::model::Clip::new(7, crate::model::ClipKind::Video, "v", 0.0, 4.0));
         p
+    }
+
+    /// A save writes a new file in the old one's place: Finder's tags and comments go along, and a link to a project
+    /// stays a link.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_save_keeps_finder_tags_and_links() {
+        let dir = std::env::temp_dir().join(format!("se-save-tags-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (file, link) = (dir.join("trip.sedit"), dir.join("link.sedit"));
+        Project::new().save(&file).unwrap();
+        let xattr = |a: &[&str]| std::process::Command::new("/usr/bin/xattr").args(a).arg(&file).output().unwrap();
+        assert!(xattr(&["-w", "com.apple.metadata:_kMDItemUserTags", "Client A"]).status.success());
+        std::os::unix::fs::symlink(&file, &link).unwrap();
+        for to in [&file, &link] {
+            one_clip().save(to).unwrap();
+            let tags = xattr(&["-p", "com.apple.metadata:_kMDItemUserTags"]).stdout;
+            assert_eq!(String::from_utf8_lossy(&tags).trim(), "Client A", "after saving {}", to.display());
+        }
+        Project::new().save(&link).unwrap();
+        assert!(std::fs::symlink_metadata(&link).unwrap().is_symlink());
+        assert!(Project::load(&file).unwrap().tracks[0].clips.is_empty(), "the project behind the link was saved");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// The built-in crop survives save and load, keys and all, and a clip that never crops writes no

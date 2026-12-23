@@ -71,6 +71,10 @@ pub(super) fn toggle_button(
     } else if r.hovered() {
         p.rect_stroke(rect, CornerRadius::same(2), Stroke::new(1.0, pal.border), StrokeKind::Inside);
     }
+    if r.has_focus() {
+        let s = Stroke::new(1.5, if on { pal.text } else { pal.accent });
+        p.rect_stroke(rect.expand(1.0), CornerRadius::same(3), s, StrokeKind::Inside);
+    }
     let fg = if on || r.hovered() { pal.text } else { pal.text_dim };
     match label {
         Cap::Icon(g) => draw_glyph(p, rect, g, fg),
@@ -79,6 +83,35 @@ pub(super) fn toggle_button(
         }
     }
     r
+}
+
+/// A selected clip: the accent edge, and a light line just inside it - on a clip of the accent's own
+/// lightness the accent alone cannot be seen.
+pub(super) fn selected_outline(p: &egui::Painter, rect: Rect, cr: CornerRadius, pal: &Palette) {
+    p.rect_stroke(rect, cr, Stroke::new(2.0, pal.selection), StrokeKind::Inside);
+    let line = Stroke::new(1.0, pal.text);
+    if rect.width() > 6.0 {
+        p.rect_stroke(rect.shrink(2.0), cr, line, StrokeKind::Inside);
+    } else {
+        p.vline(rect.center().x, rect.y_range(), line); // too narrow for a frame in a frame
+    }
+}
+
+/// The selected edit point at `x`: `]` for the clip end before it, `[` for the start after it, or both, in
+/// the accent on a dark edge so it stands out from any clip.
+pub(super) fn edit_bracket(p: &egui::Painter, x: f32, y: Rangef, side: Side, pal: &Palette) {
+    for (w, grow, color) in [(5.0, 1.0, Color32::from_black_alpha(200)), (3.0, 0.0, pal.accent)] {
+        let s = Stroke::new(w, color);
+        p.vline(x, y, s);
+        for (dir, on) in [(-1.0, side != Side::Right), (1.0, side != Side::Left)] {
+            let arm = Rangef::new(x.min(x + dir * (8.0 + grow)), x.max(x + dir * (8.0 + grow)));
+            for end in [y.min + 1.5, y.max - 1.5] {
+                if on {
+                    p.hline(arm, end, s);
+                }
+            }
+        }
+    }
 }
 
 /// Quietest level a waveform still shows (dB below full scale): the bottom of the perceptual scale.
@@ -482,6 +515,7 @@ pub(super) fn draw_filmstrip<'a>(
     rect: Rect,
     vis: Rect,
     thumbs: &mut ThumbCache,
+    tint: Color32,
 ) {
     let band = 16.0; // name row above the strip
     let h = rect.height() - band;
@@ -503,7 +537,7 @@ pub(super) fn draw_filmstrip<'a>(
         let t = clip.src_time(state.time_at(x)).max(0.0);
         if let Some((tex, [tw, th])) = src(t).and_then(|(path, t)| thumbs.texture(ectx, path, t, hq)) {
             let w = h * tw as f32 / th.max(1) as f32;
-            pc.image(tex, Rect::from_min_size(pos2(x, rect.top() + band), vec2(w.min(step), h)), uv, Color32::WHITE);
+            pc.image(tex, Rect::from_min_size(pos2(x, rect.top() + band), vec2(w.min(step), h)), uv, tint);
         }
         n += 1.0;
     }

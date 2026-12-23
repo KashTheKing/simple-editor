@@ -82,7 +82,7 @@ pub const TOOLS: &[ToolDef] = &[
     },
     ToolDef {
         name: "library.install",
-        desc: "Download one CONTENT library item (not the media library) onto this PC, by id (`transitions/paper-tear`, from library.list). Replies when the file is installed.",
+        desc: concat!("Download one CONTENT library item (not the media library) onto ", crate::paths::per_os!("this PC", "this Mac"), ", by id (`transitions/paper-tear`, from library.list). Replies when the file is installed."),
         args: &["id:string:true:<kind dir>/<file id>"],
         kind: ToolKind::Job,
         run: |app, args| {
@@ -116,7 +116,7 @@ pub const TOOLS: &[ToolDef] = &[
     },
     ToolDef {
         name: "library.save",
-        desc: "Save text as a CONTENT library item on this PC (not the media library): a shader effect / transition (checked like shader.check's header rules), a .cube LUT (must parse), an HTML template, an icon SVG or a skill (format: library/README.md). Replaces an item of the same name.",
+        desc: concat!("Save text as a CONTENT library item on ", crate::paths::per_os!("this PC", "this Mac"), " (not the media library): a shader effect / transition (checked like shader.check's header rules), a .cube LUT (must parse), an HTML template, an icon SVG or a skill (format: library/README.md). Replaces an item of the same name."),
         args: &[
             "kind:string:true:effect|transition|lut|html|icon|skill",
             "name:string:true:display name; the id is its kebab-case form",
@@ -140,7 +140,7 @@ pub const TOOLS: &[ToolDef] = &[
     },
     ToolDef {
         name: "library.remove",
-        desc: "Delete an installed CONTENT library item from this PC (not the media library; online items can be installed again).",
+        desc: concat!("Delete an installed CONTENT library item from ", crate::paths::per_os!("this PC", "this Mac"), " (not the media library; online items can be installed again)."),
         args: &["id:string:true:<kind dir>/<file id>"],
         kind: ToolKind::Ui,
         run: |app, args| {

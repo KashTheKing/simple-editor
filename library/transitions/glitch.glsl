@@ -3,7 +3,7 @@
 // @tags glitch, digital, rgb, distort, tear
 // @param intensity 1 0 2
 // @param split 0.025 0 0.08
-vec4 gl_pic(vec2 c, float sw) {
+vec4 pic_at(vec2 c, float sw) {
     return sw > 0.5 ? getToColor(c) : getFromColor(c);
 }
 
@@ -22,16 +22,16 @@ vec4 transition(vec2 uv) {
     float sw = step(thr, progress);
     float sp = split * g * (0.5 + hash12(vec2(rid, f + 5.0)));
     vec2 q = vec2(uv.x + off, uv.y);
-    vec4 cg = gl_pic(q, sw);
-    float r = gl_pic(q + vec2(sp, 0.0), sw).r;
-    float b = gl_pic(q - vec2(sp, 0.0), sw).b;
+    vec4 cg = pic_at(q, sw);
+    float r = pic_at(q + vec2(sp, 0.0), sw).r;
+    float b = pic_at(q - vec2(sp, 0.0), sw).b;
     vec4 col = vec4(r, cg.g, b, cg.a);
     // occasional blocky chunks, colour shifted
     vec2 cells = vec2(18.0 * ratio / 1.78, 12.0);
     vec2 cid = floor(uv * cells);
     float hb = hash12(cid + f * 7.1);
     if (hb > 1.0 - 0.1 * g) {
-        vec4 bc = gl_pic((cid + 0.5) / cells + vec2(off, 0.0), sw);
+        vec4 bc = pic_at((cid + 0.5) / cells + vec2(off, 0.0), sw);
         col = vec4(bc.gbr, bc.a);
     }
     return col;

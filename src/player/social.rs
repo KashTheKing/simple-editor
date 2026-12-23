@@ -35,7 +35,7 @@ impl Social {
 /// the emulator, or off. The platform is the editor's guide platform and the emulator's.
 pub fn menu(app: &mut PlayerApp, ui: &mut egui::Ui) {
     use crate::ui::menu;
-    menu::sub(ui, None, "Platform Emulator", |ui| {
+    menu::sub(ui, None, "Device Preview", |ui| {
         let d = social::data();
         let cur = app.social.settings().guide.clone().or_else(|| Some(app.prefs.emu.platform.clone()));
         for p in &d.platforms {

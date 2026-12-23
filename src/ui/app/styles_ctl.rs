@@ -56,14 +56,14 @@ pub(super) fn slash(app: &mut App, arg: &str) {
     }
     let line = if styles::is_off(arg) {
         match applied(app) {
-            Some(n) if remove(app) => format!("Took the **{n}** style out of Project Context."),
+            Some(n) if remove(app) => format!("Took the **{n}** style out of Project Notes."),
             _ => "No style is applied to this project.".to_string(),
         }
     } else {
         let name = styles::slug(arg);
         match apply(app, &name) {
             Ok(()) => format!(
-                "Applied the **{name}** style: its guidance is in Project Context's Style guide and its rules in Rules. \
+                "Applied the **{name}** style: its guidance is in Project Notes's Style guide and its rules in Rules. \
                  Undo takes it back out, or `/style off`."
             ),
             Err(e) => {
@@ -124,6 +124,9 @@ pub(super) fn styles_out(app: &mut App, o: styles_ui::Out) {
         O::OpenFolder => {
             let d = styles::user_dir();
             let _ = std::fs::create_dir_all(&d);
+            #[cfg(target_os = "macos")]
+            crate::mac::workspace::open(&d.to_string_lossy());
+            #[cfg(windows)]
             let _ = std::process::Command::new("explorer").arg(d).spawn();
             return;
         }
@@ -132,7 +135,11 @@ pub(super) fn styles_out(app: &mut App, o: styles_ui::Out) {
                 let mut l = Learn::new(vlm::available());
                 l.speech = false;
                 app.assistant.styles.learn = Some(l);
-                app.styles_ctx_can_transcribe = crate::engine::transcribe::exe().is_some();
+                #[cfg(windows)]
+                let can = crate::engine::transcribe::exe().is_some();
+                #[cfg(target_os = "macos")]
+                let can = crate::engine::transcribe::can_hear(crate::engine::transcribe::MODELS[crate::engine::transcribe::default_model()].1);
+                app.styles_ctx_can_transcribe = can;
             }
             return;
         }
@@ -180,7 +187,7 @@ pub(super) fn draw(app: &mut App, ui: &mut egui::Ui, pane: Pane) -> bool {
 fn commit_typing(app: &mut App) {
     if let Some(before) = app.styles_ctx.before.take() {
         if before != app.project.to_json() {
-            app.push_undo_labeled(before, "Edit Project Context");
+            app.push_undo_labeled(before, "Edit Project Notes");
         }
     }
 }
@@ -329,7 +336,7 @@ fn learn_json(j: &style_learn::LearnJob) -> Value {
 pub const TOOLS: &[ToolDef] = &[
     ToolDef {
         name: "context.get",
-        desc: "Project Context: the user's Markdown document about this project (text, and its sections About, Rules, \
+        desc: "Project Notes: the user's Markdown document about this project (text, and its sections About, Rules, \
                Style guide, Links), the editing style applied to it (style), and the digest gathered from the planner, \
                notes, moodboard and open comments. Rules are the user's instructions: follow them.",
         args: &[],
@@ -338,7 +345,7 @@ pub const TOOLS: &[ToolDef] = &[
     },
     ToolDef {
         name: "context.set",
-        desc: "Change Project Context (one undo step): text replaces the whole document, or section (About, Rules, \
+        desc: "Change Project Notes (one undo step): text replaces the whole document, or section (About, Rules, \
                Style guide, Links) + body replaces one section's text. Only when the user asks.",
         args: &["text:string:false:the whole Markdown document", "section:string:false:About, Rules, Style guide or Links", "body:string:false:the section's new text"],
         kind: ToolKind::Mutate,
@@ -354,7 +361,7 @@ pub const TOOLS: &[ToolDef] = &[
     ToolDef {
         name: "styles.list",
         desc: "Editing Styles in the library: [{name, title, description, source (yours / built-in), skill}]. \
-               /style <name> (or styles.apply) writes one into Project Context.",
+               /style <name> (or styles.apply) writes one into Project Notes.",
         args: &[],
         kind: ToolKind::Read,
         run: |_app, _| Ok(ToolOutcome::Done(json!(styles::all().iter().map(row).collect::<Vec<_>>()))),
@@ -406,7 +413,7 @@ pub const TOOLS: &[ToolDef] = &[
     },
     ToolDef {
         name: "styles.apply",
-        desc: "Apply a style to this project (what /style <name> does): its guidance goes into Project Context's Style \
+        desc: "Apply a style to this project (what /style <name> does): its guidance goes into Project Notes's Style \
                guide, its rules into Rules, replacing any style applied before. One undo step.",
         args: &["name:string:true:"],
         kind: ToolKind::Mutate,
@@ -419,7 +426,7 @@ pub const TOOLS: &[ToolDef] = &[
     },
     ToolDef {
         name: "styles.remove",
-        desc: "Take the applied style back out of Project Context (what the user wrote stays). One undo step.",
+        desc: "Take the applied style back out of Project Notes (what the user wrote stays). One undo step.",
         args: &[],
         kind: ToolKind::Mutate,
         run: |app, _| Ok(ToolOutcome::Done(json!({"ok": true, "removed": app.project.remove_context_style()}))),

@@ -806,8 +806,8 @@ impl Glyph {
 // ---- ws:viewer-surface ----
 /// Width of the viewer's tool rail, in points.
 pub(crate) const RAIL_W: f32 = 32.0;
-/// Rail row pitch: a 22 pt `icon_button` plus the gap under it.
-const RAIL_ROW: f32 = 26.0;
+/// The gap under a rail button.
+const RAIL_GAP: f32 = 4.0;
 
 /// The rail's picture of a shape tool.
 fn shape_glyph(k: ShapeKind) -> Glyph {
@@ -917,12 +917,11 @@ const TOOL_ACTIONS: [Action; 17] = [
 ];
 
 pub fn handle_hotkeys(ctx: &egui::Context, hotkeys: &Hotkeys, state: &mut ToolsState) -> Option<Tool> {
-    if ctx.wants_keyboard_input() {
-        return None;
-    }
+    let kb = crate::ui::keyboard(ctx);
     ctx.input_mut(|i| {
         // Shift+S is RESERVED for this cycle (hotkeys.rs); Add Shape itself is unbound by default
-        if crate::hotkeys::consume_exact(i, &egui::KeyboardShortcut::new(Modifiers::SHIFT, Key::S)) {
+        let cycle = egui::KeyboardShortcut::new(Modifiers::SHIFT, Key::S);
+        if !kb.keeps(&cycle) && crate::hotkeys::consume_exact(i, &cycle) {
             let next = Tool::Shape(next_shape(state.tool));
             state.tool = next;
             return Some(next);
@@ -931,7 +930,7 @@ pub fn handle_hotkeys(ctx: &egui::Context, hotkeys: &Hotkeys, state: &mut ToolsS
         // Ctrl+C, and one on Shift+C never fires from Ctrl+Shift+C.
         for action in TOOL_ACTIONS {
             let tool = tool_for_action(action, state.tool).unwrap();
-            if hotkeys.get(action).is_some_and(|ks| crate::hotkeys::consume_exact(i, &ks)) {
+            if hotkeys.get(action).is_some_and(|ks| !kb.keeps(&ks) && crate::hotkeys::consume_exact(i, &ks)) {
                 return (tool != state.tool).then(|| {
                     state.tool = tool;
                     tool
@@ -983,16 +982,22 @@ pub(crate) fn rail(ui: &mut egui::Ui, state: &mut ToolsState, crop: &mut bool, p
         Tool::Mask(m) => state.last_mask = m,
         _ => {}
     }
-    let rect = egui::Rect::from_min_size(at, egui::vec2(RAIL_W, 6.0 * RAIL_ROW + 4.0));
+    // with the names on, each row is a caption taller (the column stays as slim), where the picture has the room
+    let picture = ui.max_rect().bottom() - crate::ui::media_bar::BAR_H;
+    let icon_row = icon_size().y + RAIL_GAP;
+    let named_row = icon_row + CAPTION_H - 2.0;
+    let named = crate::ui::always_show() && at.y + 6.0 * named_row + 4.0 <= picture;
+    let row = if named { named_row } else { icon_row };
+    let rect = egui::Rect::from_min_size(at, egui::vec2(RAIL_W, 6.0 * row + 4.0));
     // a press between two buttons must not fall through to the video (it would start a drag there)
-    ui.interact(rect, egui::Id::new("rail-bg"), Sense::click_and_drag());
+    ui.interact(rect, egui::Id::new("rail-bg"), Sense::CLICK | Sense::DRAG); // (no Tab stop)
     ui.painter().rect_filled(rect, CornerRadius::same(palette.rounding as u8 + 2), palette.panel.gamma_multiply(0.85));
     let layout = egui::Layout::top_down(egui::Align::Center);
     let mut ui = ui
         .new_child(egui::UiBuilder::new().id_salt("rail").max_rect(rect.shrink2(egui::vec2(0.0, 4.0))).layout(layout));
-    ui.spacing_mut().item_spacing.y = RAIL_ROW - 22.0;
+    ui.spacing_mut().item_spacing.y = if named { RAIL_GAP - 2.0 } else { RAIL_GAP };
     let button = |ui: &mut egui::Ui, g: Glyph, name: &str, tip: &str, on: bool| {
-        icon_button(ui, palette, egui::Id::new(("rail", name)), g, tip, on)
+        captioned_button(ui, palette, egui::Id::new(("rail", name)), g, if named { name } else { "" }, tip, on)
     };
     let select = state.tool == Tool::Select;
     if button(&mut ui, Glyph::Cursor, "Select", &with_key("Select", Action::ToolSelect), select && !*crop).clicked() {
@@ -1009,7 +1014,7 @@ pub(crate) fn rail(ui: &mut egui::Ui, state: &mut ToolsState, crop: &mut bool, p
         state.tool = Tool::Text;
     }
     let on = matches!(state.tool, Tool::Shape(k) if k != ShapeKind::Draw);
-    let r = button(&mut ui, shape_glyph(state.last_shape), "Shape", "Shapes (Shift+S cycles)", on);
+    let r = button(&mut ui, shape_glyph(state.last_shape), "Shape", crate::hotkeys::words("Shapes (Shift+S cycles)"), on);
     if r.clicked() {
         state.tool = Tool::Shape(state.last_shape);
     }
@@ -1057,18 +1062,18 @@ const fn pt(id: &'static str, name: &'static str, glyph: Glyph, tool: Option<Too
 /// still works from its key and its other home - Text / Draw / Shapes / Mask / Crop are the Preview's
 /// tool rail, Rate Stretch (R), Track Select, Marker (Shift+M), Spacer and Pen (P) keep their keys and
 /// `Action`s - and an id from older settings (`Settings.hidden_tools`) is simply never matched.
+///
+/// ws:simplicity (change 20): Select and Razor cover most cutting, so they are the two always shown;
+/// the six trim and view tools share one "more tools" slot (same keys as before: Rolling N, Slip Y,
+/// Hand H), which shows whichever of them was used last.
 pub(crate) const PANEL: &[&[PanelTool]] = &[
     &[pt("select", "Selection", Glyph::Cursor, Some(Tool::Select), Some(Action::ToolSelect))],
+    &[pt("razor", "Razor", Glyph::Razor, Some(Tool::Cut), Some(Action::ToolCut))],
     &[
         pt("ripple", "Ripple Edit", Glyph::Jump(Dir::Right), Some(Tool::Ripple), Some(Action::ToolRipple)),
         pt("rolling", "Rolling Edit", Glyph::RollCursor, Some(Tool::Rolling), Some(Action::ToolRolling)),
-    ],
-    &[
         pt("slip", "Slip", Glyph::SlipCursor, Some(Tool::Slip), Some(Action::ToolSlip)),
         pt("slide", "Slide", Glyph::Transition, Some(Tool::Slide), Some(Action::ToolSlide)),
-    ],
-    &[pt("razor", "Razor", Glyph::Razor, Some(Tool::Cut), Some(Action::ToolCut))],
-    &[
         pt("hand", "Hand", Glyph::Maximize, Some(Tool::Hand), Some(Action::ToolHand)),
         pt("zoom", "Zoom", Glyph::Zoom, Some(Tool::Zoom), Some(Action::ToolZoom)),
     ],
@@ -1077,7 +1082,7 @@ pub(crate) const PANEL: &[&[PanelTool]] = &[
 /// ws:forum-ui: the second tooltip line of an edit tool: what dragging with it does.
 pub(crate) fn panel_tool_does(id: &str) -> Option<&'static str> {
     Some(match id {
-        "ripple" => "Drag a clip's edge: the clips after it move to close or open the gap. To delete and close the gap, press Delete",
+        "ripple" => crate::hotkeys::words("Drag a clip's edge: the clips after it move to close or open the gap. To delete and close the gap, press Delete"),
         "rolling" => "Drag a cut: one clip gets longer, its neighbour shorter, nothing else moves",
         "slip" => "Drag a clip: shows a different part of its media, same place and length",
         "slide" => "Drag a clip: moves it between its neighbours, which trim to make room",
@@ -1148,29 +1153,41 @@ fn customize_rows(ui: &mut egui::Ui, hidden: &mut Vec<String>) {
 }
 
 /// The timeline toolbar's tool groups, in a row. A group's slot shows its active (else last-used) member
-/// with a corner mark; right-click or a long press opens the group plus the customize rows. Returns true
-/// when `hidden` changed (the caller saves Settings).
+/// with a corner mark; right-click or a long press opens the group plus the customize rows. `rest`: what the
+/// row holds after them; with `ui::always_show()` the tools are named when their names fit beside it. Returns
+/// true when `hidden` changed (the caller saves Settings).
 pub(crate) fn panel(
     ui: &mut egui::Ui,
     tool: &mut Tool,
     crop: &mut bool,
     hidden: &mut Vec<String>,
     palette: &Palette,
+    rest: f32,
 ) -> bool {
     let before = hidden.clone();
-    let escape = !ui.ctx().wants_keyboard_input() && ui.input(|i| i.key_pressed(Key::Escape));
+    let escape = !crate::ui::typing(ui.ctx()) && ui.input(|i| i.key_pressed(Key::Escape));
     ensure_tool(tool, crop, hidden, escape);
     let now = ui.input(|i| i.time);
     ui.spacing_mut().item_spacing.x = 2.0;
-    for (gi, group) in PANEL.iter().enumerate() {
-        let shown: Vec<&PanelTool> = group.iter().filter(|t| !is_hidden(hidden, t)).collect();
-        let Some(&first) = shown.first() else { continue };
-        let last_id = egui::Id::new(("tools-panel-last", gi));
-        let last: &str = ui.data(|d| d.get_temp(last_id)).unwrap_or("");
+    // each group's slot: what it holds and the member it shows
+    let last_id = |gi: usize| egui::Id::new(("tools-panel-last", gi));
+    let slots: Vec<(usize, Vec<&PanelTool>, &PanelTool)> = PANEL
+        .iter()
+        .enumerate()
+        .filter_map(|(gi, group)| {
+            let shown: Vec<&PanelTool> = group.iter().filter(|t| !is_hidden(hidden, t)).collect();
+            let last: &str = ui.data(|d| d.get_temp(last_id(gi))).unwrap_or("");
+            let t = shown.iter().find(|t| panel_active(t, *tool, *crop)).or_else(|| shown.iter().find(|t| t.id == last));
+            let t = *t.or(shown.first())?;
+            Some((gi, shown, t))
+        })
+        .collect();
+    let names = slots.iter().map(|(_, _, t)| named_button_w(ui, t.name) + 2.0).sum::<f32>();
+    let named = names + rest <= ui.available_width();
+    for (gi, shown, t) in slots {
+        let group = PANEL[gi];
         let (cur, cur_crop) = (*tool, *crop);
         let on = |t: &PanelTool| panel_active(t, cur, cur_crop);
-        let t = shown.iter().copied().find(|t| on(t)).or_else(|| shown.iter().copied().find(|t| t.id == last));
-        let t = t.unwrap_or(first);
         let tip = t.key.map_or_else(|| t.name.to_string(), |a| with_key(t.name, a));
         // ws:forum-ui: say what the edit tools do, so "how do I turn on ripple" never needs asking
         let tip = match panel_tool_does(t.id) {
@@ -1178,7 +1195,8 @@ pub(crate) fn panel(
             None => tip,
         };
         let tip = if shown.len() > 1 { format!("{tip}\nRight-click or hold for the others") } else { tip };
-        let r = icon_button(ui, palette, egui::Id::new(("tools-panel", gi)), t.glyph, &tip, on(t));
+        let id = egui::Id::new(("tools-panel", gi));
+        let r = if named { named_button(ui, palette, id, t.glyph, t.name, &tip, on(t)) } else { icon_button(ui, palette, id, t.glyph, &tip, on(t)) };
         // a long press opens the group on release (opened mid-press, the release's click would close it)
         let press_id = egui::Id::new(("tools-panel-press", gi));
         let pressed_at: Option<f64> = ui.data(|d| d.get_temp(press_id));
@@ -1225,7 +1243,7 @@ pub(crate) fn panel(
             panel_pick(m, tool, crop);
         }
         if let Some(g) = group.iter().find(|g| panel_active(g, *tool, *crop)) {
-            ui.data_mut(|d| d.insert_temp(last_id, g.id));
+            ui.data_mut(|d| d.insert_temp(last_id(gi), g.id));
         }
     }
     // hiding the active tool falls back to Selection this frame, not next
@@ -1236,7 +1254,7 @@ pub(crate) fn panel(
 /// A rail button's flyout: a corner mark on the button, and a menu to its right that its click opens
 /// (a pick or a click elsewhere closes it).
 fn flyout(ui: &egui::Ui, r: &egui::Response, on: bool, palette: &Palette, add: impl FnOnce(&mut egui::Ui)) {
-    let c = r.rect.right_bottom() - egui::vec2(3.0, 3.0);
+    let c = egui::pos2(r.rect.right() - 3.0, r.rect.top() + icon_size().y - 3.0); // the icon's corner, above a name
     let fg = if on { on_accent(palette.accent) } else { palette.text_dim };
     let mark = vec![c, c - egui::vec2(4.0, 0.0), c - egui::vec2(0.0, 4.0)];
     ui.painter().add(egui::Shape::convex_polygon(mark, fg, Stroke::NONE));
@@ -1358,12 +1376,38 @@ pub(crate) fn glyph_text_button_w(ui: &mut egui::Ui, icon: Glyph, text: &str, wi
     );
     let (rect, r) = ui.allocate_exact_size(size, Sense::click());
     let v = ui.style().interact(&r);
-    ui.painter().rect(rect, v.corner_radius, v.weak_bg_fill, v.bg_stroke, StrokeKind::Inside);
+    if crate::theme::aero() {
+        // ws:simplicity: a glossy gel, like every Aero button
+        crate::theme::gloss(ui.painter(), rect, v.corner_radius.nw as f32, v.weak_bg_fill, r.is_pointer_button_down_on());
+    } else {
+        ui.painter().rect(rect, v.corner_radius, v.weak_bg_fill, v.bg_stroke, StrokeKind::Inside);
+    }
     let icon_x = if text.is_empty() { rect.center().x - icon_w / 2.0 } else { rect.left() + pad.x };
     let icon_rect = egui::Rect::from_min_size(egui::pos2(icon_x, rect.top()), egui::vec2(icon_w, rect.height()));
     draw_glyph(ui.painter(), icon_rect, icon, v.text_color());
     let tp = egui::pos2(icon_rect.right() + gap, rect.center().y - galley.size().y / 2.0);
     ui.painter().galley(tp, galley, v.text_color());
+    r
+}
+
+/// ws:simplicity: the one main button of a pane (Import, Record, Export): icon and words on the accent,
+/// at least 28 pt tall, glossy in Aero - big enough to find and hit.
+pub(crate) fn primary_button(ui: &mut egui::Ui, palette: &Palette, icon: Glyph, text: &str) -> egui::Response {
+    let font = egui::FontId::proportional(14.0);
+    let galley = ui.painter().layout_no_wrap(text.to_owned(), font, Color32::PLACEHOLDER);
+    let size = egui::vec2(8.0 + 16.0 + 4.0 + galley.size().x + 10.0, 28.0);
+    let (rect, r) = ui.allocate_exact_size(size, Sense::click());
+    let base = if r.hovered() { crate::theme::lighten_pub(palette.accent, 0.12) } else { palette.accent };
+    if crate::theme::aero() {
+        crate::theme::gloss(ui.painter(), rect, 7.0, base, r.is_pointer_button_down_on());
+    } else {
+        ui.painter().rect_filled(rect, CornerRadius::same(palette.rounding as u8), base);
+    }
+    let fg = on_accent(palette.accent);
+    let icon_rect = egui::Rect::from_min_size(egui::pos2(rect.left() + 8.0, rect.top()), egui::vec2(16.0, rect.height()));
+    draw_glyph(ui.painter(), icon_rect, icon, fg);
+    let tp = egui::pos2(icon_rect.right() + 4.0, rect.center().y - galley.size().y / 2.0);
+    ui.painter().galley(tp, galley, fg);
     r
 }
 
@@ -1376,18 +1420,125 @@ pub(crate) fn icon_button(
     tip: &str,
     active: bool,
 ) -> egui::Response {
-    let (rect, _) = ui.allocate_exact_size(egui::vec2(24.0, 22.0), Sense::hover());
+    glyph_button(ui, palette, id, icon, "", false, tip, active)
+}
+
+/// `icon_button` with `name` after the icon while `ui::always_show()`; the icon alone otherwise.
+pub(crate) fn named_button(
+    ui: &mut egui::Ui,
+    palette: &Palette,
+    id: egui::Id,
+    icon: Glyph,
+    name: &str,
+    tip: &str,
+    active: bool,
+) -> egui::Response {
+    glyph_button(ui, palette, id, icon, if crate::ui::always_show() { name } else { "" }, false, tip, active)
+}
+
+/// `named_button` with the name under the icon (`CAPTION_H` more height, next to no width): the viewer's rail,
+/// the Source bar.
+pub(crate) fn captioned_button(
+    ui: &mut egui::Ui,
+    palette: &Palette,
+    id: egui::Id,
+    icon: Glyph,
+    name: &str,
+    tip: &str,
+    active: bool,
+) -> egui::Response {
+    glyph_button(ui, palette, id, icon, if crate::ui::always_show() { name } else { "" }, true, tip, active)
+}
+
+/// An icon button's box. ws:simplicity: Aero's are a touch bigger, and every one is a glossy gel with an outline.
+pub(crate) fn icon_size() -> egui::Vec2 {
+    if crate::theme::aero() {
+        egui::vec2(28.0, 26.0)
+    } else {
+        egui::vec2(24.0, 22.0)
+    }
+}
+
+/// What a name under an icon adds to a button's height.
+const CAPTION_H: f32 = 12.0;
+
+fn caption_font() -> FontId {
+    FontId::proportional(9.0)
+}
+
+/// A button's name along the bottom of `rect`, under its icon.
+pub(crate) fn caption(p: &egui::Painter, rect: egui::Rect, name: &str, fg: Color32) {
+    if name.is_empty() {
+        return;
+    }
+    p.text(egui::pos2(rect.center().x, rect.bottom() - 7.0), Align2::CENTER_CENTER, name, caption_font(), fg);
+}
+
+pub(crate) fn caption_w(ui: &egui::Ui, name: &str) -> f32 {
+    ui.painter().layout_no_wrap(name.into(), caption_font(), Color32::WHITE).size().x
+}
+
+/// The mark of the button the keys go to: `r` painted at `rect`, its content in `fg` (over the accent when `on`).
+pub(crate) fn focus_ring(p: &egui::Painter, rect: egui::Rect, cr: impl Into<CornerRadius>, r: &egui::Response, accent: Color32, on: bool) {
+    if r.has_focus() {
+        let col = if on { on_accent(accent) } else { accent };
+        p.rect_stroke(rect, cr, Stroke::new(1.5, col), StrokeKind::Inside);
+    }
+}
+
+/// What `named_button` takes up with its name: a bar with less room draws `icon_button` instead.
+pub(crate) fn named_button_w(ui: &egui::Ui, name: &str) -> f32 {
+    icon_size().x + ui.painter().layout_no_wrap(name.into(), egui::TextStyle::Small.resolve(ui.style()), Color32::WHITE).size().x + 6.0
+}
+
+fn glyph_button(
+    ui: &mut egui::Ui,
+    palette: &Palette,
+    id: egui::Id,
+    icon: Glyph,
+    name: &str,
+    under: bool,
+    tip: &str,
+    active: bool,
+) -> egui::Response {
+    let aero = crate::theme::aero();
+    let icon_box = icon_size();
+    let size = match (name.is_empty(), under) {
+        (true, _) => icon_box,
+        (_, false) => egui::vec2(named_button_w(ui, name), icon_box.y),
+        (_, true) => egui::vec2((caption_w(ui, name) + 6.0).max(icon_box.x), icon_box.y + CAPTION_H),
+    };
+    let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
     let r = ui.interact(rect, id, Sense::click());
     let p = ui.painter();
     let cr = CornerRadius::same(palette.rounding as u8);
-    if active {
+    if aero {
+        let base = if active {
+            palette.accent
+        } else if r.hovered() {
+            crate::theme::lighten_pub(palette.header, 0.25)
+        } else {
+            palette.header
+        };
+        crate::theme::gloss(p, rect, palette.rounding, base, r.is_pointer_button_down_on());
+    } else if active {
         p.rect_filled(rect, cr, palette.accent);
     } else if r.hovered() {
         p.rect_filled(rect, cr, palette.header);
         p.rect_stroke(rect, cr, Stroke::new(1.0, palette.border), StrokeKind::Inside);
     }
     let fg = if active { on_accent(palette.accent) } else { palette.text };
-    draw_glyph(p, rect, icon, fg);
+    focus_ring(p, rect, cr, &r, palette.accent, active);
+    if under {
+        draw_glyph(p, rect.with_max_y(rect.top() + icon_box.y), icon, fg);
+        caption(p, rect, name, fg);
+        return r.on_hover_text(tip);
+    }
+    draw_glyph(p, rect.with_max_x(rect.left() + icon_box.x), icon, fg);
+    if !name.is_empty() {
+        let at = egui::pos2(rect.left() + icon_box.x, rect.center().y);
+        p.text(at, Align2::LEFT_CENTER, name, egui::TextStyle::Small.resolve(ui.style()), fg);
+    }
     r.on_hover_text(tip)
 }
 
@@ -1617,6 +1768,7 @@ mod tests {
         crop: bool,
         hotkeys: Hotkeys,
         time: f64,
+        height: f32,
         /// Last frame's painted shapes, to find a flyout row by its text.
         shapes: Vec<egui::epaint::ClippedShape>,
     }
@@ -1633,6 +1785,7 @@ mod tests {
                 crop: false,
                 hotkeys: Hotkeys::defaults(),
                 time: 0.0,
+                height: 400.0,
                 shapes: Vec::new(),
             };
             h.frame(vec![]);
@@ -1642,7 +1795,7 @@ mod tests {
         fn frame(&mut self, events: Vec<Event>) {
             self.time += 0.05;
             let input = egui::RawInput {
-                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(400.0, 300.0))),
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(400.0, self.height))),
                 time: Some(self.time),
                 events,
                 ..Default::default()
@@ -1734,6 +1887,29 @@ mod tests {
             .sum()
     }
 
+    /// `named_button` shows its name only while `ui::always_show()`, and takes `named_button_w` then.
+    #[test]
+    fn named_button_shows_its_name_when_asked() {
+        let ctx = egui::Context::default();
+        let draw = || {
+            let mut w = (0.0, 0.0);
+            let out = ctx.run(egui::RawInput::default(), |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    let pal = Palette::new(true, Color32::WHITE);
+                    let r = named_button(ui, &pal, egui::Id::new("b"), Glyph::Cross, "Insert", "Insert the clip", false);
+                    w = (r.rect.width(), named_button_w(ui, "Insert"));
+                });
+            });
+            let named = out.shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Text(t) if t.galley.text() == "Insert"));
+            (named, w)
+        };
+        assert_eq!((draw().0, draw().1 .0), (false, 24.0));
+        crate::ui::set_always_show(true);
+        let (named, (w, want)) = draw();
+        assert!(named && w == want && w > 24.0, "{w} / {want}"); // (a bare context has no font: no text width)
+    }
+
+
     /// The keyframe diamond is a true square-on-its-corner (equal half-extents, whole-point centre), and
     /// the Diamond glyph paints that instead of the icon font's slanted one.
     #[test]
@@ -1763,6 +1939,7 @@ mod tests {
     /// Every `Glyph::icon` codepoint is in BOTH Windows icon fonts (Segoe Fluent Icons on 11, Segoe
     /// MDL2 Assets on 10) - a missing one falls through to Segoe UI's tofu box. A font that isn't
     /// installed on this machine is skipped, not failed.
+    #[cfg(windows)]
     #[test]
     fn every_icon_exists_in_both_fonts() {
         let dir = std::path::PathBuf::from(std::env::var_os("WINDIR").unwrap_or_else(|| r"C:\Windows".into()));
@@ -1783,6 +1960,20 @@ mod tests {
             }
         }
         assert!(checked > 0, "neither icon font is installed");
+    }
+
+    /// The Mac build carries its own icon font (`scripts/mac-icons.py`): every codepoint is in it, and drawn.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn every_icon_exists_in_the_bundled_font() {
+        use ab_glyph::Font;
+        let font = ab_glyph::FontRef::try_from_slice(crate::mac::fonts::ICONS).unwrap();
+        for g in Glyph::ALL {
+            let Some(c) = g.icon() else { continue };
+            assert!(font.outline(font.glyph_id(c)).is_some(), "{g:?} -> U+{:04X} is missing", c as u32);
+        }
+        // and it is what the icon family draws with, not SF's own private glyphs
+        assert_eq!(crate::theme::test_fonts().families[&crate::theme::icons()][0], "Icons");
     }
 
     /// Not a check: `SE_GLYPH_SHEET=<out.png> cargo test glyph_sheet -- --ignored` paints every glyph
@@ -1884,6 +2075,52 @@ mod tests {
             assert!((w[1].x - w[0].x).abs() < 0.5, "{n} is in the same column");
         }
         assert!(at.iter().all(|p| p.x > 10.0 && p.x < 10.0 + RAIL_W), "inside the rail: {at:?}");
+    }
+
+    /// "Keep controls visible": every rail button has its name under the icon, in a column no wider, and still
+    /// switches tools; without the setting none is painted.
+    #[test]
+    fn rail_names_show_only_when_asked() {
+        let mut h = Harness::new();
+        let names = |h: &Harness| {
+            let has = |n: &&&str| h.shapes.iter().any(|c| matches!(&c.shape, egui::Shape::Text(t) if t.galley.text() == **n));
+            RAIL.iter().filter(has).count()
+        };
+        assert_eq!(names(&h), 0);
+        crate::ui::set_always_show(true);
+        h.frame(vec![]);
+        h.frame(vec![]); // (`read_response` is the frame before's)
+        assert_eq!(names(&h), 6);
+        for n in RAIL {
+            let r = h.ctx.read_response(egui::Id::new(("rail", n))).unwrap().rect;
+            assert!(r.left() >= 10.0 && r.right() <= 10.0 + RAIL_W, "{n}: {r:?}");
+        }
+        h.click("Mask");
+        assert_eq!(h.state.tool, Tool::Mask(MaskShape::Rect));
+        // a low pane: the rail would reach over the transport, so the icons alone
+        h.height = 300.0;
+        h.frame(vec![]);
+        assert_eq!(names(&h), 0);
+    }
+
+    /// Tab shows where it is: the button the keys go to wears a stroke, on the accent too, and only that one.
+    #[test]
+    fn a_focused_button_has_a_ring() {
+        let accent = Color32::from_rgb(0, 120, 212);
+        let rings = |h: &Harness| {
+            let ring = |c: &&egui::epaint::ClippedShape| matches!(&c.shape, egui::Shape::Rect(r) if r.stroke.width == 1.5);
+            h.shapes.iter().filter(ring).count()
+        };
+        let mut h = Harness::new();
+        assert_eq!(rings(&h), 0);
+        let tab = || Event::Key { key: Key::Tab, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::NONE };
+        for n in ["Select", "Crop"] {
+            h.frame(vec![tab()]);
+            h.frame(vec![]);
+            assert!(h.ctx.read_response(egui::Id::new(("rail", n))).unwrap().has_focus(), "{n}: the first stops are the buttons");
+            assert_eq!(rings(&h), 1, "{n}");
+        }
+        assert_ne!(on_accent(accent), accent);
     }
 
     #[test]
@@ -2107,7 +2344,7 @@ mod tests {
             let pal = Palette::new(true, Color32::from_rgb(0, 120, 212));
             let PanelHarness { ctx, tool, crop, hidden, .. } = self;
             let out = ctx.run(input, |ctx| {
-                egui::CentralPanel::default().show(ctx, |ui| ui.horizontal(|ui| panel(ui, tool, crop, hidden, &pal)));
+                egui::CentralPanel::default().show(ctx, |ui| ui.horizontal(|ui| panel(ui, tool, crop, hidden, &pal, 0.0)));
             });
             self.shapes = out.shapes;
         }
@@ -2142,7 +2379,7 @@ mod tests {
         let ids: Vec<Vec<&str>> = PANEL.iter().map(|g| g.iter().map(|t| t.id).collect()).collect();
         assert_eq!(
             ids,
-            vec![vec!["select"], vec!["ripple", "rolling"], vec!["slip", "slide"], vec!["razor"], vec!["hand", "zoom"]],
+            vec![vec!["select"], vec!["razor"], vec!["ripple", "rolling", "slip", "slide", "hand", "zoom"]],
         );
         for t in [Tool::Select, Tool::Ripple, Tool::Rolling, Tool::Slip, Tool::Slide, Tool::Cut, Tool::Hand, Tool::Zoom] {
             let hit = PANEL.iter().flat_map(|g| g.iter()).filter(|e| panel_active(e, t, false)).count();
@@ -2189,9 +2426,9 @@ mod tests {
         for gi in 0..PANEL.len() {
             h.slot(gi);
         }
-        let hand = h.slot(4);
-        h.click(hand);
-        assert_eq!(h.tool, Tool::Hand, "the Hand/Zoom slot shows Hand while Zoom is hidden");
+        let more = h.slot(2);
+        h.click(more);
+        assert_eq!(h.tool, Tool::Ripple, "the more-tools slot still works while Zoom is hidden");
         let (mut tool, mut crop) = (Tool::Pen, false);
         ensure_tool(&mut tool, &mut crop, &s.hidden_tools, false);
         assert_eq!(tool, Tool::Pen, "a hidden id with no slot never kicks its tool off");
@@ -2213,12 +2450,12 @@ mod tests {
 
         // live: pick Rolling from the ripple group's right-click flyout, then hide it from the same menu
         let mut h = PanelHarness::new(&[]);
-        let slot = h.slot(1);
+        let slot = h.slot(2);
         h.button(slot, egui::PointerButton::Secondary, 0.0);
         let row = h.text("Rolling Edit").expect("right-click opens the group");
         h.click(row);
         assert_eq!(h.tool, Tool::Rolling);
-        h.button(h.slot(1), egui::PointerButton::Secondary, 0.0);
+        h.button(h.slot(2), egui::PointerButton::Secondary, 0.0);
         let hide = h.text("Hide Rolling Edit").expect("the group menu offers Hide");
         h.click(hide);
         assert!(h.hidden.contains(&"rolling".to_string()));
@@ -2240,7 +2477,7 @@ mod tests {
     #[test]
     fn panel_click_and_long_press() {
         let mut h = PanelHarness::new(&[]);
-        h.click(h.slot(3));
+        h.click(h.slot(1));
         assert_eq!(h.tool, Tool::Cut, "Razor slot");
         let slot = h.slot(2);
         h.button(slot, egui::PointerButton::Primary, 0.6);
@@ -2251,11 +2488,12 @@ mod tests {
         h.frame(vec![]);
         assert!(h.text("Slide").is_none(), "the flyout closed");
         // a hidden group member leaves the flyout; hiding every member drops the slot
-        let mut h = PanelHarness::new(&["hand", "zoom"]);
-        assert!(h.ctx.read_response(egui::Id::new(("tools-panel", 4))).is_none(), "Hand/Zoom slot gone");
+        let all = ["ripple", "rolling", "slip", "slide", "hand", "zoom"];
+        let mut h = PanelHarness::new(&all);
+        assert!(h.ctx.read_response(egui::Id::new(("tools-panel", 2))).is_none(), "more-tools slot gone");
         h.hidden.clear();
         h.frame(vec![]);
-        assert!(h.ctx.read_response(egui::Id::new(("tools-panel", 4))).is_some(), "Reset brings it back");
+        assert!(h.ctx.read_response(egui::Id::new(("tools-panel", 2))).is_some(), "Reset brings it back");
     }
 
     /// Text on every accent fill reads at WCAG AA (4.5:1): the default accent and a few user ones, the

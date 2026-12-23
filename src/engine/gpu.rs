@@ -416,6 +416,9 @@ pub struct GpuRenderer {
     /// since the HUD last took them (`ui::hud::Hud::take_gpu` zeroes both once per UI frame).
     pub perf_composite_us: u64,
     pub perf_upload_us: u64,
+    /// The Preview's canvas, kept until its next render replaces it: the pane paints it again on every frame that
+    /// brings no new layers, and an export (or the Export page's size estimate) renders in between.
+    preview_canvas: Option<Target>,
     // ---- ws:play-source-monitor ----
     /// The Source monitor's canvas: owned here, never in `loaned`/`pool`, so the main preview's
     /// `reclaim` cannot recycle (and redraw over) it, and it stays paintable on frames with no new layers.
@@ -479,6 +482,7 @@ impl GpuRenderer {
                 last_stats: None,
                 perf_composite_us: 0,
                 perf_upload_us: 0,
+                preview_canvas: None,
                 source_canvas: None,
                 key_tag: 0,
                 view: crate::engine::browser::LayerView::NONE,
@@ -812,8 +816,8 @@ impl GpuRenderer {
 
     /// Apply one effect to a texture (used by the effect-thumbnail grid and the node editor previews).
     /// Render the timeline into an off-screen texture the caller can paint directly (zero-copy preview).
-    /// The texture stays owned by the renderer and is valid until the next call; `reclaim()` recycles it
-    /// on the following frame, so the caller must paint it in the same frame it asked for it.
+    /// The texture stays owned by the renderer (`preview_canvas`) and is valid until the next call, whatever else is
+    /// rendered in between.
     pub fn render_preview_texture(
         &mut self,
         project: &Project,
@@ -826,6 +830,9 @@ impl GpuRenderer {
             return None;
         }
         self.reclaim();
+        if let Some(old) = self.preview_canvas.take() {
+            self.pool.put(old);
+        }
         let host = self.host_fbo();
         let perf_t0 = std::time::Instant::now(); // ws:perf-baseline
         let canvas = self.render_canvas(project, t, w, h, layers);
@@ -840,16 +847,14 @@ impl GpuRenderer {
         self.restore(host);
         let canvas = canvas?;
         let out = (canvas.tex, canvas.w, canvas.h);
-        // hand it out for this frame; `loaned` returns it to the pool on the next `reclaim`
-        self.loaned.push(canvas);
+        self.preview_canvas = Some(canvas);
         Some(out)
     }
 
     // ---- ws:play-source-monitor ----
     /// `render_preview_texture` for the Source monitor: same compositor, but the result is kept in
-    /// `source_canvas` (the previous one goes back to the pool) instead of `loaned`. No `reclaim`, so
-    /// the main preview's canvas loaned this same frame is never recycled under it, and the texture stays
-    /// valid until the next call here - the pane repaints it without re-rendering while nothing changed.
+    /// `source_canvas` (the previous one goes back to the pool). The texture stays valid until the next call
+    /// here - the pane repaints it without re-rendering while nothing changed.
     /// Layer textures uploaded here carry `SOURCE_KEY`, so they never collide with the timeline's.
     pub fn render_source_texture(
         &mut self,
@@ -1149,7 +1154,7 @@ impl GpuRenderer {
             return;
         }
         self.mode = mode;
-        // the Source canvas stays: the pane keeps painting it until its next render replaces it, and
+        // the Preview's and the Source's canvas stay: the pane keeps painting it until its next render replaces it, and
         // `Pool::put` frees it then (wrong format)
         self.pool.set_float(mode.is_float());
         self.last_stats = None;
@@ -2434,7 +2439,7 @@ impl Drop for GpuRenderer {
             for (_, t) in self.lut_textures.drain().chain(self.wipe_textures.drain()) {
                 gl.delete_texture(t);
             }
-            for t in self.loaned.drain(..).chain(self.pool.free.drain(..)).chain(self.source_canvas.take()) {
+            for t in self.loaned.drain(..).chain(self.pool.free.drain(..)).chain(self.preview_canvas.take()).chain(self.source_canvas.take()) {
                 gl.delete_framebuffer(t.fbo);
                 gl.delete_texture(t.tex);
             }
@@ -3195,7 +3200,11 @@ mod tests {
 
 /// Real-driver checks: a legacy WGL context on a hidden window (compatibility profiles accept
 /// `#version 330 core`). Skips, loudly, on a machine with no OpenGL driver.
+#[cfg(windows)]
 pub(crate) mod interop; // #158: zero-copy decode, D3D11 textures shared into GL
+#[cfg(target_os = "macos")]
+#[path = "gpu/interop_iosurface.rs"]
+pub(crate) mod interop;
 mod object; // sam2: object masks (cached mask frames applied in layer space)
 #[cfg(test)]
 mod browser_tests; // ws:browser-layer: the browser clip and polygon masks on the real driver
@@ -3213,12 +3222,45 @@ mod color_pipeline_tests; // ws:parity-color-pipeline: the processing modes on t
 #[cfg(test)]
 mod driver_tests {
     use super::*;
+    #[cfg(windows)]
     use windows::core::{s, PCSTR};
+    #[cfg(windows)]
     use windows::Win32::Graphics::Gdi::GetDC;
+    #[cfg(windows)]
     use windows::Win32::Graphics::OpenGL::*;
+    #[cfg(windows)]
     use windows::Win32::System::LibraryLoader::{GetModuleHandleA, GetProcAddress};
+    #[cfg(windows)]
     use windows::Win32::UI::WindowsAndMessaging::{CreateWindowExA, WINDOW_EX_STYLE, WS_POPUP};
 
+    /// A core-profile CGL context with no window: every test draws into its own framebuffer.
+    #[cfg(target_os = "macos")]
+    pub(super) fn gl() -> Option<glow::Context> {
+        use std::ffi::c_void;
+        #[link(name = "OpenGL", kind = "framework")]
+        extern "C" {
+            fn CGLChoosePixelFormat(attribs: *const i32, pix: *mut *mut c_void, npix: *mut i32) -> i32;
+            fn CGLCreateContext(pix: *mut c_void, share: *mut c_void, ctx: *mut *mut c_void) -> i32;
+            fn CGLSetCurrentContext(ctx: *mut c_void) -> i32;
+        }
+        // kCGLPFAOpenGLProfile = 3.2 core or newer (macOS answers 4.1), kCGLPFAAccelerated, kCGLPFAColorSize 24
+        let attribs = [99, 0x3200, 73, 8, 24, 0];
+        unsafe {
+            let (mut pix, mut n, mut ctx) = (std::ptr::null_mut(), 0, std::ptr::null_mut());
+            if CGLChoosePixelFormat(attribs.as_ptr(), &mut pix, &mut n) != 0 || pix.is_null() {
+                return None;
+            }
+            if CGLCreateContext(pix, std::ptr::null_mut(), &mut ctx) != 0 || CGLSetCurrentContext(ctx) != 0 {
+                return None;
+            }
+            Some(glow::Context::from_loader_function(|name| {
+                let c = std::ffi::CString::new(name).unwrap();
+                libc::dlsym(libc::RTLD_DEFAULT, c.as_ptr()) as *const _
+            }))
+        }
+    }
+
+    #[cfg(windows)]
     pub(super) fn gl() -> Option<glow::Context> {
         unsafe {
             let hwnd =
@@ -3237,14 +3279,17 @@ mod driver_tests {
             let rc = wglCreateContext(dc).ok()?;
             wglMakeCurrent(dc, rc).ok()?;
             let dll = GetModuleHandleA(s!("opengl32.dll")).ok()?;
-            Some(glow::Context::from_loader_function(|name| {
+            let gl = glow::Context::from_loader_function(|name| {
                 let c = std::ffi::CString::new(name).unwrap();
                 let p = PCSTR(c.as_ptr() as _);
                 match wglGetProcAddress(p) {
                     Some(f) if f as usize > 3 => f as *const _,
                     _ => GetProcAddress(dll, p).map_or(std::ptr::null(), |f| f as *const _),
                 }
-            }))
+            });
+            // Windows' own software OpenGL (no graphics driver: a server, a CI machine) is 1.1, without shaders
+            let v = gl.version();
+            ((v.major, v.minor) >= (3, 3)).then_some(gl)
         }
     }
 

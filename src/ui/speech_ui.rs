@@ -60,18 +60,33 @@ fn installed(view: &SpeechView, e: Engine) -> bool {
     }
 }
 
+/// A slider's value box and the space before it.
+const VALUE_W: f32 = 64.0;
+
+/// A grid cell whose controls wrap, the first line level with the row's name (a wrapped row right in the cell is
+/// centred in the height of all its lines, and runs into the row below).
+fn wrapped<R>(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
+    ui.vertical(|ui| ui.horizontal_wrapped(add).inner).inner
+}
+
 pub fn show(ui: &mut egui::Ui, st: &mut SpeechUi, s: &mut Settings, view: &SpeechView) -> SpeechResponse {
     let mut r = SpeechResponse::default();
     let engine = s.tts_engine;
     let ready = installed(view, engine);
     egui::Grid::new("speech_opts").num_columns(2).spacing([12.0, 6.0]).show(ui, |ui| {
         ui.label("Engine");
-        ui.horizontal(|ui| {
+        wrapped(ui, |ui| {
             for e in Engine::ALL {
                 let tip = match e {
+                    #[cfg(windows)]
                     Engine::Windows => "The voices built into Windows",
+                    #[cfg(target_os = "macos")]
+                    Engine::Windows => "The voices built into macOS (System Settings ▸ Accessibility ▸ Spoken Content adds more)",
                     Engine::Kokoro => "Natural voices that run on the processor (add-on)",
+                    #[cfg(windows)]
                     Engine::Chatterbox => "Expressive voices and voice cloning, fastest with a graphics card (add-on)",
+                    #[cfg(target_os = "macos")]
+                    Engine::Chatterbox => "Expressive voices and voice cloning, on the processor (add-on)",
                 };
                 if ui.selectable_label(engine == e, e.label()).on_hover_text(tip).clicked() && engine != e {
                     s.tts_engine = e;
@@ -83,7 +98,7 @@ pub fn show(ui: &mut egui::Ui, st: &mut SpeechUi, s: &mut Settings, view: &Speec
 
         if !ready {
             ui.label("");
-            ui.horizontal(|ui| match &view.installing {
+            wrapped(ui, |ui| match &view.installing {
                 Some((f, status)) => {
                     ui.add(egui::Spinner::new());
                     ui.weak(format!("{:.0}% · {status}", f * 100.0));
@@ -92,14 +107,14 @@ pub fn show(ui: &mut egui::Ui, st: &mut SpeechUi, s: &mut Settings, view: &Speec
                     let mb = view.download as f64 / 1048576.0;
                     if ui
                         .button("Install")
-                        .on_hover_text(format!("Downloads {mb:.0} MB once; until then Speak uses a Windows voice"))
+                        .on_hover_text(format!("Downloads {mb:.0} MB once; until then Speak uses a {} voice", Engine::Windows.label()))
                         .clicked()
                     {
                         r.install = true;
                     }
                     match &view.install_error {
                         Some(e) => ui.colored_label(ui.visuals().error_fg_color, e),
-                        None => ui.weak(format!("{mb:.0} MB")),
+                        None => ui.add(egui::Label::new(egui::RichText::new(format!("{mb:.0} MB")).weak()).extend()),
                     };
                 }
             });
@@ -107,14 +122,18 @@ pub fn show(ui: &mut egui::Ui, st: &mut SpeechUi, s: &mut Settings, view: &Speec
         }
 
         ui.label("Voice");
-        ui.horizontal(|ui| {
+        wrapped(ui, |ui| {
+            // room for the button beside the list, whatever it says
+            let font = egui::TextStyle::Button.resolve(ui.style());
+            let play_w = ui.painter().layout_no_wrap("Playing…".into(), font, egui::Color32::WHITE).size().x + 2.0 * ui.spacing().button_padding.x;
+            let list_w = (ui.available_width() - play_w - ui.spacing().item_spacing.x).clamp(80.0, 180.0);
             let key = engine.id().to_string();
             let mut cur = s.tts_voices.get(&key).cloned().unwrap_or_default();
             let shown = view
                 .voices
                 .and_then(|v| v.iter().find(|x| x.id == cur).map(|x| x.label.clone()))
                 .unwrap_or_else(|| if cur.is_empty() { "Default".into() } else { cur.clone() });
-            egui::ComboBox::from_id_salt("speech_voice").selected_text(shown).width(180.0).show_ui(ui, |ui| {
+            egui::ComboBox::from_id_salt("speech_voice").selected_text(shown).width(list_w).truncate().show_ui(ui, |ui| {
                 if engine != Engine::Chatterbox {
                     ui.selectable_value(&mut cur, String::new(), "Default");
                 }
@@ -144,7 +163,10 @@ pub fn show(ui: &mut egui::Ui, st: &mut SpeechUi, s: &mut Settings, view: &Speec
         });
         ui.end_row();
 
+        // a slider and its value box end inside the pane
         ui.label("Speed");
+        let slider_w = (ui.available_width() - VALUE_W).clamp(20.0, ui.spacing().slider_width);
+        ui.spacing_mut().slider_width = slider_w;
         r.changed |= ui.add(Slider::new(&mut s.tts_speed, 0.5..=2.0).step_by(0.05).suffix("×")).changed();
         ui.end_row();
         ui.label("Pitch");
@@ -162,7 +184,7 @@ pub fn show(ui: &mut egui::Ui, st: &mut SpeechUi, s: &mut Settings, view: &Speec
             ui.end_row();
 
             ui.label("Clone");
-            ui.horizontal(|ui| {
+            wrapped(ui, |ui| {
                 ui.add(TextEdit::singleline(&mut st.clone_name).desired_width(110.0).hint_text("Name"));
                 let can = view.clone_source.is_some() && !st.clone_name.trim().is_empty() && st.consent;
                 let b = ui.add_enabled(can, Button::new("Clone"));
@@ -177,7 +199,9 @@ pub fn show(ui: &mut egui::Ui, st: &mut SpeechUi, s: &mut Settings, view: &Speec
             });
             ui.end_row();
             ui.label("");
-            ui.checkbox(&mut st.consent, "I have permission to use this voice")
+            // (in a column of its own its text wraps; a grid's cell does not)
+            ui.vertical(|ui| ui.checkbox(&mut st.consent, "I have permission to use this voice"))
+                .inner
                 .on_hover_text("Only clone your own voice or a voice whose owner agreed to it");
             ui.end_row();
         }
@@ -189,7 +213,7 @@ pub fn show(ui: &mut egui::Ui, st: &mut SpeechUi, s: &mut Settings, view: &Speec
             .desired_width(f32::INFINITY)
             .hint_text("Script: one clip per line; start a line with 0:12 to place it there"),
     );
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
         let has = st.script.chars().any(|c| c.is_alphanumeric());
         if ui
             .add_enabled(has, Button::new("Speak at playhead"))
@@ -287,6 +311,44 @@ mod tests {
                 let (r, repaint) = run(&view, engine);
                 assert_eq!(r, SpeechResponse::default(), "{engine:?}");
                 assert!(!repaint, "idle Speech panel asked to repaint ({engine:?}, installed {installed})");
+            }
+        }
+    }
+
+    /// In a pane as narrow as the Audio page's, every control ends inside it: nothing is cut at the edge.
+    #[test]
+    fn a_narrow_pane_cuts_nothing_off() {
+        let voices = vec![Voice { id: "af_heart".into(), label: "Heart (US, female), a long name".into() }];
+        for w in [150.0f32, 190.0, 215.0, 300.0] {
+            for engine in Engine::ALL {
+                for (installed, error) in [(true, None), (false, None), (false, Some("The download stopped: no connection".to_string()))] {
+                    let view = SpeechView { voices: Some(&voices), installed: [installed; 2], install_error: error, download: 160 << 20, ..Default::default() };
+                    let (ctx, mut st, mut s) = (egui::Context::default(), SpeechUi::default(), Settings::default());
+                    ctx.set_fonts(crate::theme::test_fonts());
+                    s.tts_engine = engine;
+                    s.tts_voices.insert(engine.id().into(), "af_heart".into());
+                    let (mut used, mut texts) = (egui::Rect::NOTHING, Vec::new());
+                    for _ in 0..3 {
+                        let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(w, 700.0))), ..Default::default() };
+                        let out = ctx.run(input, |ctx| {
+                            egui::CentralPanel::default().frame(egui::Frame::NONE).show(ctx, |ui| {
+                                show(ui, &mut st, &mut s, &view);
+                                used = ui.min_rect();
+                            });
+                        });
+                        texts = (out.shapes.iter())
+                            .filter_map(|c| match &c.shape {
+                                egui::Shape::Text(t) if t.galley.rows.len() == 1 => Some((t.galley.text().to_string(), t.galley.rect.translate(t.pos.to_vec2()))),
+                                _ => None,
+                            })
+                            .collect();
+                    }
+                    assert!(used.right() <= w + 0.5, "{engine:?}, installed {installed}: {} of {w} pt", used.right());
+                    for (i, (a, ra)) in texts.iter().enumerate() {
+                        let over = texts[i + 1..].iter().find(|(_, rb)| ra.shrink(1.0).intersects(rb.shrink(1.0)));
+                        assert!(over.is_none(), "{engine:?}, {w} pt: {a} {ra:?} runs into {over:?}");
+                    }
+                }
             }
         }
     }

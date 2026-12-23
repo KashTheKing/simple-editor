@@ -388,7 +388,7 @@ pub fn encode(
     prog: &crate::engine::export::Progress,
     mut draw: impl FnMut(usize, &mut [u8]) -> Result<(), String>,
 ) -> Result<(), String> {
-    let exe = crate::media::ffpipe::ffmpeg_exe().ok_or("ffmpeg.exe not found")?;
+    let exe = crate::media::ffpipe::ffmpeg_exe().ok_or(crate::media::ffpipe::missing("ffmpeg.exe not found"))?;
     let name = out.file_name().unwrap_or_default().to_string_lossy();
     let tmp = out.with_file_name(format!("partial-{name}"));
     let mut child = crate::media::ffpipe::command(&exe)

@@ -21,11 +21,18 @@ pub(super) fn frame(app: &mut App, ctx: &egui::Context) {
         return;
     }
     let playing = app.player.is_playing();
-    if app.beats.armed && playing && !ctx.wants_keyboard_input() {
+    // Ctrl+A over the song selects its marks (the timeline's Select All would take it before the pane is drawn)
+    let all = egui::KeyboardShortcut::new(egui::Modifiers::CTRL, egui::Key::A);
+    if app.beats.over && !crate::ui::keyboard(ctx).keeps(&all) && ctx.input_mut(|i| i.consume_shortcut(&all)) {
+        app.beats.select_all(&app.project);
+    }
+    if app.beats.armed && playing {
+        let kb = crate::ui::keyboard(ctx); // (Space presses a button)
+        let bare = |k| egui::KeyboardShortcut::new(egui::Modifiers::NONE, k);
         let taps = ctx.input_mut(|i| {
             [egui::Key::Space, egui::Key::B, egui::Key::M]
                 .iter()
-                .filter(|k| i.consume_key(egui::Modifiers::NONE, **k))
+                .filter(|k| !kb.keeps(&bare(**k)) && i.consume_key(egui::Modifiers::NONE, **k))
                 .count()
         });
         for _ in 0..taps.min(1) {
