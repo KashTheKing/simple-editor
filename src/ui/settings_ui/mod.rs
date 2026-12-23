@@ -414,10 +414,10 @@ mod tests {
                 .iter()
                 .map(|s| s.to_string())
                 .collect();
-        assert_eq!(
-            crate::ui::encoder_options(&all),
-            vec!["libx264", "h264_nvenc", "hevc_qsv", "libvpx-vp9", "libaom-av1", "h264_amf"]
-        );
+        // (asked without what the probe of this machine's own graphics found, which another test may have run)
+        let offered = |broken: &str| crate::ui::offered_encoders(&all, |e| e == broken);
+        assert_eq!(offered(""), ["libx264", "h264_nvenc", "hevc_qsv", "libvpx-vp9", "libaom-av1", "h264_amf"]);
+        assert_eq!(offered("h264_nvenc"), ["libx264", "hevc_qsv", "libvpx-vp9", "libaom-av1", "h264_amf"]);
         assert!(crate::ui::encoder_options(&[]).is_empty());
     }
 

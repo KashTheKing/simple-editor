@@ -1303,6 +1303,10 @@ pub fn encoder_label(e: &str) -> &str {
 
 /// Encoder names worth offering: the h264 / hevc / vp9 / av1 families (software + nvenc/qsv/amf).
 pub fn encoder_options(encoders: &[String]) -> Vec<&str> {
+    offered_encoders(encoders, crate::engine::encoders::is_broken)
+}
+
+fn offered_encoders(encoders: &[String], broken: impl Fn(&str) -> bool) -> Vec<&str> {
     const KEYS: [&str; 9] = ["264", "265", "hevc", "vp9", "av1", "x264", "x265", "nvenc", "qsv"];
     // (ProRes: only the one a Mac's own encoder writes)
     // ws:export-encoders: hide hardware encoders the probe found unable to run, and Media Foundation
@@ -1311,7 +1315,7 @@ pub fn encoder_options(encoders: &[String]) -> Vec<&str> {
         .iter()
         .map(String::as_str)
         .filter(|e| KEYS.iter().any(|k| e.contains(k)) || e.contains("amf") || *e == "prores_videotoolbox")
-        .filter(|e| !e.ends_with("_mf") && !crate::engine::encoders::is_broken(e))
+        .filter(|e| !e.ends_with("_mf") && !broken(e))
         .collect();
     v.sort_by_key(|e| !e.ends_with("_videotoolbox")); // a Mac's own first (ffmpeg lists them among thirty others)
     v

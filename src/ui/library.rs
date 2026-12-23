@@ -5310,15 +5310,16 @@ mod tests {
         pane.step(state, project, settings, press(row.center(), egui::PointerButton::Primary)).1
     }
 
-    /// The header is ONE row, even at 300 px: search, Filter ▾, View ▾ and + Import side by side and
+    /// The header is ONE row, even at 320 px (300 px has room for it in a Mac's font but not in Segoe UI:
+    /// then `a_narrow_header_covers_nothing`): search, Filter ▾, View ▾ and + Import side by side and
     /// inside the pane. New ▾, More ▾, Import URL…, the selection strip and the bottom preview are gone.
     #[test]
-    fn header_is_one_row_that_fits_300px() {
+    fn header_is_one_row_that_fits_320px() {
         let mut project = Project::new();
         project.add_asset(asset(0, ClipKind::Video, 5.0));
         let mut settings = Settings::default();
         let mut state = LibraryState { selected: Some(project.assets[0].id), ..Default::default() };
-        let mut pane = Pane::new(300.0, 600.0);
+        let mut pane = Pane::new(320.0, 600.0);
         pane.ytdlp = true;
         pane.step(&mut state, &mut project, &mut settings, vec![]);
         let (shapes, _) = pane.step(&mut state, &mut project, &mut settings, vec![]);
@@ -5326,7 +5327,7 @@ mod tests {
         for label in ["Filter ▾", "View ▾", "Import"] {
             let r = text_rect(&shapes, label).unwrap_or_else(|| panic!("{label} not drawn"));
             assert!((r.center().y - search.center().y).abs() < 6.0, "{label} is off the search row: {r:?} {search:?}");
-            assert!(r.right() <= 300.0, "{label} runs past the pane edge: {r:?}");
+            assert!(r.right() <= 320.0, "{label} runs past the pane edge: {r:?}");
         }
         assert!(search.width() > 60.0, "the search box keeps room to type: {search:?}");
         for gone in ["New", "More", "Import URL", "1 selected", "Click a file", "Select a file", "description"] {
