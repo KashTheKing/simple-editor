@@ -2003,6 +2003,7 @@ impl eframe::App for App {
                         tool: self.tools.tool,
                         snap: self.settings.snap,
                         playing: self.player.is_playing(),
+                        navigator: self.settings.radial_menu,
                     };
                     let (acts, to_select) = crate::ui::status_bar::show(ui, &info);
                     actions.extend(acts);

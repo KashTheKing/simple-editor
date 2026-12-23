@@ -21,6 +21,8 @@ pub struct Info<'a> {
     pub tool: Tool,
     pub snap: bool,
     pub playing: bool,
+    /// Holding Alt opens the Navigator (Settings ▸ General), so the row says so.
+    pub navigator: bool,
 }
 
 /// "2 clips · 0:41 · V1, A1", "Gap · 0:03 on V1", "In→Out · 0:12" or "Nothing selected".
@@ -90,9 +92,11 @@ pub fn show(ui: &mut egui::Ui, i: &Info) -> (Vec<Action>, bool) {
             let play = if i.playing { "▶ Playing" } else { "Paused" };
             ui.label(egui::RichText::new(play).small().weak());
             ui.separator();
-            ui.label(egui::RichText::new("Hold Alt: Navigator").small().weak())
-                .on_hover_text("Hold Alt on its own to see every page, panel and everyday job at once, with a search box");
-            ui.separator();
+            if i.navigator {
+                ui.label(egui::RichText::new(crate::hotkeys::words("Hold Alt: Navigator")).small().weak())
+                    .on_hover_text(crate::hotkeys::words("Hold Alt on its own to see every page, panel and everyday job at once, with a search box"));
+                ui.separator();
+            }
             let snap = if i.snap { "Snap on" } else { "Snap off" };
             if ui.small_button(snap).on_hover_text("Clips stick to edges, markers and the playhead. Click to switch.").clicked() {
                 acts.push(Action::ToggleSnap);
@@ -113,7 +117,7 @@ mod tests {
     #[test]
     fn summary_reads_in_plain_words() {
         let p = Project::default();
-        let mut i = Info { project: &p, selection: &[], transitions: 0, gap: None, tool: Tool::Select, snap: true, playing: false };
+        let mut i = Info { project: &p, selection: &[], transitions: 0, gap: None, tool: Tool::Select, snap: true, playing: false, navigator: true };
         assert_eq!(summary(&i), "Nothing selected");
         i.transitions = 2;
         assert_eq!(summary(&i), "2 transitions");
@@ -125,7 +129,7 @@ mod tests {
     fn assert_no_idle_repaint_status_bar() {
         let ctx = egui::Context::default();
         let p = Project::default();
-        let i = Info { project: &p, selection: &[], transitions: 0, gap: None, tool: Tool::Select, snap: true, playing: false };
+        let i = Info { project: &p, selection: &[], transitions: 0, gap: None, tool: Tool::Select, snap: true, playing: false, navigator: true };
         for _ in 0..3 {
             let out = ctx.run(egui::RawInput::default(), |ctx| {
                 egui::CentralPanel::default().show(ctx, |ui| {

@@ -10,7 +10,9 @@
 //! - Esc, a click on the veil, or tapping Alt again closes it.
 //!
 //! Alt combinations (Alt+wheel, Alt+drag, Alt+1..9) never open it: any other input while Alt is down
-//! spoils the hold. Drawn only while open; it asks for no repaint while closed.
+//! spoils the hold, and so does moving the pointer (on its way to an Alt+click). On a Mac the key is Option,
+//! which also types letters (Option+8 is a bullet): while a text box has the keyboard it stays with the text.
+//! Drawn only while open; it asks for no repaint while closed.
 
 use crate::hotkeys::Action;
 use crate::theme::Palette;
@@ -19,6 +21,8 @@ use eframe::egui::{self, vec2, Align2, Color32, FontId, Pos2, Sense, Stroke};
 
 /// Seconds Alt must be held alone before the Navigator opens.
 pub const HOLD_SECS: f64 = 0.3;
+/// How far the pointer may wander while Alt is held before the hold is an Alt+click or drag on its way.
+const STILL: f32 = 12.0;
 const TILE: egui::Vec2 = egui::vec2(142.0, 62.0);
 const COLS: usize = 5;
 const CARD_W: f32 = COLS as f32 * TILE.x + (COLS as f32 - 1.0) * 10.0 + 2.0 * 22.0;
@@ -80,6 +84,8 @@ fn page_glyph(name: &str) -> Glyph {
 pub struct RadialState {
     /// When Alt went down alone (None = not held, or spoiled by other input).
     down_at: Option<f64>,
+    /// Where the pointer was then.
+    down_pos: Option<Pos2>,
     spoiled: bool,
     /// Open, and where the pointer was when it opened.
     pub open_at: Option<Pos2>,
@@ -90,7 +96,6 @@ pub struct RadialState {
     query: String,
     /// The highlighted search result.
     pick: usize,
-    focus: bool,
     /// The tile / row under the pointer last frame.
     hovered: Option<Action>,
 }
@@ -109,15 +114,15 @@ pub fn tick(ctx: &egui::Context, st: &mut RadialState, info: &Info, enabled: boo
         *st = RadialState::default();
         return None;
     }
-    let (now, alt_alone, alt, other, pointer, esc, delta) = ctx.input(|i| {
+    let (now, alt_alone, alt, other, pointer, esc, delta, held) = ctx.input(|i| {
         let m = i.modifiers;
         let other = i.events.iter().any(|e| {
             matches!(e, egui::Event::Key { key, pressed: true, .. } if *key != egui::Key::Escape)
                 || matches!(e, egui::Event::PointerButton { pressed: true, .. })
-                || matches!(e, egui::Event::MouseWheel { .. } | egui::Event::Text(_) | egui::Event::Zoom(_))
+                || matches!(e, egui::Event::MouseWheel { .. } | egui::Event::Text(_) | egui::Event::Ime(_) | egui::Event::Zoom(_) | egui::Event::Rotate(_))
         });
-        let alt_alone = m.alt && !m.ctrl && !m.shift && !m.command;
-        (i.time, alt_alone, m.alt, other, i.pointer.latest_pos(), i.key_pressed(egui::Key::Escape), i.pointer.delta())
+        let alt_alone = m.alt && !m.ctrl && !m.shift && !m.command && i.focused;
+        (i.time, alt_alone, m.alt, other, i.pointer.latest_pos(), i.key_pressed(egui::Key::Escape), i.pointer.delta(), i.pointer.any_down())
     });
 
     if st.open_at.is_some() {
@@ -150,18 +155,24 @@ pub fn tick(ctx: &egui::Context, st: &mut RadialState, info: &Info, enabled: boo
         *st = RadialState::default();
         return None;
     }
-    if other {
+    // (a drag that began before Alt went down is no hold either)
+    let typing = cfg!(target_os = "macos") && crate::ui::keyboard(ctx) == crate::ui::Keyboard::Text;
+    let moved = |from: Pos2| pointer.is_some_and(|p| p.distance(from) > STILL);
+    if other || held || typing || st.down_pos.is_some_and(moved) {
         st.spoiled = true;
     }
     if st.spoiled {
         return None;
+    }
+    if st.down_at.is_none() {
+        st.down_pos = pointer;
     }
     let down = *st.down_at.get_or_insert(now);
     if now - down < HOLD_SECS {
         ctx.request_repaint_after(std::time::Duration::from_secs_f64(HOLD_SECS - (now - down) + 0.01));
         return None;
     }
-    *st = RadialState { open_at: Some(pointer.unwrap_or_default()), held: true, focus: true, ..Default::default() };
+    *st = RadialState { open_at: Some(pointer.unwrap_or_default()), held: true, ..Default::default() };
     draw(ctx, st, info)
 }
 
@@ -170,7 +181,7 @@ fn search(query: &str, n: usize) -> Vec<Action> {
     let mut hits: Vec<(u32, Action)> = (Action::ALL.iter())
         .filter_map(|&a| crate::ui::palette::action_score(query, a).map(|s| (s, a)))
         .collect();
-    hits.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.label().cmp(b.1.label())));
+    hits.sort_by(|a, b| b.0.cmp(&a.0)); // (stable: of equals the everyday one, which the table lists first)
     hits.into_iter().take(n).map(|(_, a)| a).collect()
 }
 
@@ -255,9 +266,9 @@ fn card_body(ui: &mut egui::Ui, st: &mut RadialState, info: &Info, picked: &mut 
         .margin(egui::Margin::symmetric(12, 8))
         .desired_width(f32::INFINITY);
     let resp = ui.add(edit);
-    if st.focus {
+    // the keys are the card's while it is up: none may reach the editor behind it
+    if !resp.has_focus() {
         resp.request_focus();
-        st.focus = false;
     }
     if resp.changed() {
         st.pick = 0;
@@ -397,13 +408,15 @@ mod tests {
         let pages = vec!["Edit".to_string()];
         let info = Info { pal: &pal, pages: &pages, page: "Edit" };
         let mut st = RadialState::default();
+        let mut delay = std::time::Duration::ZERO;
         for _ in 0..3 {
             let out = ctx.run(egui::RawInput::default(), |ctx| {
                 assert!(tick(ctx, &mut st, &info, true).is_none());
             });
-            let delay = out.viewport_output.values().map(|v| v.repaint_delay).min().unwrap_or(std::time::Duration::MAX);
-            assert!(delay > std::time::Duration::from_secs(1), "closed Navigator asked for a repaint");
+            delay = out.viewport_output.values().map(|v| v.repaint_delay).min().unwrap_or(std::time::Duration::MAX);
         }
+        // (the first frame of a new context always asks for a second)
+        assert!(delay > std::time::Duration::from_secs(1), "closed Navigator asked for a repaint");
         assert!(st.open_at.is_none());
     }
 }

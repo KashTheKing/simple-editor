@@ -3,8 +3,8 @@
 //! * `Input` is an egui plugin: `Context::begin_pass` runs its `input_hook` for the main window and for every
 //!   popped-out one (eframe's `raw_input_hook` misses those). It folds Command into the app's "ctrl", makes
 //!   Control+click a right click and ⌃⌘F the full-screen key.
-//! * `watch` looks at the raw NSEvents for the two things winit does not pass on: a scroll that is only
-//!   momentum, and a paste whose clipboard holds no text.
+//! * `watch` looks at the raw NSEvents for the things winit does not pass on: a scroll that is only momentum, one
+//!   that comes from fingers and not from a wheel, and a paste whose clipboard holds no text.
 //! * `symbols` / `words` write a chord the way Mac menus do. Settings, presets and tools keep "Ctrl+Shift+X".
 
 use crate::hotkeys::{Action, Hotkeys};
@@ -29,6 +29,8 @@ pub fn install(ctx: &egui::Context) {
 pub struct Input {
     /// Which windows had a text box holding the keyboard at the end of their last pass.
     typing: HashMap<ViewportId, bool>,
+    /// The pointer was over a pane whose plain wheel zooms (`wheel_zooms_here`), last pass.
+    wheel_zooms: bool,
     held: Held,
 }
 
@@ -45,10 +47,14 @@ impl egui::Plugin for Input {
     }
     fn on_end_pass(&mut self, ctx: &egui::Context) {
         self.typing.insert(ctx.viewport_id(), crate::ui::keyboard(ctx) == crate::ui::Keyboard::Text);
+        self.wheel_zooms = WHEEL_ZOOMS.swap(false, Ordering::Relaxed);
     }
     fn input_hook(&mut self, raw: &mut RawInput) {
         let typing = self.typing.get(&raw.viewport_id).copied().unwrap_or(false);
         translate(raw, typing, &mut self.held);
+        if self.wheel_zooms {
+            raw.events.iter_mut().for_each(one_notch);
+        }
     }
 }
 
@@ -69,6 +75,16 @@ fn system_chord(shift: bool, alt: bool, key: Key) -> bool {
         Key::Num3 | Key::Num4 | Key::Num5 => shift, // screenshots
         Key::Escape => alt,                         // Force Quit
         _ => false,
+    }
+}
+
+/// A wheel that zooms on its own, no key held: macOS makes a slow notch a tenth of a line and a fast one dozens, so
+/// each counts as one to three lines.
+fn one_notch(e: &mut Event) {
+    if let Event::MouseWheel { unit: MouseWheelUnit::Line, delta, modifiers: Modifiers { ctrl: false, alt: false, shift: false, .. } } = e {
+        if delta.y != 0.0 {
+            delta.y = delta.y.signum() * delta.y.abs().clamp(1.0, 3.0);
+        }
     }
 }
 
@@ -124,6 +140,13 @@ fn translate(raw: &mut RawInput, typing: bool, held: &mut Held) {
 
 /// The last scroll event was momentum: the fingers had already left the trackpad.
 static MOMENTUM: AtomicBool = AtomicBool::new(false);
+/// The last scroll event came from fingers on a trackpad (or a Magic Mouse), not from a wheel.
+#[cfg(not(test))]
+static TOUCH: AtomicBool = AtomicBool::new(false);
+#[cfg(test)]
+thread_local!(static TOUCH_T: std::cell::Cell<bool> = const { std::cell::Cell::new(false) });
+/// A pane under the pointer said this pass that its plain wheel zooms.
+static WHEEL_ZOOMS: AtomicBool = AtomicBool::new(false);
 /// ⌘V is down, and when it went down (ms since `START`, 0 = never).
 static PASTE_DOWN: AtomicBool = AtomicBool::new(false);
 static PASTE_AT: AtomicU64 = AtomicU64::new(0);
@@ -131,6 +154,38 @@ static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new
 
 fn now_ms() -> u64 {
     START.get_or_init(std::time::Instant::now).elapsed().as_millis() as u64 + 1
+}
+
+/// Is what scrolls now two fingers and not a wheel? egui reports both alike.
+pub fn touch_scroll() -> bool {
+    #[cfg(not(test))]
+    return TOUCH.load(Ordering::Relaxed);
+    #[cfg(test)]
+    return TOUCH_T.get();
+}
+
+fn set_touch(on: bool) {
+    #[cfg(not(test))]
+    TOUCH.store(on, Ordering::Relaxed);
+    #[cfg(test)]
+    TOUCH_T.set(on);
+}
+
+/// The next scroll events are two fingers' (or a wheel's).
+#[cfg(test)]
+pub fn set_touch_scroll(on: bool) {
+    set_touch(on);
+}
+
+/// Fingers give exact distances in phases (begin, move, lift, then momentum). A wheel has no phase, one with a fine
+/// scale of its own neither.
+fn is_touch(precise: bool, phase: bool, momentum: bool) -> bool {
+    precise && (phase || momentum)
+}
+
+/// Called each pass by a pane under the pointer whose plain wheel zooms (`on`).
+pub fn wheel_zooms_here(on: bool) {
+    WHEEL_ZOOMS.store(on, Ordering::Relaxed);
 }
 
 /// Is a paste (⌘V, or ⌃V) being pressed? egui only reports one when the clipboard holds text; this is by the
@@ -154,7 +209,9 @@ fn watch() {
             // SAFETY: AppKit hands the monitor a valid event for the length of the call.
             let e = unsafe { ev.as_ref() };
             if e.r#type() == NSEventType::ScrollWheel {
-                MOMENTUM.store(!e.momentumPhase().is_empty(), Ordering::Relaxed);
+                let momentum = !e.momentumPhase().is_empty();
+                MOMENTUM.store(momentum, Ordering::Relaxed);
+                set_touch(is_touch(e.hasPreciseScrollingDeltas(), !e.phase().is_empty(), momentum));
             }
             let mut s = spent.get();
             let keep = on_event(e, &mut s);
@@ -302,6 +359,10 @@ const WHOLE: &[(&str, &str)] = &[
     (
         "Drag a clip's edge: the clips after it move to close or open the gap. To delete and close the gap, press Delete",
         "Drag a clip's edge: the clips after it move to close or open the gap. To delete and close the gap, press ⇧⌫",
+    ),
+    (
+        "Off: the wheel scrolls tracks, Ctrl+wheel zooms. Shift+wheel always scrolls sideways, Alt+wheel sizes tracks.",
+        "Off: the wheel scrolls tracks, ⌘-scroll zooms. ⇧-scroll always goes sideways, ⌥-scroll sizes tracks. Two fingers on a trackpad always pan, a pinch zooms.",
     ),
     ("middle-drag", "two-finger scroll, or middle-drag"),
     ("Ctrl+scroll", "pinch, or ⌘-scroll"),

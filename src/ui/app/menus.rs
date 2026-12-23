@@ -847,9 +847,10 @@ mod tests {
         let mut app = super::super::tests::test_app("page-tabs");
         app.home.open = false;
         app.settings.one_window = false;
+        app.settings.hidden_pages.clear(); // (all seven, the tightest case)
         let ctx = egui::Context::default();
-        crate::theme::apply(&ctx, "dark", &Default::default(), "cozy");
-        for keep in [false, true] {
+        for (keep, look) in [(false, "cozy"), (true, "cozy"), (false, "aero"), (true, "aero")] {
+            crate::theme::apply(&ctx, "dark", &Default::default(), look);
             crate::ui::set_always_show(keep);
             for w in (900..1700).step_by(10) {
                 bar_frame(&mut app, &ctx, w as f32, vec![]);
@@ -857,7 +858,7 @@ mod tests {
                 let texts = texts(&out);
                 let buttons: Vec<egui::Rect> = BAR_BUTTONS.iter().map(|id| ctx.read_response(egui::Id::new(*id)).expect(id).rect).collect();
                 for (i, a) in buttons.iter().enumerate() {
-                    assert!(buttons[i + 1..].iter().all(|b| !a.shrink(0.5).intersects(*b)), "{w} pt, names {keep}: {buttons:?}");
+                    assert!(buttons[i + 1..].iter().all(|b| !a.shrink(0.5).intersects(*b)), "{w} pt, {look}, names {keep}: {buttons:?}");
                 }
                 let help = texts.iter().find(|t| t.0 == "Help").expect("Help").1;
                 let more = texts.iter().any(|t| t.0.starts_with("More"));
@@ -868,7 +869,7 @@ mod tests {
                         continue;
                     };
                     let hit = buttons.iter().find(|b| b.intersects(*r));
-                    assert!(hit.is_none(), "{w} pt, names {keep}: {page} at {r:?} is under a button at {hit:?}");
+                    assert!(hit.is_none(), "{w} pt, {look}, names {keep}: {page} at {r:?} is under a button at {hit:?}");
                 }
             }
         }

@@ -181,7 +181,7 @@ pub(super) fn general(ui: &mut egui::Ui, state: &mut SettingsUi, s: &mut Setting
     changed |= ui.checkbox(&mut s.snap, "Snapping in the timeline").changed();
     changed |= ui
         .checkbox(&mut s.timeline_wheel_zoom, "Mouse wheel zooms the timeline")
-        .on_hover_text("Off: the wheel scrolls tracks, Ctrl+wheel zooms. Shift+wheel always scrolls sideways, Alt+wheel sizes tracks.")
+        .on_hover_text(crate::hotkeys::words("Off: the wheel scrolls tracks, Ctrl+wheel zooms. Shift+wheel always scrolls sideways, Alt+wheel sizes tracks."))
         .changed();
     changed |= ui
         .checkbox(&mut s.inspector_auto, "Quiet Inspector when nothing is selected")
@@ -192,8 +192,8 @@ pub(super) fn general(ui: &mut egui::Ui, state: &mut SettingsUi, s: &mut Setting
         .on_hover_text("A row along the bottom: what is selected, the tool, snapping and playback")
         .changed();
     changed |= ui
-        .checkbox(&mut s.radial_menu, "Hold Alt to open the Navigator")
-        .on_hover_text("Hold Alt on its own: the editor frosts over and a card of pages, panels and everyday jobs floats up, with a search box over every command. Let go of Alt over a tile to run it, or click one.")
+        .checkbox(&mut s.radial_menu, crate::hotkeys::words("Hold Alt to open the Navigator"))
+        .on_hover_text(crate::hotkeys::words("Hold Alt on its own: the editor frosts over and a card of pages, panels and everyday jobs floats up, with a search box over every command. Let go of Alt over a tile to run it, or click one."))
         .changed();
     changed |= ui
         .checkbox(&mut s.assistant_bubble, "Assistant bubble over the Preview")
