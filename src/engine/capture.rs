@@ -1911,6 +1911,10 @@ Error opening input file dummy.
     #[test]
     fn paused_preview_never_pauses_the_recording() {
         let Some(dir) = test_dir("preview") else { return };
+        #[cfg(target_os = "macos")]
+        if crate::mac::sys::virtual_machine() {
+            return;
+        }
         #[cfg(windows)]
         if crate::media::d3d::test_device().is_none() {
             eprintln!("SKIPPED: no Direct3D video device (gdigrab records, at its own preview rate)");

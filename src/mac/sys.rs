@@ -24,6 +24,17 @@ pub fn sysctl_string(name: &CStr) -> Option<String> {
     CStr::from_bytes_until_nul(&buf).ok().map(|s| s.to_string_lossy().trim().to_string())
 }
 
+/// Tests: this Mac is a virtual machine (GitHub's). It has no video decoder or encoder, a third of a Mac's speed and
+/// colours of its own, so what measures those skips there.
+#[cfg(test)]
+pub fn virtual_machine() -> bool {
+    let vm = sysctl_string(c"hw.model").is_some_and(|m| m.starts_with("VirtualMac"));
+    if vm {
+        println!("skipped: a virtual machine");
+    }
+    vm
+}
+
 /// Below-normal priority for a running child, and back. Darwin's background state (what `taskpolicy -b`
 /// sets), not `nice`: a user process may not lower a nice value again, and the scheduler ignores it anyway
 /// (see `media::bg::command`).

@@ -147,6 +147,10 @@ fn run_for(ctx: &egui::Context, app: &mut PlayerApp, ms: u64, mut each: impl FnM
 /// never stepping forwards - and toggled off, forwards again.
 #[test]
 fn reverse_runs_the_clock_and_the_picture_backwards() {
+    #[cfg(target_os = "macos")]
+    if crate::mac::sys::virtual_machine() {
+        return;
+    }
     let Some((ctx, mut app)) = player(3.0) else { return };
     until_picture(&ctx, &mut app);
     app.toggle_reverse();

@@ -2977,6 +2977,10 @@ mod tests {
 
     #[test]
     fn player_seek_play_pause_release() {
+        #[cfg(target_os = "macos")]
+        if crate::mac::sys::virtual_machine() {
+            return;
+        }
         use cpal::traits::HostTrait;
         if cpal::default_host().default_output_device().is_none() {
             println!("playback test: no audio device, running silently");
@@ -4397,6 +4401,10 @@ mod tests {
     /// one decode in flight, not for the window.
     #[test]
     fn idle_read_ahead_is_cancelled_by_a_command() {
+        #[cfg(target_os = "macos")]
+        if crate::mac::sys::virtual_machine() {
+            return;
+        }
         let decodes = Arc::new(AtomicU64::new(0));
         let mut pool = DecoderPool::new(Backend::Ffmpeg);
         pool.insert_video("C:\\v.mp4", Box::new(Timed(decodes.clone(), 40)));
@@ -4505,7 +4513,7 @@ mod tests {
         assert!(!p.is_playing() && p.time() == 0.0, "buffering does not move the clock");
         assert_eq!(p.video_report(1.0), (true, 1.0));
         // a bigger window than the cache looks ahead is capped by it, never unreachable
-        assert!(p.video_report(60.0).0 || p.video_report(60.0).1 > 0.5);
+        wait_until("the most it looks ahead", || p.video_report(60.0).0 || p.video_report(60.0).1 > 0.5);
         // an edit in flight: not ready until the render thread has drained it and looked again
         let project = lock(&p.shared.project).clone();
         let sent0 = p.shared.sent.load(Ordering::Acquire);
