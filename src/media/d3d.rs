@@ -316,6 +316,16 @@ pub fn ycbcr_to_rgb(y: u8, cb: u8, cr: u8, bt709: bool) -> [u8; 3] {
     [r, g, b].map(|v| (v * 255.0).round().clamp(0.0, 255.0) as u8)
 }
 
+/// Tests: the decode device, when it can hold a decoder's NV12 textures. A machine without a graphics driver has a
+/// (software) Direct3D device too, but no video on it.
+#[cfg(test)]
+pub fn test_device() -> Option<ID3D11Device> {
+    let device = super::mf::d3d_device()?;
+    device.cast::<ID3D11VideoDevice>().ok()?;
+    let bits = unsafe { device.CheckFormatSupport(DXGI_FORMAT_NV12) }.ok()?;
+    (bits & D3D11_FORMAT_SUPPORT_DECODER_OUTPUT.0 as u32 != 0).then_some(device)
+}
+
 /// Tests: a `w` x `h` NV12 texture (the decoder's format), Y'CbCr `top` over its top half and
 /// `bottom` under it - a flipped copy shows.
 #[cfg(test)]
@@ -365,7 +375,7 @@ mod tests {
     /// from the GPU, match the CPU reference within 3 levels.
     #[test]
     fn video_processor_converts_nv12_like_the_reference() {
-        let Some(device) = super::super::mf::d3d_device() else {
+        let Some(device) = test_device() else {
             eprintln!("SKIPPED: no D3D11 video device");
             return;
         };

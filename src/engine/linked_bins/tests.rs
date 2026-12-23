@@ -134,6 +134,7 @@ fn the_folder_watch_picks_up_an_added_file() {
     let cache = Cache::new(EXTS, |_| None);
     assert_eq!(ready(cache.listing_now(&t.0)).files.len(), 1);
     assert!(!cache.poll(), "nothing changed yet");
+    std::thread::sleep(Duration::from_millis(50)); // Windows stamps folders by a clock that ticks every 16 ms
     t.file("two.mp4");
     // the watcher thread (started by the listing) re-reads it within a couple of passes
     let t0 = Instant::now();

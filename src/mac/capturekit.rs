@@ -277,7 +277,9 @@ pub fn window_filter(c: &SCShareableContent, id: u32) -> Option<(Retained<SCCont
             let at = [r.origin.x as i32, r.origin.y as i32, r.size.width as i32, r.size.height as i32];
             crate::mac::screen::display_under(at).map_or(1.0, |(d, _)| display_scale(d))
         };
-        Some((f, (r.size.width, r.size.height), scale.max(1.0)))
+        // (a window that has only just opened is listed without a size)
+        let size = (r.size.width, r.size.height);
+        (size.0 >= 1.0 && size.1 >= 1.0).then_some((f, size, scale.max(1.0)))
     }
 }
 

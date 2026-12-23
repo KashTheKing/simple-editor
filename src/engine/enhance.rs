@@ -609,12 +609,17 @@ mod tests {
     #[test]
     fn children_run_normal_and_drop_below_normal_only_while_playing() {
         use std::os::windows::io::AsRawHandle;
-        use windows::Win32::System::Threading::{GetPriorityClass, BELOW_NORMAL_PRIORITY_CLASS, NORMAL_PRIORITY_CLASS};
+        use windows::Win32::System::Threading::{
+            GetCurrentProcess, GetPriorityClass, BELOW_NORMAL_PRIORITY_CLASS, IDLE_PRIORITY_CLASS, NORMAL_PRIORITY_CLASS,
+        };
         let class = |c: &std::process::Child| unsafe {
             GetPriorityClass(windows::Win32::Foundation::HANDLE(c.as_raw_handle()))
         };
         let mut c = child(Path::new("ping.exe")).args(["-n", "30", "127.0.0.1"]).stdout(Stdio::null()).spawn().unwrap();
-        assert_eq!(class(&c), NORMAL_PRIORITY_CLASS.0, "starts at normal, not below");
+        // (Windows starts the child of a low-priority process low: a CI runner's jobs are)
+        let own = unsafe { GetPriorityClass(GetCurrentProcess()) };
+        let start = if own == BELOW_NORMAL_PRIORITY_CLASS.0 || own == IDLE_PRIORITY_CLASS.0 { own } else { NORMAL_PRIORITY_CLASS.0 };
+        assert_eq!(class(&c), start, "starts at normal, not below");
         let mut pri = Pri::default();
         pri.sync_to(&c, false);
         assert_eq!(class(&c), NORMAL_PRIORITY_CLASS.0);

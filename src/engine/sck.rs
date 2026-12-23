@@ -278,9 +278,17 @@ fn open(job: &Job, fps: u32) -> Result<Opened, String> {
     let mut retina = 1.0; // pixels per point of the source
     let size = match &job.target {
         Target::Window(id) => {
-            let c = kit::content()?;
-            let (filter, (w, h), scale) =
-                kit::window_filter(&c, *id as u32).ok_or("This window can't be captured (it may have closed).")?;
+            // a window that has only just opened is not listed yet, or without a size: a second look finds it
+            // (recorded at once, it was a video of 2 x 2 pixels)
+            let end = Instant::now() + Duration::from_secs(2);
+            let (filter, (w, h), scale) = loop {
+                let c = kit::content()?;
+                match kit::window_filter(&c, *id as u32) {
+                    Some(f) => break f,
+                    None if Instant::now() > end => return Err("This window can't be captured (it may have closed).".into()),
+                    None => std::thread::sleep(Duration::from_millis(100)),
+                }
+            };
             retina = scale;
             let size = output(w * scale, h * scale);
             // recording: the picture 1:1 from the window's corner, so a resized window keeps its scale; a smaller

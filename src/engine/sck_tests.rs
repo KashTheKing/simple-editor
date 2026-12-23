@@ -378,6 +378,7 @@ fn a_window_is_recorded_through_its_resizes() {
         let Some(mut win) = Helper::start("se-helper-resize") else { return println!("skipped: no window server") };
         let a = AppCapture::record(Target::Window(win.window), None, Some(percent), None, false, 30, FrameSlot::new(false)).unwrap();
         let w = a.size.0 as usize;
+        assert!(w >= 160, "{:?}", a.size);
         // pixels per point of the output
         let k = |v: f64| (v * w as f64 / 320.0) as usize;
         assert_eq!(a.size.1 as usize, k(200.0));
@@ -442,6 +443,9 @@ fn a_listed_window_has_a_thumbnail() {
     }
     let [(id, f)] = &got[..] else { panic!("{} pictures", got.len()) };
     assert_eq!((*id, f.size), (win.window, [112, 70]));
+    if crate::mac::sys::virtual_machine() {
+        return; // its display has colours of its own
+    }
     let red = &f.rgba[(35 * 112 + 80) * 4..][..3];
     assert!(red.iter().zip([200, 40, 40]).all(|(a, b)| (*a as i32 - b).abs() < 5), "{red:?}");
 }
