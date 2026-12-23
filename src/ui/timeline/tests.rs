@@ -1730,6 +1730,7 @@ fn test_clip_menu<'a>(labels: &'a [Label], buses: &'a [crate::model::Bus], share
         container: false,
         audio: false,
         native_size: true,
+        under_playhead: true,
         sequence: false,
         library_selected: None,
         graph_open: None,

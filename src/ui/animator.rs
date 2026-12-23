@@ -358,15 +358,15 @@ fn edits(props: &[String]) -> Vec<(&'static str, Color32)> {
 fn edit_chips(p: &egui::Painter, r: Rect, mut x: f32, props: &[String]) {
     let font = FontId::proportional(10.0);
     for (name, col) in edits(props) {
-        let g = p.layout_no_wrap(name.to_string(), font.clone(), Color32::WHITE);
+        let g = p.layout_no_wrap(name.to_string(), font.clone(), look::lit());
         let w = g.size().x + 15.0;
         if x + w > r.right() - 8.0 {
             break;
         }
         let chip = Rect::from_min_size(pos2(x, r.center().y - 7.0), vec2(w, 14.0));
-        p.rect_filled(chip, 7.0, Color32::from_black_alpha(130));
+        p.rect_filled(chip, 7.0, if crate::theme::aero() { Color32::from_white_alpha(170) } else { Color32::from_black_alpha(130) });
         p.circle_filled(pos2(chip.left() + 6.0, chip.center().y), 3.0, col);
-        p.galley(pos2(chip.left() + 11.0, chip.center().y - g.size().y / 2.0), g, Color32::WHITE);
+        p.galley(pos2(chip.left() + 11.0, chip.center().y - g.size().y / 2.0), g, look::lit());
         x += w + 3.0;
     }
 }
@@ -462,7 +462,7 @@ pub(crate) mod look {
     use crate::theme::aero;
     use eframe::egui::Color32;
     /// The Animator's own dark set, and its counterpart on Aero's bright glass.
-    fn pick(dark: Color32, bright: [u8; 3]) -> Color32 {
+    pub fn pick(dark: Color32, bright: [u8; 3]) -> Color32 {
         if aero() {
             Color32::from_rgb(bright[0], bright[1], bright[2])
         } else {
@@ -483,6 +483,15 @@ pub(crate) mod look {
     }
     pub fn text() -> Color32 {
         pick(Color32::from_gray(232), [18, 38, 66])
+    }
+    /// Text and lines on a tint of a colour (a chip that is on, a block): white on the dark set, ink on Aero's.
+    pub fn lit() -> Color32 {
+        pick(Color32::WHITE, [18, 38, 66])
+    }
+    /// A thin line or wash in `lit`, at alpha `a`.
+    pub fn faint(a: u8) -> Color32 {
+        let c = lit();
+        Color32::from_rgba_unmultiplied(c.r(), c.g(), c.b(), a)
     }
     pub fn muted() -> Color32 {
         pick(Color32::from_gray(140), [74, 96, 124])
@@ -569,11 +578,20 @@ pub(crate) fn elided(ui: &Ui, text: &str, font: FontId, color: Color32, max_w: f
     ui.fonts_mut(|f| f.layout_job(job))
 }
 
+/// What a chip that is on is filled with: the accent as a tint, in Aero the gel of every picked button.
+fn on_fill(accent: Color32) -> Color32 {
+    if crate::theme::aero() {
+        crate::theme::AERO_SELECT
+    } else {
+        accent.gamma_multiply(0.28)
+    }
+}
+
 /// A pill: a chip that is on (accent tint + accent edge) or off (card + line).
 fn chip(ui: &mut Ui, on: bool, text: &str) -> egui::Response {
     let accent = ui.visuals().selection.stroke.color;
-    let b = egui::Button::new(egui::RichText::new(text).size(11.5).color(if on { Color32::WHITE } else { look::text() }))
-        .fill(if on { accent.gamma_multiply(0.28) } else { look::card() })
+    let b = egui::Button::new(egui::RichText::new(text).size(11.5).color(if on { look::lit() } else { look::text() }))
+        .fill(if on { on_fill(accent) } else { look::card() })
         .stroke(Stroke::new(1.0, if on { accent } else { look::line() }))
         .corner_radius(6.0);
     ui.add(b)
@@ -637,7 +655,7 @@ fn ease_chip(ui: &mut Ui, on: bool, name: &str, e: Ease) -> egui::Response {
     p.rect(
         r,
         6.0,
-        if on { accent.gamma_multiply(0.28) } else { look::card() },
+        if on { on_fill(accent) } else { look::card() },
         Stroke::new(
             1.0,
             if on {
@@ -654,21 +672,21 @@ fn ease_chip(ui: &mut Ui, on: bool, name: &str, e: Ease) -> egui::Response {
         p,
         Rect::from_min_size(r.min + vec2(7.0, 5.0), vec2(13.0, 12.0)),
         e,
-        if on { Color32::WHITE } else { look::text() },
+        if on { look::lit() } else { look::text() },
     );
     p.text(
         pos2(r.left() + 26.0, r.center().y),
         Align2::LEFT_CENTER,
         name,
         font,
-        if on { Color32::WHITE } else { look::text() },
+        if on { look::lit() } else { look::text() },
     );
     resp
 }
 
 /// "IN" / "CAMERA" … in its colour.
 fn kind_pill(ui: &mut Ui, kind: &str, col: Color32) {
-    let t = egui::RichText::new(kind.to_uppercase()).size(10.0).strong().color(col.lerp_to_gamma(Color32::WHITE, 0.35));
+    let t = egui::RichText::new(kind.to_uppercase()).size(10.0).strong().color(col.lerp_to_gamma(look::lit(), if crate::theme::aero() { 0.75 } else { 0.35 }));
     egui::Frame::new()
         .fill(col.gamma_multiply(0.22))
         .corner_radius(4.0)
@@ -690,12 +708,12 @@ fn side_pad(ui: &mut Ui, cur: Option<Dir>, only_lr: bool) -> Option<Dir> {
             }
             let on = cur == Some(d);
             let b = egui::Button::new(egui::RichText::new(a).size(13.0).color(if on {
-                Color32::WHITE
+                look::lit()
             } else {
                 look::text()
             }))
             .min_size(vec2(28.0, 24.0))
-            .fill(if on { accent.gamma_multiply(0.3) } else { look::card() })
+            .fill(if on { on_fill(accent) } else { look::card() })
             .stroke(Stroke::new(1.0, if on { accent } else { look::line() }))
             .corner_radius(5.0);
             if ui.add(b).on_hover_text(d.name()).clicked() {
@@ -792,7 +810,7 @@ fn ease_editor(ui: &mut Ui, id: egui::Id, e: Ease) -> (Option<Ease>, bool) {
     if resp.hovered() || ui.rect_contains_pointer(r) {
         let ph = ((ui.input(|i| i.time) % 1.6) / 1.2).min(1.0);
         let v = e.apply(ph) as f32;
-        p.circle_filled(at(ph as f32, v), 4.0, Color32::WHITE);
+        p.circle_filled(at(ph as f32, v), 4.0, look::lit());
         p.rect_filled(Rect::from_center_size(pos2(bar.center().x, at(0.0, v).y), vec2(8.0, 6.0)), 2.0, accent);
         ui.ctx().request_repaint();
     }
@@ -1478,7 +1496,7 @@ fn proc_wave(p: &egui::Painter, c: &Clip, i: usize, r: Rect, col: Color32) {
                 pos2(r.left() + r.width() * f as f32, mid - (v as f32).clamp(-1.0, 1.0) * half)
             })
             .collect();
-        p.add(egui::Shape::line(pts, Stroke::new(1.2, col.lerp_to_gamma(Color32::WHITE, 0.6).gamma_multiply(0.7))));
+        p.add(egui::Shape::line(pts, Stroke::new(1.2, col.lerp_to_gamma(look::lit(), 0.6).gamma_multiply(0.7))));
     }
 }
 
@@ -1681,7 +1699,7 @@ fn lanes_view(
                     r,
                     6.0,
                     look::card().lerp_to_gamma(col, if sel { 0.45 } else { 0.24 }),
-                    Stroke::new(1.0, if sel { Color32::WHITE } else { col.gamma_multiply(0.75) }),
+                    Stroke::new(1.0, if sel { look::lit() } else { col.gamma_multiply(0.75) }),
                     egui::StrokeKind::Inside,
                 );
                 let name = sp.name();
@@ -1690,7 +1708,7 @@ fn lanes_view(
                     Align2::LEFT_CENTER,
                     &name,
                     FontId::proportional(11.0),
-                    Color32::WHITE,
+                    look::lit(),
                 );
                 let hit = r.intersect(body);
                 span_rects.push((hit, sp.id));
@@ -1887,7 +1905,7 @@ fn lanes_view(
             let tag_g = elided(ui, &tag, FontId::proportional(10.0), look::dim(), 34.0);
             let name_w = head.width() - 22.0 - tag_g.size().x - 14.0;
             let name_g =
-                elided(ui, &c.name, FontId::proportional(12.0), if on { Color32::WHITE } else { look::text() }, name_w);
+                elided(ui, &c.name, FontId::proportional(12.0), if on { look::lit() } else { look::text() }, name_w);
             p.galley(pos2(head.left() + 22.0, hy - name_g.size().y / 2.0), name_g, look::text());
             p.galley(pos2(head.right() - 8.0 - tag_g.size().x, hy - tag_g.size().y / 2.0), tag_g, look::dim());
             // the other rows' names: the lane they are (the first row carries the clip's name)
@@ -2004,10 +2022,10 @@ fn lanes_view(
                 pos2(x(c.start).max(body_x0), row.top() + 4.0),
                 pos2(x(c.end()), row.bottom() - 4.0),
             );
-            p.rect_filled(span, 4.0, Color32::from_white_alpha(6));
+            p.rect_filled(span, 4.0, look::faint(6));
             let mut edge = vec![span.left_top(), span.right_top(), span.right_bottom(), span.left_bottom()];
             edge.push(edge[0]);
-            p.extend(egui::Shape::dashed_line(&edge, Stroke::new(1.0, Color32::from_white_alpha(18)), 4.0, 3.0));
+            p.extend(egui::Shape::dashed_line(&edge, Stroke::new(1.0, look::faint(if crate::theme::aero() { 60 } else { 18 })), 4.0, 3.0));
             // its timeline transitions: a bar over the window each plays in (a cut's straddles the cut, the
             // neighbour's lane has the same bar). Click picks it (the Inspector shows its controls), an end
             // drags its length, right-click changes its kind
@@ -2025,20 +2043,20 @@ fn lanes_view(
                     r,
                     6.0,
                     look::card().lerp_to_gamma(col, if sel { 0.45 } else { 0.24 }),
-                    Stroke::new(1.0, if sel { Color32::WHITE } else { col.gamma_multiply(0.75) }),
+                    Stroke::new(1.0, if sel { look::lit() } else { col.gamma_multiply(0.75) }),
                     egui::StrokeKind::Inside,
                 );
                 // the cut itself
                 if tr.edge == TransitionEdge::Cut {
                     let cx = x((wa + wb) / 2.0);
-                    p.line_segment([pos2(cx, r.top() + 2.0), pos2(cx, r.bottom() - 2.0)], Stroke::new(1.0, Color32::from_white_alpha(90)));
+                    p.line_segment([pos2(cx, r.top() + 2.0), pos2(cx, r.bottom() - 2.0)], Stroke::new(1.0, look::faint(90)));
                 }
                 p.with_clip_rect(r.shrink(1.0)).text(
                     pos2(r.left() + 8.0, r.center().y),
                     Align2::LEFT_CENTER,
                     tr.name(),
                     FontId::proportional(11.0),
-                    Color32::WHITE,
+                    look::lit(),
                 );
                 let hit = r.intersect(body);
                 rects_tr.push(hit);
@@ -2122,7 +2140,7 @@ fn lanes_view(
                     r,
                     6.0,
                     look::card().lerp_to_gamma(col, if sel { 0.45 } else { 0.24 }),
-                    Stroke::new(1.0, if sel { Color32::WHITE } else { col.gamma_multiply(0.75) }),
+                    Stroke::new(1.0, if sel { look::lit() } else { col.gamma_multiply(0.75) }),
                     egui::StrokeKind::Inside,
                 );
                 let open = st.open.contains(&(id, i));
@@ -2151,20 +2169,20 @@ fn lanes_view(
                                 pos2(g.left() + g.width() * k as f32 / 16.0, g.bottom() - fy * g.height())
                             })
                             .collect();
-                        inner.add(egui::Shape::line(pts, Stroke::new(1.3, Color32::WHITE.gamma_multiply(0.8))));
+                        inner.add(egui::Shape::line(pts, Stroke::new(1.3, look::lit().gamma_multiply(0.8))));
                         tx0 += 26.0;
                     }
                 }
                 // a looped block: "×3" after its name and a tick where each cycle starts
                 let cycles = b.ctl.as_ref().map_or(1, |c| c.cycles());
                 let name = if cycles > 1 { format!("{} ×{cycles}", b.name) } else { b.name.clone() };
-                let named = inner.text(pos2(tx0, r.center().y), Align2::LEFT_CENTER, name, FontId::proportional(11.0), Color32::WHITE);
+                let named = inner.text(pos2(tx0, r.center().y), Align2::LEFT_CENTER, name, FontId::proportional(11.0), look::lit());
                 edit_chips(&inner, r, named.right() + 8.0, &b.props);
                 for j in (1..cycles).filter(|_| r.width() / cycles as f32 > 4.0) {
                     let cx = r.left() + r.width() * j as f32 / cycles as f32;
                     inner.line_segment(
                         [pos2(cx, r.top() + 2.0), pos2(cx, r.bottom() - 2.0)],
-                        Stroke::new(1.0, Color32::WHITE.gamma_multiply(0.4)),
+                        Stroke::new(1.0, look::lit().gamma_multiply(0.4)),
                     );
                 }
                 if edited && r.width() > 30.0 {
@@ -2177,7 +2195,7 @@ fn lanes_view(
                         .interact(r.intersect(body), ui.id().with(("ablk-cut", id, i)), Sense::click())
                         .on_hover_cursor(CursorIcon::Crosshair);
                     if let Some(hp) = resp.hover_pos() {
-                        ui.painter().line_segment([pos2(hp.x, r.top()), pos2(hp.x, r.bottom())], Stroke::new(1.5, Color32::WHITE));
+                        ui.painter().line_segment([pos2(hp.x, r.top()), pos2(hp.x, r.bottom())], Stroke::new(1.5, look::lit()));
                     }
                     if let Some(pp) = resp.interact_pointer_pos().filter(|_| resp.clicked()) {
                         let t = t0 + ((pp.x - body_x0) / bw) as f64 * (t1 - t0) - c.start;
@@ -4110,7 +4128,7 @@ fn flow_row(
                     Align2::LEFT_CENTER,
                     &b.name,
                     FontId::proportional(9.5),
-                    Color32::WHITE,
+                    look::lit(),
                 );
             }
         }
@@ -5973,6 +5991,30 @@ mod tests {
         assert!(wiggles(&BlockCtl::new(f("Pan Swing"))));
         assert!(!wiggles(&BlockCtl::new(f("Shake"))), "a procedural shake has no keys to wiggle");
         assert!(!wiggles(&BlockCtl::new(f("Slide In Left"))) && !wiggles(&BlockCtl::new(f("Fade Out"))));
+    }
+
+    /// Words on a chip that is on and on a block of any kind, picked or not, can be read in every look.
+    #[test]
+    fn words_on_a_tint_can_be_read() {
+        let kinds = ["In", "Out", "Physics", "Collide", "Emphasis", "Camera", "Text", "Sound", "Speed", "Path", "Transition", "Custom"];
+        for look in ["cozy", "aero"] {
+            let ctx = egui::Context::default();
+            crate::theme::apply_visuals(&ctx, "dark", &Default::default(), look);
+            let reads = |what: &str, fill: Color32| {
+                let (a, b) = (look::lit(), fill);
+                let c = crate::theme::contrast([a.r(), a.g(), a.b()], [b.r(), b.g(), b.b()]);
+                assert!(c >= 4.5, "{look} {what}: {c}");
+            };
+            let over = |c: Color32, k: f32| look::card().lerp_to_gamma(c, k);
+            for kind in kinds {
+                for k in [0.24, 0.45] {
+                    reads(kind, over(kind_color(kind), k));
+                }
+            }
+            let on = on_fill(ctx.style().visuals.selection.stroke.color);
+            reads("chip", look::card().blend(on));
+        }
+        crate::theme::apply_visuals(&egui::Context::default(), "dark", &Default::default(), "cozy");
     }
 
     #[test]

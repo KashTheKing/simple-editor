@@ -212,6 +212,8 @@ pub(super) struct ClipMenu<'a> {
     pub audio: bool,
     /// Video / image / sequence: something with a frame size.
     pub native_size: bool,
+    /// The playhead is on the clip (or another selected one): where a marker on it would go.
+    pub under_playhead: bool,
     pub sequence: bool,
     /// The one Library-selected asset, if exactly one: what "Replace with Library Selection" swaps in.
     pub library_selected: Option<Id>,
@@ -321,7 +323,8 @@ pub(super) fn clip_menu(
             });
         }
         menu::sub(ui, None, "Add", |ui| {
-            acts(ui, &[Some(AddClipMarker), Some(AddTransition), Some(AddTransitionEnd)]);
+            menu::action_item_if(ui, AddClipMarker, m.under_playhead, "Move the playhead over the clip first");
+            acts(ui, &[Some(AddTransition), Some(AddTransitionEnd)]);
             // a mask means nothing on audio
             if !m.audio {
                 acts(ui, &[Some(AddMask)]);

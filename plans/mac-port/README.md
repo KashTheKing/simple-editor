@@ -1,6 +1,8 @@
 # macOS port
 
-Simple Editor on macOS with the same features as on Windows, from one source tree. Built on `develop` (1.4.0).
+Simple Editor on macOS with the same features as on Windows, from one source tree. Built on `develop` (1.4.0)
+with PR #178 (`claude/bold-meitner-jm7yz7`: the Aero look, the Navigator, the four-page bar and the rest of its 22 commits)
+merged in, so this is the newest version of the app on both systems.
 
 **Status 2026-12-23: built, on `feat/mac-port`, not released.** The native areas, Stage 3 and the fixes of two reviews are
 merged and pass here (one M1 Pro, macOS 27). Left before a release:

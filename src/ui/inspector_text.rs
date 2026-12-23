@@ -278,13 +278,22 @@ pub(super) fn section(
     };
     prop_field(ui, "Font", |ui| {
         let shown = if mixed!(font) { MIXED.to_string() } else { style.font.clone() };
-        egui::ComboBox::from_id_salt("font").selected_text(shown).width(PROP_VAL_W + 64.0).show_ui(ui, |ui| {
-            if !fonts.iter().any(|f| *f == style.font) {
-                let _ = ui.selectable_label(true, style.font.as_str());
-            }
-            for f in fonts {
-                g.note(&ui.selectable_value(&mut style.font, f.clone(), f));
-            }
+        // (Import stays on the row: the font's box gives up the room for it in a narrow pane)
+        let font = egui::TextStyle::Button.resolve(ui.style());
+        let import = ui.painter().layout_no_wrap("Import font…".into(), font, egui::Color32::PLACEHOLDER).size().x + 2.0 * ui.spacing().button_padding.x + 4.0;
+        let room = ui.clip_rect().right() - ui.cursor().left() - import - ui.spacing().item_spacing.x;
+        let w = (PROP_VAL_W + 64.0).min(room).max(72.0);
+        let h = ui.spacing().interact_size.y;
+        ui.allocate_ui_with_layout(egui::vec2(w, h), egui::Layout::left_to_right(egui::Align::Center), |ui| {
+            // (its box is as wide as the name asks, up to this ui: `width` alone is only the least)
+            egui::ComboBox::from_id_salt("font").selected_text(shown).truncate().width(w).show_ui(ui, |ui| {
+                if !fonts.iter().any(|f| *f == style.font) {
+                    let _ = ui.selectable_label(true, style.font.as_str());
+                }
+                for f in fonts {
+                    g.note(&ui.selectable_value(&mut style.font, f.clone(), f));
+                }
+            });
         });
         if ui.small_button("Import font…").clicked() {
             if let Some(p) = rfd::FileDialog::new().add_filter("Fonts", &["ttf", "otf"]).pick_file() {
@@ -292,14 +301,25 @@ pub(super) fn section(
             }
         }
     });
+    let mut styled = false;
+    let bold_italic = |ui: &mut egui::Ui, style: &mut crate::model::TextStyle, g: &mut Gesture| {
+        g.note(&ui.add(egui::Checkbox::new(&mut style.bold, "Bold").indeterminate(mixed!(bold))));
+        g.note(&ui.add(egui::Checkbox::new(&mut style.italic, "Italic").indeterminate(mixed!(italic))));
+    };
     prop_field(ui, "Size", |ui| {
         let r = anim_value(ui, &mut style.size, lt, palette, &mut g, "Text Size", mixed!(size), |v| {
             DragValue::new(v).range(1.0..=1000.0)
         });
         mark(ui, "text_size", &r);
-        g.note(&ui.add(egui::Checkbox::new(&mut style.bold, "Bold").indeterminate(mixed!(bold))));
-        g.note(&ui.add(egui::Checkbox::new(&mut style.italic, "Italic").indeterminate(mixed!(italic))));
+        styled = ui.clip_rect().right() - ui.cursor().left() >= 124.0;
+        if styled {
+            bold_italic(ui, style, &mut g);
+        }
     });
+    if !styled {
+        // (no room for both after the size)
+        prop_field(ui, "Style", |ui| bold_italic(ui, style, &mut g));
+    }
     expr_edit_row(ui, &mut style.size, &mut g);
     prop_field(ui, "Fill", |ui| {
         g.note(&ui.color_edit_button_srgba_unmultiplied(&mut style.color));
@@ -445,7 +465,7 @@ pub(super) fn section(
     // in model.rs): font/size/bold/italic/colour/letter-spacing. Outline/shadow stay clip-wide.
     ui.separator();
     let span_draft_id = egui::Id::new(("inspector_text_span_draft", id)); // per clip, like text_sel
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
         match text_sel {
             Some((a, b)) if b > a => {
                 ui.label(format!("{} character{} selected", b - a, if b - a == 1 { "" } else { "s" }));
@@ -466,7 +486,7 @@ pub(super) fn section(
         // the undo for a styled word: drop the per-char overrides back to the clip style
         let overlaps = |a: usize, b: usize| style.spans.iter().any(|sp| sp.start < b && sp.end > a);
         let can_clear = matches!(text_sel, Some((a, b)) if b > a && overlaps(a, b));
-        let r = ui.add_enabled(can_clear, egui::Button::new("Clear Style on Selection"));
+        let r = ui.add_enabled(can_clear, egui::Button::new("Clear Style")).on_hover_text("Back to the clip's style for the selected characters");
         mark(ui, "clear_span", &r);
         if r.clicked() {
             if let Some((a, b)) = text_sel {

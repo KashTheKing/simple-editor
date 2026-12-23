@@ -481,8 +481,12 @@ fn row(ui: &mut egui::Ui, r: &RowView) -> Option<PageAction> {
     let gap = 6.0;
     let mut x = rect.right() - 6.0;
     let mut slots = [Rect::NOTHING; 3];
-    for (k, (_, bw)) in BUTTONS.iter().enumerate().rev() {
-        slots[k] = Rect::from_min_size(Pos2::new(x - bw, rect.center().y - 12.0), vec2(*bw, 24.0));
+    let font = egui::TextStyle::Button.resolve(ui.style());
+    let (pad, h) = (ui.spacing().button_padding.x, ui.spacing().interact_size.y.max(24.0));
+    for (k, (name, bw)) in BUTTONS.iter().enumerate().rev() {
+        // (wider where the look's text and padding ask for it)
+        let bw = bw.max(ui.painter().layout_no_wrap((*name).into(), font.clone(), Color32::PLACEHOLDER).size().x + 2.0 * pad + 2.0);
+        slots[k] = Rect::from_min_size(Pos2::new(x - bw, rect.center().y - h / 2.0), vec2(bw, h));
         x -= bw + gap;
     }
     // title and folder: what is left, truncated

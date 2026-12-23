@@ -112,7 +112,8 @@ pub fn caption_icon(rect: Rect) -> Rect {
 pub fn toggle_fill(ui: &Ui, pal: &Palette, rect: Rect, r: &Response, on: bool) -> Color32 {
     if crate::theme::aero() {
         // ws:simplicity: a glossy gel, outlined, on hover or while on; quiet otherwise
-        let inner = rect.shrink2(vec2(3.0, 4.0));
+        // (with the names under the icons it takes them in too)
+        let inner = rect.shrink2(vec2(3.0, if crate::ui::always_show() { 1.0 } else { 4.0 }));
         if on {
             crate::theme::gloss(ui.painter(), inner, 6.0, pal.accent, r.is_pointer_button_down_on());
             crate::ui::tools::focus_ring(ui.painter(), inner, 6.0, r, pal.accent, true);

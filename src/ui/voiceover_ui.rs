@@ -11,7 +11,6 @@ use crate::model::{Id, Project};
 use crate::settings::Settings;
 use crate::theme::Palette;
 use crate::ui::capture_ui::{self, CaptureUi};
-use crate::ui::combo;
 use eframe::egui;
 use std::path::Path;
 
@@ -104,6 +103,7 @@ pub fn show(
     }
     ui.data_mut(|d| d.insert_temp(was_id, recording));
     let can = !settings.voice_device.is_empty();
+    let mut open_options = false;
     ui.add_space(8.0);
     ui.vertical_centered(|ui| {
         let (rect, resp) = ui.allocate_exact_size(egui::vec2(56.0, 56.0), egui::Sense::click());
@@ -127,12 +127,19 @@ pub fn show(
         let tip = match (recording, can) {
             (true, _) => "Stop recording",
             (false, true) => "Record a voiceover from the playhead",
-            (false, false) => "Pick an input under Options first",
+            (false, false) => "Pick an input below first",
         };
         if resp.on_hover_text(tip).clicked() {
+            if !recording && !can {
+                // the only input there is needs no picking; of several, the list is where to go
+                match devices {
+                    [(only, _)] => settings.voice_device = only.clone(),
+                    _ => open_options = true,
+                }
+            }
             if recording {
                 r.stop = true;
-            } else if can {
+            } else if !settings.voice_device.is_empty() {
                 r.start = Some(capture_ui::voice_options(settings));
                 settings.save();
                 ui.data_mut(|d| d.remove::<f64>(card_id));
@@ -141,6 +148,8 @@ pub fn show(
         ui.add_space(4.0);
         if recording {
             ui.colored_label(ui.visuals().error_fg_color, format!("Recording  {}", capture_ui::clock(st.elapsed)));
+        } else if !can {
+            ui.colored_label(ui.visuals().warn_fg_color, "Pick an input below");
         } else {
             ui.weak(format!("Starts at {}", crate::ui::duration_text(playhead)));
         }
@@ -150,11 +159,14 @@ pub fn show(
     if let Some(at) = ui.data(|d| d.get_temp::<f64>(card_id)).filter(|_| !recording && st.last_take.is_some()) {
         let left = 4.0 - (now - at);
         if left > 0.0 {
-            let n = takes.len().max(1);
-            let len = takes.last().map(|t| crate::ui::duration_text(t.duration)).unwrap_or_default();
+            // (`takes` goes by place on the timeline: the newest is found by its file, which arrives a moment later)
+            let file = st.last_take.as_ref().and_then(|(_, p)| p.file_name()).map(|n| n.to_string_lossy().into_owned());
+            let new = takes.iter().enumerate().find(|(_, t)| Some(&t.file) == file.as_ref());
+            let title = new.map_or("New take".to_string(), |(i, _)| format!("Take {}", i + 1));
+            let len = crate::ui::duration_text(new.map_or(st.elapsed, |(_, t)| t.duration));
             egui::Frame::group(ui.style()).show(ui, |ui| {
                 ui.horizontal(|ui| {
-                    ui.label(egui::RichText::new(format!("Take {n} · {len}")).strong());
+                    ui.label(egui::RichText::new(format!("{title} · {len}")).strong());
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         if ui.add_enabled(can, egui::Button::new("Again")).on_hover_text("Record this take over").clicked() {
                             r.retake = true;
@@ -173,7 +185,7 @@ pub fn show(
         }
     }
     ui.add_enabled_ui(!recording, |ui| {
-        egui::CollapsingHeader::new("Options").id_salt("vo_opts_fold").default_open(!can).show(ui, |ui| {
+        egui::CollapsingHeader::new("Options").id_salt("vo_opts_fold").default_open(!can).open(open_options.then_some(true)).show(ui, |ui| {
             egui::Grid::new("vo_opts").num_columns(2).spacing([12.0, 6.0]).show(ui, |ui| {
                 ui.label("Input");
                 let opts: Vec<(&str, &str)> = devices.iter().map(|(n, _)| (n.as_str(), n.as_str())).collect();
@@ -181,13 +193,16 @@ pub fn show(
                 let w = ui.available_width().min(190.0);
                 ui.vertical(|ui| {
                     ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Truncate);
-                    combo(ui, "vo_dev", &mut settings.voice_device, &opts, Some(w));
+                    crate::ui::combo_hint(ui, "vo_dev", &mut settings.voice_device, &opts, Some(w), "Choose…");
                 });
                 ui.end_row();
                 ui.label("Channels");
-                ui.horizontal(|ui| {
-                    ui.selectable_value(&mut settings.voice_channels, 1, "Mono");
-                    ui.selectable_value(&mut settings.voice_channels, 2, "Stereo");
+                // (a narrow pane puts Stereo under Mono: past the edge it would widen everything below too)
+                ui.vertical(|ui| {
+                    ui.horizontal_wrapped(|ui| {
+                        ui.selectable_value(&mut settings.voice_channels, 1, "Mono");
+                        ui.selectable_value(&mut settings.voice_channels, 2, "Stereo");
+                    });
                 });
                 ui.end_row();
             });
@@ -303,5 +318,28 @@ mod tests {
                 assert!(used <= w + 0.5, "{used} of {w} pt");
             }
         }
+    }
+
+    /// The card after a take is about that take, wherever on the timeline it lies, also before its file is imported.
+    #[test]
+    fn the_card_names_the_newest_take() {
+        let take = |file: &str, at, duration| Take { clip: 1, file: file.into(), at, duration };
+        let old = vec![take("voice-1.wav", 60.0, 14.0)];
+        let both = vec![take("voice-2.wav", 5.0, 3.0), take("voice-1.wav", 60.0, 14.0)];
+        let mut st = CaptureUi { elapsed: 3.0, last_take: Some((5.0, "voice-2.wav".into())), ..Default::default() };
+        let (ctx, pal, mut s) = (egui::Context::default(), Palette::new(false, egui::Color32::BLUE), Settings::default());
+        let mut said = Vec::new();
+        for (i, (rec, takes)) in [(true, &old), (true, &old), (false, &old), (false, &both)].into_iter().enumerate() {
+            let input = egui::RawInput { time: Some(i as f64 * 0.1), ..Default::default() };
+            let out = ctx.run(input, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| drop(show(ui, &mut st, &mut s, &[], rec, 5.0, takes, &pal)));
+            });
+            said.extend(out.shapes.iter().filter_map(|c| match &c.shape {
+                egui::Shape::Text(t) if t.galley.job.text.contains(" · ") => Some(t.galley.job.text.clone()),
+                _ => None,
+            }));
+        }
+        said.dedup();
+        assert_eq!(said, ["New take · 0:03.0", "Take 1 · 0:03.0"]);
     }
 }

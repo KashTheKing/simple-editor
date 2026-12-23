@@ -414,8 +414,22 @@ pub(super) fn switch_page(app: &mut App, name: &str) -> bool {
         app.toast(format!("No page called '{name}' (try {})", app.settings.pages.join(", ")));
         return false;
     };
+    let from = app.settings.page.clone();
     let App { layout, settings, undo, redo, .. } = app;
     if swap_page(layout, settings, undo, redo, &page) {
+        // what the page left had set for itself goes back, unless the user changed it there
+        if let Some((kind, tab)) = app.page_kept.take() {
+            let mine = |t: crate::ui::gallery::GalleryTab| if from == "Audio" { t.is_audio() } else { t == crate::ui::gallery::GalleryTab::Animate };
+            if from == "Audio" && app.library.kind_filter == 2 {
+                app.library.kind_filter = kind;
+            }
+            if mine(app.gallery.tab) {
+                app.gallery.tab = tab;
+            }
+        }
+        if matches!(page.as_str(), "Audio" | "Animate") {
+            app.page_kept = Some((app.library.kind_filter, app.gallery.tab));
+        }
         app.tools.tool = layout::page_tool(&page);
         app.preview.crop_mode = false; // tools-panel: a page opens on its plain tool, never a leftover Crop
         if page == "Animate" {
@@ -729,7 +743,7 @@ pub(super) fn page_switcher(app: &mut App, ui: &mut egui::Ui, right: f32) {
             if folded {
                 menu::button(ui, MORE_PAGES, |ui| {
                     for (i, page) in pages.iter().enumerate().filter(|(i, _)| !shown.contains(i)) {
-                        let key = PAGE_ACTIONS.get(i).map(|&a| app.hotkeys.text(a)).unwrap_or_default();
+                        let key = PAGE_ACTIONS.get(idx[i]).map(|&a| app.hotkeys.text(a)).unwrap_or_default();
                         if menu::row(ui, None, page, &key).clicked() {
                             pick = Some(page.clone());
                         }

@@ -411,6 +411,11 @@ impl App {
                     .iter()
                     .filter(|_| a == AddClipMarker)
                     .find_map(|&id| self.project.clip(id).filter(|c| t >= c.start && t <= c.end()).map(|c| c.id));
+                if a == AddClipMarker && on_clip.is_none() {
+                    // (never a marker on the ruler instead: that is what M is for)
+                    self.toast("Select a clip and move the playhead over it first");
+                    return;
+                }
                 self.push_undo();
                 let name = format!("Marker at {}", crate::ui::timecode(t, self.project.fps));
                 let id = match on_clip {

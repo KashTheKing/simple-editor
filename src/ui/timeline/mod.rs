@@ -214,6 +214,19 @@ pub struct TimelineState {
     /// The view before the last Zoom to Selection and the span that one framed: pressing it again with the same
     /// span goes back (change 5).
     view_back: Option<((f32, f64), (f64, f64))>,
+    /// The keys held when the wheel last turned, until egui has spread that turn over its frames: what is left of
+    /// an Alt+wheel after Alt was let go is still track height, not a zoom.
+    wheel_mods: Option<egui::Modifiers>,
+}
+
+/// Where a timeline is looked at from, and whether it still fits itself: what each timeline tab keeps.
+#[derive(Clone, Copy, Default)]
+pub struct View {
+    zoom: f32,
+    scroll_x: f64,
+    scroll_y: f32,
+    auto_fit: bool,
+    back: Option<((f32, f64), (f64, f64))>,
 }
 
 impl Default for TimelineState {
@@ -258,6 +271,7 @@ impl Default for TimelineState {
             auto_fit: true,
             fit_for: (-1.0, -1.0),
             view_back: None,
+            wheel_mods: None,
         }
     }
 }
@@ -288,6 +302,14 @@ pub fn paste_clips(p: &mut Project, clips: Vec<Clip>, assets: Vec<Asset>, at: f6
 }
 
 impl TimelineState {
+    pub fn view(&self) -> View {
+        View { zoom: self.zoom, scroll_x: self.scroll_x, scroll_y: self.scroll_y, auto_fit: self.auto_fit, back: self.view_back }
+    }
+    /// Back to a view kept with `view`. One that fits itself is fitted again (the window may have another size).
+    pub fn set_view(&mut self, v: View) {
+        (self.zoom, self.scroll_x, self.scroll_y, self.auto_fit, self.view_back) = (v.zoom, v.scroll_x, v.scroll_y, v.auto_fit, v.back);
+        self.fit_for = (-1.0, -1.0);
+    }
     /// Timeline time at an absolute x position (points).
     pub fn time_at(&self, x: f32) -> f64 {
         self.scroll_x + ((x - self.lanes_rect.left()) / self.zoom) as f64
@@ -886,9 +908,15 @@ pub fn show(ui: &mut egui::Ui, state: &mut TimelineState, mut c: TimelineCtx<'_>
             #[cfg(target_os = "macos")]
             let wheel_zoom = state.wheel_zoom && !crate::mac::keys::touch_scroll();
             #[cfg(target_os = "macos")]
-            crate::mac::keys::wheel_zooms_here(state.wheel_zoom);
+            crate::mac::keys::wheel_zooms_here(ui.ctx(), state.wheel_zoom);
             let pinch: f32 = ui.input(|i| i.events.iter().map(|e| if let egui::Event::Zoom(f) = e { *f } else { 1.0 }).product());
             let mut zoom = zoom;
+            // the whole of a turn is what it was when the wheel moved, whatever is let go meanwhile
+            let turned = ui.input(|i| i.events.iter().rev().find_map(|e| if let egui::Event::MouseWheel { modifiers, .. } = e { Some(*modifiers) } else { None }));
+            if turned.is_some() || (delta == egui::Vec2::ZERO && zoom == 1.0) {
+                state.wheel_mods = turned;
+            }
+            let mods = state.wheel_mods.unwrap_or(mods);
             if wheel_zoom && zoom != 1.0 && !mods.alt && pinch == 1.0 {
                 // Ctrl+wheel: vertical scroll, sized like a plain wheel notch (egui spreads a notch over some frames:
                 // the last ones come after the key was let go)
@@ -1583,6 +1611,7 @@ pub fn show(ui: &mut egui::Ui, state: &mut TimelineState, mut c: TimelineCtx<'_>
                 // by track, not kind: a nested sequence's audio twin is a Sequence clip on an audio track
                 audio: track.kind == TrackKind::Audio,
                 native_size: c.project.clip_native_size(clip).is_some(),
+                under_playhead: c.selection.iter().chain([&clip.id]).any(|&id| c.project.clip(id).is_some_and(|x| *c.playhead >= x.start && *c.playhead <= x.end())),
                 sequence: clip.kind == ClipKind::Sequence,
                 library_selected: c.library_selected,
                 graph_open: None, // ws:animator: keys are shown in the Animator, not on the clip

@@ -546,9 +546,17 @@ pub(crate) fn key_buttons(
         }
         r
     };
-    let _prev = step(ui, a, false);
+    // (a pane with no room for the four: the key alone, whole; its right-click menu and J / K go from key to key)
+    let all = shown_width(ui) >= KEYS_W;
+    if all {
+        step(ui, a, false);
+    }
     let (rect, _) = ui.allocate_exact_size(egui::vec2(18.0, 18.0), egui::Sense::hover());
     let r = key_button_at(ui, rect, a, lt, palette, g, label, paths);
+    if !all {
+        ui.spacing_mut().item_spacing.x = spacing;
+        return r;
+    }
     let _next = step(ui, a, true);
     // the reset arrow: only on a keyed property
     let (rr, _) = ui.allocate_exact_size(egui::vec2(14.0, 18.0), egui::Sense::hover());
@@ -565,6 +573,9 @@ pub(crate) const PROP_LABEL_W: f32 = 92.0;
 /// The value column of an Inspector row: one width, so a longer number moves nothing.
 pub(crate) const PROP_VAL_W: f32 = 72.0;
 
+/// What `key_buttons` takes: ◀ ◆ ▶ reset.
+const KEYS_W: f32 = 16.0 + 18.0 + 16.0 + 14.0;
+
 /// The room to the pane's edge: the same for each row, where `available_width` grows after one that ran past it.
 fn shown_width(ui: &egui::Ui) -> f32 {
     ui.clip_rect().right() - ui.cursor().left()
@@ -573,7 +584,6 @@ fn shown_width(ui: &egui::Ui) -> f32 {
 /// The name column's width here: a pane too narrow for name, value and keys gives up some of it first, down to
 /// where "Crop Bottom" is still whole - or only "Position X", where a timecode would not fit beside it.
 pub(crate) fn prop_label_w(ui: &egui::Ui) -> f32 {
-    const KEYS_W: f32 = 16.0 + 18.0 + 16.0 + 14.0; // `key_buttons`
     const LINK_W: f32 = 24.0; // the chain between Position X / Y, Scale X / Y
     let rest = PROP_VAL_W + KEYS_W + LINK_W + 2.0 * ui.spacing().item_spacing.x;
     (ui.available_width() - rest).clamp(if shown_width(ui) < 190.0 { 72.0 } else { 80.0 }, PROP_LABEL_W)
@@ -1255,8 +1265,14 @@ pub fn label_name(idx: u8) -> &'static str {
 
 /// ComboBox over (value, label) pairs writing into a String setting. Returns true if the value changed.
 pub fn combo(ui: &mut egui::Ui, id: &str, value: &mut String, options: &[(&str, &str)], width: Option<f32>) -> bool {
+    combo_hint(ui, id, value, options, width, "")
+}
+
+/// `combo`, with `hint` in the box while nothing is picked.
+pub fn combo_hint(ui: &mut egui::Ui, id: &str, value: &mut String, options: &[(&str, &str)], width: Option<f32>, hint: &str) -> bool {
     let mut changed = false;
     let current = options.iter().find(|(v, _)| *v == value.as_str()).map(|(_, l)| *l).unwrap_or(value.as_str());
+    let current = if current.is_empty() { hint } else { current };
     let mut cb = egui::ComboBox::from_id_salt(id).selected_text(current);
     if let Some(w) = width {
         cb = cb.width(w);

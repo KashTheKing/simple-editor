@@ -543,6 +543,8 @@ pub struct App {
     gallery_textures: Vec<egui::TextureHandle>,
     /// Gallery pane state (open tab, save-from-selection scratch).
     gallery: crate::ui::gallery::GalleryState,
+    /// The Library's kind filter and the Gallery's tab before the Audio / Animate page set its own.
+    page_kept: Option<(u8, crate::ui::gallery::GalleryTab)>,
     /// "Save to Gallery…" / rename / tags prompt (`gallery_mine`).
     save_dialog: gallery_mine::SaveDialog,
     /// ws:animator-templates: the Use Template and Template Builder windows (`template_ctl`).
@@ -1330,6 +1332,7 @@ impl App {
             // ---- ws:inspector-gallery ----
             gallery_textures: Vec::new(),
             gallery: crate::ui::gallery::GalleryState::default(),
+            page_kept: None,
             save_dialog: Default::default(),
             templates: Default::default(), // ws:animator-templates
             sound_playing: None,
@@ -1959,9 +1962,9 @@ impl eframe::App for App {
             actions.push(Action::Redo);
         }
         // ---- ws:simplicity (change 111): hold Alt alone for the radial menu ----
-        // (not over the Home page or a question: nothing in it applies there)
-        let on = self.settings.radial_menu && !home_ctl::showing(self) && !confirm::pauses_keys(&self.confirm_active) && self.onboarding.is_none();
-        let nav = crate::ui::radial::Info { pal: &self.palette, pages: &self.settings.pages, page: &self.settings.page };
+        // (not over the Home page or a question: nothing in it applies there; nor while a new shortcut is being pressed)
+        let on = self.settings.radial_menu && !home_ctl::showing(self) && !confirm::pauses_keys(&self.confirm_active) && self.onboarding.is_none() && self.settings_ui.rebinding.is_none();
+        let nav = crate::ui::radial::Info { pal: &self.palette, pages: &self.settings.pages, page: &self.settings.page, keys: &self.hotkeys };
         if let Some(a) = crate::ui::radial::tick(ctx, &mut self.radial, &nav, on) {
             actions.push(a);
         }
@@ -3011,5 +3014,7 @@ pub(crate) fn fire_marker_added_for_each(ids: &[Id], hook: &mut dyn FnMut(&'stat
     }
 }
 
+#[cfg(test)]
+mod live_tests;
 #[cfg(test)]
 mod tests;

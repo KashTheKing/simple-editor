@@ -29,8 +29,8 @@ pub fn install(ctx: &egui::Context) {
 pub struct Input {
     /// Which windows had a text box holding the keyboard at the end of their last pass.
     typing: HashMap<ViewportId, bool>,
-    /// The pointer was over a pane whose plain wheel zooms (`wheel_zooms_here`), last pass.
-    wheel_zooms: bool,
+    /// The windows whose pointer was over a pane whose plain wheel zooms (`wheel_zooms_here`), last pass.
+    wheel_zooms: HashMap<ViewportId, bool>,
     held: Held,
 }
 
@@ -47,12 +47,14 @@ impl egui::Plugin for Input {
     }
     fn on_end_pass(&mut self, ctx: &egui::Context) {
         self.typing.insert(ctx.viewport_id(), crate::ui::keyboard(ctx) == crate::ui::Keyboard::Text);
-        self.wheel_zooms = WHEEL_ZOOMS.swap(false, Ordering::Relaxed);
+        // (a popped-out pane's pass runs inside the main window's: each takes only its own)
+        let id = ctx.viewport_id();
+        self.wheel_zooms.insert(id, WHEEL_ZOOMS.with_borrow_mut(|w| w.remove(&id)));
     }
     fn input_hook(&mut self, raw: &mut RawInput) {
         let typing = self.typing.get(&raw.viewport_id).copied().unwrap_or(false);
         translate(raw, typing, &mut self.held);
-        if self.wheel_zooms {
+        if self.wheel_zooms.get(&raw.viewport_id) == Some(&true) {
             raw.events.iter_mut().for_each(one_notch);
         }
     }
@@ -145,8 +147,10 @@ static MOMENTUM: AtomicBool = AtomicBool::new(false);
 static TOUCH: AtomicBool = AtomicBool::new(false);
 #[cfg(test)]
 thread_local!(static TOUCH_T: std::cell::Cell<bool> = const { std::cell::Cell::new(false) });
-/// A pane under the pointer said this pass that its plain wheel zooms.
-static WHEEL_ZOOMS: AtomicBool = AtomicBool::new(false);
+thread_local! {
+    /// The windows where a pane under the pointer said this pass that its plain wheel zooms.
+    static WHEEL_ZOOMS: std::cell::RefCell<std::collections::HashSet<ViewportId>> = Default::default();
+}
 /// ⌘V is down, and when it went down (ms since `START`, 0 = never).
 static PASTE_DOWN: AtomicBool = AtomicBool::new(false);
 static PASTE_AT: AtomicU64 = AtomicU64::new(0);
@@ -184,8 +188,9 @@ fn is_touch(precise: bool, phase: bool, momentum: bool) -> bool {
 }
 
 /// Called each pass by a pane under the pointer whose plain wheel zooms (`on`).
-pub fn wheel_zooms_here(on: bool) {
-    WHEEL_ZOOMS.store(on, Ordering::Relaxed);
+pub fn wheel_zooms_here(ctx: &egui::Context, on: bool) {
+    let id = ctx.viewport_id();
+    WHEEL_ZOOMS.with_borrow_mut(|w| if on { w.insert(id) } else { w.remove(&id) });
 }
 
 /// Is a paste (⌘V, or ⌃V) being pressed? egui only reports one when the clipboard holds text; this is by the

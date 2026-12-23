@@ -198,7 +198,7 @@ fn workspace_card(ui: &mut egui::Ui, st: &mut Onboarding) {
     ui.add_space(4.0);
     ui.columns(2, |cols| {
         let cards = [
-            (false, "Pages", "Media, Plan, Edit, Animate, Color, Audio and Export tabs in the top bar, each with its own layout"),
+            (false, "Pages", "Edit, Color, Audio and Export tabs in the top bar, each with its own layout. Media, Plan and Animate are under Window ▸ Pages"),
             (true, "One window", crate::hotkeys::words("One workspace, no page tabs: every panel is in Window and Ctrl+P, and stays where you dock it")),
         ];
         for (ui, (one, name, text)) in cols.iter_mut().zip(cards) {
@@ -231,9 +231,9 @@ fn workspace_picture(ui: &egui::Ui, r: egui::Rect, one: bool) {
         p.rect_filled(egui::Rect::from_min_size(bar.min + egui::vec2(5.0 + i as f32 * 9.0, 4.0), egui::vec2(6.0, 4.0)), 1.0, line);
     }
     if !one {
-        for i in 0..5 {
-            let at = egui::pos2(bar.center().x - 30.0 + i as f32 * 12.5, bar.top() + 2.5);
-            p.rect_filled(egui::Rect::from_min_size(at, egui::vec2(10.0, 7.0)), 2.0, if i == 2 { accent } else { line });
+        for i in 0..4 {
+            let at = egui::pos2(bar.center().x - 24.0 + i as f32 * 12.5, bar.top() + 2.5);
+            p.rect_filled(egui::Rect::from_min_size(at, egui::vec2(10.0, 7.0)), 2.0, if i == 0 { accent } else { line });
         }
     }
     let body = egui::Rect::from_min_max(egui::pos2(r.left() + 3.0, bar.bottom() + 2.0), r.max - egui::vec2(3.0, 3.0));

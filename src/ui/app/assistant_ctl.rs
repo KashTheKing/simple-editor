@@ -192,7 +192,16 @@ struct Shot {
 /// Tags the screenshots the Assistant asks for (`ui.screenshot` and `--screenshot` take only theirs).
 pub(super) struct AssistantShot(u64);
 
+#[cfg(test)]
+thread_local! {
+    /// A test's "a request is running", with no agent to run one.
+    pub(super) static BUSY: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
 fn busy(app: &App) -> bool {
+    #[cfg(test)]
+    if BUSY.get() {
+        return true;
+    }
     app.assistant_rt.run.is_some() || app.assistant_rt.queued.is_some()
 }
 

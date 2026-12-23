@@ -157,6 +157,7 @@ impl GalleryTab {
         match self {
             Self::SpeedRamps => "Speed", // short, so every tab fits a ~350 pt pane
             Self::Animate => "Blocks",
+            Self::Luts => "LUTs", // (`name` is what settings files and tools know)
             Self::AudioAnimate => "Animate",
             Self::AudioTransitions => "Transitions",
             Self::AudioEffects => "Effects",

@@ -568,3 +568,35 @@ fn two_fingers_pan_a_zoomed_viewer() {
     frame(0.3, swipe(), &mut view);
     assert_eq!(view.1, vec2(5.0, -3.0));
 }
+
+/// A popped-out pane's pass runs inside the main window's: it must not take the note that the wheel zooms there.
+#[test]
+fn a_notch_counts_with_a_pane_popped_out() {
+    use eframe::egui;
+    for popped in [false, true] {
+        let ctx = context();
+        ctx.set_embed_viewports(false);
+        Context::set_immediate_viewport_renderer(|ctx, v| {
+            let mut cb = v.viewport_ui_cb;
+            let mut raw = RawInput { viewport_id: v.ids.this, ..Default::default() };
+            raw.viewports.insert(v.ids.this, Default::default());
+            let _ = ctx.run(raw, |ctx| cb(ctx));
+        });
+        let mut seen = 0.0;
+        for i in 0..4 {
+            let notch = Event::MouseWheel { unit: egui::MouseWheelUnit::Line, delta: vec2(0.0, 0.1), modifiers: NONE };
+            let mut raw = RawInput { events: if i == 3 { vec![notch] } else { vec![] }, ..Default::default() };
+            raw.viewports.insert(egui::ViewportId::ROOT, Default::default());
+            let _ = ctx.run(raw, |ctx| {
+                ctx.input(|i| i.raw.events.iter().for_each(|e| if let Event::MouseWheel { delta, .. } = e { seen = delta.y }));
+                wheel_zooms_here(ctx, true);
+                if popped {
+                    ctx.show_viewport_immediate(egui::ViewportId::from_hash_of("p"), egui::ViewportBuilder::default(), |ctx, _| {
+                        egui::CentralPanel::default().show(ctx, |_| {});
+                    });
+                }
+            });
+        }
+        assert_eq!(seen, 1.0, "popped out: {popped}");
+    }
+}

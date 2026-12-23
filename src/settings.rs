@@ -250,6 +250,8 @@ pub struct Settings {
     pub radial_menu: bool,
     /// ws:simplicity (change 137): the assistant bubble over the Preview while clips are selected.
     pub assistant_bubble: bool,
+    /// It is folded to its Ask button (its × does that, the button brings it back).
+    pub assistant_bubble_small: bool,
     /// Linked Selection (the timeline toolbar's chain): a click selects the clip's whole link group (its
     /// audio with its video). Off, a click selects just that clip; Alt+click inverts either way.
     pub linked_selection: bool,
@@ -986,6 +988,7 @@ impl Default for Settings {
             status_bar: true,
             radial_menu: true,
             assistant_bubble: true,
+            assistant_bubble_small: false,
             auto_close_gaps: false,
             show_library: true,
             show_inspector: true,

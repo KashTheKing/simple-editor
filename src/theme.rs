@@ -541,7 +541,7 @@ pub fn apply_visuals(ctx: &egui::Context, pref: &str, ov: &PaletteOverride, look
             // roomier: bigger targets, bigger text, more air between rows
             s.spacing.interact_size.y = 26.0;
             s.spacing.item_spacing = egui::vec2(8.0, 6.0);
-            s.spacing.icon_width = 16.0;
+            s.spacing.icon_width = CHECK;
             s.spacing.icon_width_inner = 10.0;
             s.spacing.slider_rail_height = 6.0;
             s.spacing.combo_height = 320.0;
@@ -950,6 +950,38 @@ mod tests {
         assert!(!aero());
     }
 
+    /// In Aero a checkbox is a square (a circle is a radio button), and a small button leaves its words some room.
+    #[test]
+    fn a_checkbox_is_square_and_a_small_button_has_room() {
+        let ctx = egui::Context::default();
+        ctx.set_fonts(test_fonts());
+        apply_visuals(&ctx, "dark", &PaletteOverride::default(), "aero");
+        let mut small = egui::Rect::NOTHING;
+        let mut on = true;
+        let mut out = Default::default();
+        for _ in 0..2 {
+            out = ctx.run(egui::RawInput::default(), |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    let _ = ui.checkbox(&mut on, "Bold");
+                    small = ui.small_button("Copy").rect;
+                });
+            });
+        }
+        let mut rects = Vec::new();
+        fn walk(s: &egui::Shape, out: &mut Vec<egui::epaint::RectShape>) {
+            match s {
+                egui::Shape::Rect(r) => out.push(r.clone()),
+                egui::Shape::Vec(v) => v.iter().for_each(|s| walk(s, out)),
+                _ => {}
+            }
+        }
+        out.shapes.iter().for_each(|c| walk(&c.shape, &mut rects));
+        let square = rects.iter().find(|r| (r.rect.width() - r.rect.height()).abs() < 0.1 && r.rect.width() < 20.0).expect("the box");
+        assert_eq!(square.corner_radius, CornerRadius::same(4));
+        assert!(rects.iter().any(|r| r.rect.center().distance(small.center()) < 1.0 && r.rect.height() >= small.height() + 2.9), "{small:?} {rects:?}");
+        set_aero(false);
+    }
+
     /// Looks can be tried one after the other: none keeps a size of the one before.
     #[test]
     fn a_look_leaves_nothing_behind() {
@@ -1078,6 +1110,14 @@ pub fn aero_frame(p: &egui::Painter, rect: egui::Rect, _dark: bool) {
     p.rect_stroke(rect, 9.0, egui::Stroke::new(1.0, Color32::from_rgb(112, 152, 200)), egui::StrokeKind::Inside);
 }
 
+/// The glass of a pane whose content reaches its edges: no rounding to paint over. `aero_edge` outlines it after.
+pub fn aero_sheet(p: &egui::Painter, rect: egui::Rect) {
+    vgradient(p, rect, 0.0, Color32::from_rgba_unmultiplied(255, 255, 255, 228), Color32::from_rgba_unmultiplied(228, 240, 253, 214));
+}
+pub fn aero_edge(p: &egui::Painter, rect: egui::Rect) {
+    p.rect_stroke(rect, 0.0, egui::Stroke::new(1.0, Color32::from_rgb(112, 152, 200)), egui::StrokeKind::Inside);
+}
+
 fn aero_visuals(dark: bool, ov: &PaletteOverride) -> Visuals {
     let mut v = if dark { Visuals::dark() } else { Visuals::light() };
     let accent = ov.accent.map(rgb).unwrap_or_else(|| Color32::from_rgb(0x2a, 0x8c, 0xf0));
@@ -1158,6 +1198,8 @@ pub fn accent_ink(accent: Color32) -> Color32 {
     (0..20).map(|k| darken(accent, 1.0 - k as f32 * 0.05)).find(reads).unwrap_or(Color32::from_rgb(18, 38, 66))
 }
 
+/// A checkbox's side in Aero.
+const CHECK: f32 = 16.0;
 /// Button fill at rest in Aero (unique: `aero_post_paint` swaps any rect of exactly this fill for gel).
 pub const AERO_REST: Color32 = Color32::from_rgb(223, 237, 252);
 /// Button fill under the pointer in Aero.
@@ -1263,10 +1305,18 @@ fn gloss_rect(rs: &egui::epaint::RectShape) -> Vec<egui::Shape> {
 fn gel(shape: &mut egui::Shape, buttons: &[Color32]) {
     match shape {
         egui::Shape::Rect(rs) if rs.brush.is_none() && rs.blur_width == 0.0 => {
+            let button = buttons.contains(&rs.fill);
+            if button && (rs.rect.width() - rs.rect.height()).abs() < 0.1 && rs.rect.height() <= CHECK + 2.5 {
+                // a checkbox: the look's rounding would make a circle of it, which is a radio button
+                rs.corner_radius = CornerRadius::same(4);
+            } else if button && (13.0..=20.0).contains(&rs.rect.height()) && rs.rect.width() > 20.0 {
+                // `small_button`: as high as its text, whose tails would lie on the outline
+                rs.rect = rs.rect.expand2(egui::vec2(0.0, 1.5));
+            }
             let (w, h) = (rs.rect.width(), rs.rect.height());
             if rs.fill == AERO_BAR {
                 *shape = egui::Shape::Vec(bar_shapes(rs.rect));
-            } else if buttons.contains(&rs.fill) && (8.0..=64.0).contains(&h) && w >= 8.0 {
+            } else if button && (8.0..=64.0).contains(&h) && w >= 8.0 {
                 *shape = egui::Shape::Vec(gloss_rect(rs));
             }
         }

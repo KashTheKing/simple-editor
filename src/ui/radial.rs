@@ -14,7 +14,7 @@
 //! which also types letters (Option+8 is a bullet): while a text box has the keyboard it stays with the text.
 //! Drawn only while open; it asks for no repaint while closed.
 
-use crate::hotkeys::Action;
+use crate::hotkeys::{Action, Hotkeys};
 use crate::theme::Palette;
 use crate::ui::tools::{draw_glyph, Dir, Glyph};
 use eframe::egui::{self, vec2, Align2, Color32, FontId, Pos2, Sense, Stroke};
@@ -97,7 +97,7 @@ pub struct RadialState {
     /// The highlighted search result.
     pick: usize,
     /// The tile / row under the pointer last frame.
-    hovered: Option<Action>,
+    pub(crate) hovered: Option<Action>,
 }
 
 /// What the Navigator needs from the app this frame.
@@ -106,6 +106,8 @@ pub struct Info<'a> {
     /// The page names in order (Alt+1.. order) and the page showing now.
     pub pages: &'a [String],
     pub page: &'a str,
+    /// The keys the tiles show: they work while the card is up.
+    pub keys: &'a Hotkeys,
 }
 
 /// Read input, draw the Navigator while open. Returns the Action picked this frame.
@@ -117,7 +119,7 @@ pub fn tick(ctx: &egui::Context, st: &mut RadialState, info: &Info, enabled: boo
         *st = RadialState::default();
         return None;
     }
-    let (now, alt_alone, alt, other, pointer, esc, delta, held) = ctx.input(|i| {
+    let (now, focused, alt_alone, alt, other, pointer, delta, held) = ctx.input(|i| {
         let m = i.modifiers;
         let other = i.events.iter().any(|e| {
             matches!(e, egui::Event::Key { key, pressed: true, .. } if *key != egui::Key::Escape)
@@ -125,17 +127,31 @@ pub fn tick(ctx: &egui::Context, st: &mut RadialState, info: &Info, enabled: boo
                 || matches!(e, egui::Event::MouseWheel { .. } | egui::Event::Text(_) | egui::Event::Ime(_) | egui::Event::Zoom(_) | egui::Event::Rotate(_))
         });
         let alt_alone = m.alt && !m.ctrl && !m.shift && !m.command && i.focused;
-        (i.time, alt_alone, m.alt, other, i.pointer.latest_pos(), i.key_pressed(egui::Key::Escape), i.pointer.delta(), i.pointer.any_down())
+        (i.time, i.focused, alt_alone, m.alt, other, i.pointer.latest_pos(), i.pointer.delta(), i.pointer.any_down())
     });
 
     if st.open_at.is_some() {
         if delta.length_sq() > 4.0 {
             st.moved = true;
         }
-        if esc {
+        // (taken: the same press must not also leave full screen, drop the tool or a selected gap)
+        if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
             close(ctx, st);
             st.spoiled = alt;
             return None;
+        }
+        if !focused {
+            // another window took the keyboard (Alt+Tab): the system lets go of Alt then, nobody pointed at a tile
+            st.down_at = None;
+            if st.held {
+                close(ctx, st);
+                return None;
+            }
+        }
+        if let Some(a) = shown_key(ctx, st, info) {
+            close(ctx, st);
+            st.spoiled = alt;
+            return Some(a);
         }
         if st.held && !alt {
             // the opening hold let go: a flick onto a tile runs it, otherwise the card stays up
@@ -178,6 +194,30 @@ pub fn tick(ctx: &egui::Context, st: &mut RadialState, info: &Info, enabled: boo
     }
     *st = RadialState { open_at: Some(pointer.unwrap_or_default()), held: true, ..Default::default() };
     draw(ctx, st, info)
+}
+
+/// A tile's own key pressed while the card is up (hold Alt, read "Alt+5" on Color, press 5): that tile. The search
+/// box has the keyboard, so nothing else would see it. Plain letters stay with the search, and so does any
+/// chord once something is typed.
+fn shown_key(ctx: &egui::Context, st: &RadialState, info: &Info) -> Option<Action> {
+    if !st.query.is_empty() {
+        return None;
+    }
+    let tiles = PAGE_ACTIONS.into_iter().take(info.pages.len()).chain(PANELS.iter().chain(&DO).map(|t| t.1));
+    let ctrl = |m: egui::Modifiers| m.ctrl || m.command; // (a Mac's Command stays Command while a text box has the keyboard)
+    ctx.input_mut(|i| {
+        let (at, m, key) = i.events.iter().enumerate().find_map(|(n, e)| match e {
+            egui::Event::Key { key, modifiers: m, pressed: true, .. } if m.alt || ctrl(*m) => Some((n, *m, *key)),
+            _ => None,
+        })?;
+        let hit = tiles.into_iter().find(|&a| {
+            let same = |ks: egui::KeyboardShortcut| ks.logical_key == key && ks.modifiers.alt == m.alt && ks.modifiers.shift == m.shift && ctrl(ks.modifiers) == ctrl(m);
+            info.keys.get(a).is_some_and(same)
+        })?;
+        i.events.remove(at);
+        i.events.retain(|e| !matches!(e, egui::Event::Text(_)));
+        Some(hit)
+    })
 }
 
 /// Every command matching `query`, best first (at most `n`).
@@ -422,7 +462,8 @@ mod tests {
         let ctx = egui::Context::default();
         let pal = Palette::new(true, Color32::from_rgb(0, 120, 212));
         let pages = vec!["Edit".to_string()];
-        let info = Info { pal: &pal, pages: &pages, page: "Edit" };
+        let keys = Hotkeys::defaults();
+        let info = Info { pal: &pal, pages: &pages, page: "Edit", keys: &keys };
         let mut st = RadialState::default();
         let mut delay = std::time::Duration::ZERO;
         for _ in 0..3 {
@@ -463,9 +504,10 @@ mod tests {
             };
             let pal = Palette::new(true, Color32::from_rgb(0, 120, 212));
             let pages: Vec<String> = ["Edit", "Color"].map(String::from).into();
+            let keys = Hotkeys::defaults();
             let (mut out, st, text, box_on) = (None, &mut self.st, &mut self.text, self.box_on);
             let _ = self.ctx.run(input, |ctx| {
-                out = tick(ctx, st, &Info { pal: &pal, pages: &pages, page: "Edit" }, true);
+                out = tick(ctx, st, &Info { pal: &pal, pages: &pages, page: "Edit", keys: &keys }, true);
                 if box_on {
                     egui::CentralPanel::default().show(ctx, |ui| ui.text_edit_singleline(text).request_focus());
                 }

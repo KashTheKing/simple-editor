@@ -456,6 +456,11 @@ pub struct Layout {
     /// tab bar to it, since a group with more tabs than fit would otherwise hide the tab it switched to.
     #[serde(skip)]
     pub scroll_to: Option<Pane>,
+    /// The window size its tab bars were last scrolled for, and how many draws ago: a page just opened, a window
+    /// just resized and a tab just picked bring the front tabs into view for a few draws (a bar only finds
+    /// its little arrows, which take room from the tabs, on the draw after).
+    #[serde(skip)]
+    settled: (egui::Vec2, u8),
     /// Where each undocked pane's window was last: `[x, y, w, h]` in points - the outer position (what
     /// `ViewportBuilder::with_position` takes) and the inner size (`with_inner_size`). Kept after the
     /// pane docks, so undocking it again puts the window back where it was.
@@ -776,6 +781,7 @@ impl Layout {
             glow: Vec::new(),
             rects: Vec::new(),
             scroll_to: None,
+            settled: Default::default(),
             popped_rects: Vec::new(),
             opened: Vec::new(),
             rect_moved: None,
@@ -1466,6 +1472,8 @@ struct Behaviour<'a> {
     actions: Vec<Action>,
     /// `Layout.scroll_to`, taken: that tab scrolls its bar to itself this frame.
     scroll_to: Option<Pane>,
+    /// Every front tab scrolls its bar to itself this frame (`Layout.settled`).
+    reveal: bool,
     // ---- ws:panels-multiscreen ----
     /// Move to window ▸ picks: (pane, screen number; 1 = main).
     move_to: Vec<(Pane, u8)>,
@@ -1514,10 +1522,16 @@ impl egui_tiles::Behavior<Pane> for Behaviour<'_> {
             self.hovered = Some(*pane);
         }
         self.panes.push((*pane, ui.max_rect()));
-        // ws:simplicity: Aero gives every pane a softly shaded, clearly outlined frame
-        crate::theme::aero_frame(ui.painter(), ui.max_rect(), ui.visuals().dark_mode);
-        // (whose rounded edge the pane's own controls keep clear of; the pictures and the timeline fill it)
-        if crate::theme::aero() && !matches!(pane, Pane::Preview | Pane::Source | Pane::Timeline) {
+        // ws:simplicity: Aero gives every pane a softly shaded, clearly outlined frame, whose rounded edge the
+        // pane's own controls keep clear of. The pictures and the timeline fill their pane to its straight edges.
+        let fills = matches!(pane, Pane::Preview | Pane::Source | Pane::Timeline);
+        if crate::theme::aero() && fills {
+            let r = ui.max_rect();
+            crate::theme::aero_sheet(ui.painter(), r);
+            (self.draw)(ui, *pane);
+            crate::theme::aero_edge(ui.painter(), r);
+        } else if crate::theme::aero() {
+            crate::theme::aero_frame(ui.painter(), ui.max_rect(), ui.visuals().dark_mode);
             let inner = ui.max_rect().shrink2(egui::vec2(9.0, 8.0));
             let mut ui = ui.new_child(egui::UiBuilder::new().max_rect(inner).layout(*ui.layout()));
             ui.shrink_clip_rect(inner.expand(3.0));
@@ -1589,8 +1603,9 @@ impl egui_tiles::Behavior<Pane> for Behaviour<'_> {
         // locked, a tab only clicks: no drag starts, so nothing re-docks by accident
         let sense = if self.chrome.locked { egui::Sense::click() } else { egui::Sense::click_and_drag() };
         let mut tab_response = ui.interact(tab_rect, id, sense).on_hover_cursor(self.tab_hover_cursor_icon());
-        if pane.is_some() && pane == self.scroll_to {
-            ui.scroll_to_rect(tab_rect, None);
+        if pane.is_some() && (pane == self.scroll_to || (self.reveal && state.active && !timeline)) {
+            // (at once: an animated scroll would still be on its way when the last of these draws is done)
+            ui.scroll_to_rect_animation(tab_rect, None, egui::style::ScrollAnimation::none());
         }
         // the strip's hit areas, registered after the tab so they win the pointer over it (the icon stays
         // the pane's own: a drag from there re-docks the Timeline)
@@ -1882,6 +1897,9 @@ impl egui_tiles::Behavior<Pane> for Behaviour<'_> {
             })
         });
         r.inner.response.on_hover_text("Add panel").on_disabled_hover_text("Every panel is already open");
+        // (egui_tiles draws its scroll arrows next, in this ui, and counts on 20 pt: a roomy look's padding would
+        // put them over the last tab)
+        ui.spacing_mut().button_padding.x = 2.0;
     }
     fn simplification_options(&self) -> egui_tiles::SimplificationOptions {
         egui_tiles::SimplificationOptions { all_panes_must_have_tabs: true, ..Default::default() }
@@ -1989,6 +2007,15 @@ pub fn show(
         .map(|&(p, at)| (p, 1.0 - now.duration_since(at).as_secs_f32() / GLOW_SECS))
         .filter(|&(_, a)| a > 0.0)
         .collect();
+    let size = ctx.content_rect().size();
+    if layout.settled.0 != size || layout.scroll_to.is_some() {
+        layout.settled = (size, 0);
+    }
+    let reveal = layout.settled.1 < 4;
+    if reveal {
+        layout.settled.1 += 1;
+        ctx.request_repaint();
+    }
     let mut beh = Behaviour {
         draw,
         chrome,
@@ -2009,6 +2036,7 @@ pub fn show(
         add: Vec::new(),
         actions: Vec::new(),
         scroll_to: layout.scroll_to.take(),
+        reveal,
         move_to: Vec::new(),
         screen: 1,
         tabs: Vec::new(),
@@ -2235,6 +2263,7 @@ fn show_screen(
         add: Vec::new(),
         actions: Vec::new(),
         scroll_to: None,
+        reveal: false,
         move_to: Vec::new(),
         screen: sw.screen,
         tabs: Vec::new(),

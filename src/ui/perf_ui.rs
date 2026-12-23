@@ -1,5 +1,5 @@
 //! ---- ws:perf-window ----
-//! The Performance pane (Window ▸ Performance, the top bar's chart button, `perf.report`): a dark card
+//! The Performance pane (Window ▸ Performance, the top bar's chart button, `perf.report`): a card
 //! with a donut of where the frame time goes and a legend sorted by cost, a Live / Project toggle, and
 //! live stat tiles under it.
 //! Live = the span recorder's self time per category (`perf::self_totals`), sampled ~4 times a second by
@@ -22,14 +22,20 @@ pub const COLORS: [Color32; 8] = [
     Color32::from_rgb(0xE5, 0x48, 0x7A),
     Color32::from_rgb(0x6C, 0x8E, 0xBF),
 ];
-const IDLE: Color32 = Color32::from_gray(78);
-const CARD: Color32 = Color32::from_rgb(0x1B, 0x1D, 0x23);
-const TRACK: Color32 = Color32::from_rgb(0x2C, 0x2F, 0x37);
-const TEXT: Color32 = Color32::from_gray(232);
-const MUTED: Color32 = Color32::from_gray(140);
-const GOOD: Color32 = Color32::from_rgb(0x4C, 0xC0, 0x6A);
-const WARN: Color32 = Color32::from_rgb(0xF2, 0xC1, 0x4E);
-const BAD: Color32 = Color32::from_rgb(0xEF, 0x55, 0x50);
+/// The Animator's set: dark, and in Aero bright like the glass around it.
+use crate::ui::animator::look::{card as card_fill, muted, pick, text, track};
+fn idle() -> Color32 {
+    pick(Color32::from_gray(78), [158, 180, 208])
+}
+fn warn() -> Color32 {
+    pick(Color32::from_rgb(0xF2, 0xC1, 0x4E), [150, 84, 0])
+}
+fn bad() -> Color32 {
+    pick(Color32::from_rgb(0xEF, 0x55, 0x50), [190, 18, 18])
+}
+fn good() -> Color32 {
+    pick(Color32::from_rgb(0x4C, 0xC0, 0x6A), [18, 110, 52])
+}
 
 #[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]
 pub enum Tab {
@@ -83,7 +89,7 @@ pub fn segments(rows: &mut [Row]) -> Vec<f32> {
 
 fn seg_color(rows: &[Row], i: usize) -> Color32 {
     if rows[i].idle {
-        return IDLE;
+        return idle();
     }
     let rank = rows[..i].iter().filter(|r| !r.idle).count();
     COLORS[rank % COLORS.len()]
@@ -101,10 +107,10 @@ pub enum Grade {
 impl Grade {
     pub fn color(self) -> Color32 {
         match self {
-            Grade::Good => GOOD,
-            Grade::Warn => WARN,
-            Grade::Bad => BAD,
-            Grade::Neutral => TEXT,
+            Grade::Good => good(),
+            Grade::Warn => warn(),
+            Grade::Bad => bad(),
+            Grade::Neutral => text(),
         }
     }
     fn under(v: f32, good: f32, warn: f32) -> Grade {
@@ -305,7 +311,7 @@ fn donut(p: &egui::Painter, c: Pos2, r: f32, width: f32, rows: &[Row], fr: &[f32
     if fr.iter().all(|&f| f <= 0.0) {
         // a closed polyline, not `circle_stroke`: a 35 px wide circle stroke tessellates into an octagon
         let pts: Vec<Pos2> = (0..=160).map(|k| k as f32 / 160.0 * TAU).map(|t| c + r * vec2(t.cos(), t.sin())).collect();
-        p.add(egui::Shape::line(pts, Stroke::new(width, TRACK)));
+        p.add(egui::Shape::line(pts, Stroke::new(width, track())));
         return;
     }
     let shown = fr.iter().filter(|&&f| f > 0.0).count();
@@ -345,25 +351,25 @@ fn legend_row(ui: &mut Ui, row: &Row, frac: Option<f32>, color: Color32, ctrls: 
     let y = rect.top() + 12.0;
     p.rect_filled(Rect::from_center_size(pos2(rect.left() + 6.0, y), vec2(10.0, 10.0)), 2.5, color);
     let label_w = (val_x - VALUE_W - rect.left() - 26.0).max(20.0);
-    let galley = ui.painter().layout(row.label.clone(), FontId::proportional(13.0), TEXT, label_w);
+    let galley = ui.painter().layout(row.label.clone(), FontId::proportional(13.0), text(), label_w);
     let label = if galley.rows.len() > 1 {
-        let mut job = egui::text::LayoutJob::simple_singleline(row.label.clone(), FontId::proportional(13.0), TEXT);
+        let mut job = egui::text::LayoutJob::simple_singleline(row.label.clone(), FontId::proportional(13.0), text());
         job.wrap = egui::text::TextWrapping::truncate_at_width(label_w);
         ui.painter().layout_job(job)
     } else {
         galley
     };
-    p.galley(pos2(rect.left() + 18.0, y - label.size().y / 2.0), label, TEXT);
+    p.galley(pos2(rect.left() + 18.0, y - label.size().y / 2.0), label, text());
     let value = match (&row.value, row.est) {
         (Some(v), _) => v.clone(),
         (None, true) => format!("~{:.1} ms", row.ms),
         (None, false) => format!("{:.1} ms", row.ms),
     };
-    bold(&p, pos2(val_x, y), Align2::RIGHT_CENTER, &value, 13.0, TEXT);
+    bold(&p, pos2(val_x, y), Align2::RIGHT_CENTER, &value, 13.0, text());
     if let Some(f) = frac {
-        p.text(pos2(pct_x, y), Align2::RIGHT_CENTER, format!("{:.0}%", f * 100.0), FontId::proportional(12.0), MUTED);
+        p.text(pos2(pct_x, y), Align2::RIGHT_CENTER, format!("{:.0}%", f * 100.0), FontId::proportional(12.0), muted());
         let bar = Rect::from_min_max(pos2(rect.left() + 18.0, rect.top() + 24.0), pos2(pct_x, rect.top() + 28.0));
-        p.rect_filled(bar, 2.0, TRACK);
+        p.rect_filled(bar, 2.0, track());
         let fill = Rect::from_min_size(bar.min, vec2(bar.width() * f.clamp(0.0, 1.0), bar.height()));
         p.rect_filled(fill, 2.0, color);
     }
@@ -373,7 +379,7 @@ fn legend_row(ui: &mut Ui, row: &Row, frac: Option<f32>, color: Color32, ctrls: 
             Align2::LEFT_CENTER,
             &row.detail,
             FontId::proportional(11.0),
-            MUTED,
+            muted(),
         );
     }
     let resp = if row.detail.is_empty() { resp } else { resp.on_hover_text(&row.detail) };
@@ -397,17 +403,17 @@ fn legend_row(ui: &mut Ui, row: &Row, frac: Option<f32>, color: Color32, ctrls: 
 }
 
 fn segmented(ui: &mut Ui, tab: &mut Tab) {
-    egui::Frame::new().fill(TRACK).corner_radius(7.0).inner_margin(2.0).show(ui, |ui| {
+    egui::Frame::new().fill(track()).corner_radius(7.0).inner_margin(2.0).show(ui, |ui| {
         ui.spacing_mut().item_spacing.x = 2.0;
         for t in [Tab::Project, Tab::Live] {
             // right-to-left layout: Project is drawn first so Live sits on the left
             let on = *tab == t;
-            let text = egui::RichText::new(if t == Tab::Live { "Live" } else { "Project" }).size(12.0).color(if on {
+            let label = egui::RichText::new(if t == Tab::Live { "Live" } else { "Project" }).size(12.0).color(if on {
                 Color32::WHITE
             } else {
-                MUTED
+                muted()
             });
-            let b = egui::Button::new(text).fill(if on { COLORS[0] } else { Color32::TRANSPARENT }).corner_radius(5.0);
+            let b = egui::Button::new(label).fill(if on { COLORS[0] } else { Color32::TRANSPARENT }).corner_radius(5.0);
             if ui.add(b).clicked() {
                 *tab = t;
             }
@@ -418,17 +424,17 @@ fn segmented(ui: &mut Ui, tab: &mut Tab) {
 /// The card: title, toggle, donut with the centre text, legend.
 fn card(ui: &mut Ui, w: &mut PerfWin) -> Option<Click> {
     let mut out = None;
-    egui::Frame::new().fill(CARD).corner_radius(12.0).inner_margin(16.0).show(ui, |ui| {
+    egui::Frame::new().fill(card_fill()).corner_radius(12.0).inner_margin(16.0).show(ui, |ui| {
         ui.set_width(ui.available_width());
         // narrow (the Export page's Jobs column): the tabs go under the title, the legend under the donut
         let narrow = ui.available_width() < STACK_BELOW;
         if narrow {
-            ui.label(egui::RichText::new("Where the performance goes").size(15.0).strong().color(TEXT));
+            ui.label(egui::RichText::new("Where the performance goes").size(15.0).strong().color(text()));
             ui.add_space(4.0);
             ui.horizontal(|ui| segmented(ui, &mut w.tab));
         } else {
             ui.horizontal(|ui| {
-                ui.label(egui::RichText::new("Where the performance goes").size(15.0).strong().color(TEXT));
+                ui.label(egui::RichText::new("Where the performance goes").size(15.0).strong().color(text()));
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| segmented(ui, &mut w.tab));
             });
         }
@@ -445,20 +451,20 @@ fn card(ui: &mut Ui, w: &mut PerfWin) -> Option<Click> {
                 let l = &w.live;
                 let fps = if l.playing { format!("{:.1}", l.fps) } else { "–".into() };
                 let cap = if l.playing { format!("fps of {:.0}", l.target_fps) } else { "paused".into() };
-                (fps, cap, if l.playing { grade_fps(l.fps, l.target_fps).color() } else { TEXT })
+                (fps, cap, if l.playing { grade_fps(l.fps, l.target_fps).color() } else { text() })
             } else {
                 let total: f32 = rows.iter().map(|r| r.ms).sum::<f32>() + 0.0; // an empty sum is -0.0
-                (format!("{total:.1}"), "ms per frame".into(), TEXT)
+                (format!("{total:.1}"), "ms per frame".into(), text())
             };
-            let col = if col == GOOD { TEXT } else { col }; // only a problem is coloured
+            let col = if col == good() { text() } else { col }; // only a problem is coloured
             bold(&p, rect.center() - vec2(0.0, 8.0), Align2::CENTER_CENTER, &big, 30.0, col);
-            p.text(rect.center() + vec2(0.0, 18.0), Align2::CENTER_CENTER, small, FontId::proportional(12.0), MUTED);
+            p.text(rect.center() + vec2(0.0, 18.0), Align2::CENTER_CENTER, small, FontId::proportional(12.0), muted());
             ui.add_space(16.0);
             ui.vertical(|ui| {
                 ui.spacing_mut().item_spacing.y = 2.0;
                 if rows.is_empty() {
                     ui.colored_label(
-                        MUTED,
+                        muted(),
                         if live { "Play the timeline to measure." } else { "Nothing heavy in this project." },
                     );
                 }
@@ -467,7 +473,7 @@ fn card(ui: &mut Ui, w: &mut PerfWin) -> Option<Click> {
                 }
                 if !live {
                     for r in &w.extra {
-                        out = out.take().or(legend_row(ui, r, None, IDLE, true));
+                        out = out.take().or(legend_row(ui, r, None, idle(), true));
                     }
                 }
             });
@@ -478,7 +484,7 @@ fn card(ui: &mut Ui, w: &mut PerfWin) -> Option<Click> {
 
 /// A stat tile: caption, big value in its grade's colour, a sub line, an optional sparkline.
 fn tile(ui: &mut Ui, caption: &str, value: &str, sub: &str, g: Grade, spark: Option<(&[f32], f32)>) {
-    egui::Frame::new().fill(CARD).corner_radius(8.0).inner_margin(10.0).show(ui, |ui| {
+    egui::Frame::new().fill(card_fill()).corner_radius(8.0).inner_margin(10.0).show(ui, |ui| {
         ui.set_width(124.0);
         ui.set_min_height(76.0);
         ui.vertical(|ui| tile_body(ui, caption, value, sub, g, spark));
@@ -488,10 +494,10 @@ fn tile(ui: &mut Ui, caption: &str, value: &str, sub: &str, g: Grade, spark: Opt
 fn tile_body(ui: &mut Ui, caption: &str, value: &str, sub: &str, g: Grade, spark: Option<(&[f32], f32)>) {
     {
         ui.spacing_mut().item_spacing.y = 2.0;
-        ui.label(egui::RichText::new(caption).size(11.0).color(MUTED));
+        ui.label(egui::RichText::new(caption).size(11.0).color(muted()));
         let (r, _) = ui.allocate_exact_size(vec2(124.0, 22.0), Sense::hover());
         bold(ui.painter(), r.left_center(), Align2::LEFT_CENTER, value, 18.0, g.color());
-        ui.label(egui::RichText::new(sub).size(11.0).color(MUTED));
+        ui.label(egui::RichText::new(sub).size(11.0).color(muted()));
         if let Some((vals, max)) = spark {
             let (r, _) = ui.allocate_exact_size(vec2(124.0, 18.0), Sense::hover());
             if vals.len() > 1 {
@@ -580,9 +586,9 @@ fn tiles(ui: &mut Ui, l: &Live) {
 
 /// The widest the content gets: the card over two rows of five tiles, like the reference card.
 pub const WIDTH: f32 = 5.0 * TILE_W + 4.0 * 8.0;
-/// The narrowest: two tiles a row, the legend under the donut and each row's buttons under it (a narrower
-/// pane scrolls sideways).
-pub const MIN_WIDTH: f32 = 2.0 * TILE_W + 8.0;
+/// The narrowest: the legend under the donut, each row's buttons under it, one tile a row (a narrower pane scrolls
+/// sideways).
+pub const MIN_WIDTH: f32 = 210.0 + 2.0 * 16.0;
 /// Under this the card stacks: donut, then legend (the card's inner width, margins taken off).
 const STACK_BELOW: f32 = 210.0 + 16.0 + 200.0;
 
@@ -605,6 +611,22 @@ pub fn body(ui: &mut Ui, w: &mut PerfWin) -> Option<Click> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The card is bright in Aero, dark in the other looks, and its words and grades read on both.
+    #[test]
+    fn the_card_follows_the_look() {
+        for look in ["cozy", "aero"] {
+            crate::theme::apply_visuals(&egui::Context::default(), "dark", &Default::default(), look);
+            let rgb = |c: Color32| [c.r(), c.g(), c.b()];
+            assert_eq!(crate::theme::contrast(rgb(card_fill()), [255; 3]) < 1.3, look == "aero");
+            let on = |c: Color32| crate::theme::contrast(rgb(c), rgb(card_fill()));
+            assert!(on(text()) >= 7.0 && on(muted()) >= 4.5, "{look}");
+            for g in [Grade::Good, Grade::Warn, Grade::Bad] {
+                assert!(on(g.color()) >= 4.5, "{look} {g:?}: {}", on(g.color()));
+            }
+        }
+        crate::theme::apply_visuals(&egui::Context::default(), "dark", &Default::default(), "cozy");
+    }
 
     fn row(label: &str, ms: f32) -> Row {
         Row { label: label.into(), ms, ..Default::default() }
@@ -664,7 +686,7 @@ mod tests {
         assert_eq!(grade_disk(28.0, 30.0), Grade::Warn);
         assert_eq!(grade_disk(31.0, 30.0), Grade::Bad);
         assert_eq!(grade_disk(5.0, 0.0), Grade::Neutral);
-        assert_eq!((Grade::Good.color(), Grade::Warn.color(), Grade::Bad.color()), (GOOD, WARN, BAD));
+        assert_eq!((Grade::Good.color(), Grade::Warn.color(), Grade::Bad.color()), (good(), warn(), bad()));
     }
 
     fn filled() -> PerfWin {
@@ -723,7 +745,8 @@ mod tests {
             (Tab::Live, 600.0, 600.0),
             (Tab::Live, 316.0, 316.0),
             (Tab::Project, 316.0, 316.0),
-            (Tab::Live, 250.0, MIN_WIDTH),
+            (Tab::Live, 262.0, 262.0),
+            (Tab::Live, 220.0, MIN_WIDTH),
         ] {
             w.tab = tab;
             let ctx = egui::Context::default();

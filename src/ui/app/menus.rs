@@ -492,7 +492,7 @@ impl App {
             acts(ui, &[Some(AddVideoTrack), Some(AddAudioTrack), None]);
             acts(ui, &[ToggleTrackLock, ToggleTrackRipple, ToggleTrackMagnetic, RenameTrack].map(Some));
         });
-        acts(ui, &[None, Some(ZoomIn), Some(ZoomOut), Some(ZoomFit)]);
+        acts(ui, &[None, Some(ZoomIn), Some(ZoomOut), Some(ZoomToSelection), Some(ZoomFit)]);
         if menu::check(ui, self.settings.snap, "Snapping", &menu::shortcut(ToggleSnap)).clicked() {
             out.push(ToggleSnap);
         }
@@ -587,9 +587,13 @@ impl App {
         }
         menu::sub(ui, None, "More panels", |ui| {
             let fid = egui::Id::new("more_panels_filter");
-            let mut q: String = ui.data(|d| d.get_temp(fid)).unwrap_or_default();
+            // (typed for this opening only: left behind, it would hide most panels the next time)
+            let (now, mut q): (u64, String) = (ui.ctx().cumulative_pass_nr(), String::new());
+            if let Some((at, t)) = ui.data(|d| d.get_temp::<(u64, String)>(fid)).filter(|(at, _)| now <= at + 2) {
+                (_, q) = (at, t);
+            }
             ui.add(egui::TextEdit::singleline(&mut q).hint_text("Find a panel").desired_width(160.0)).request_focus();
-            ui.data_mut(|d| d.insert_temp(fid, q.clone()));
+            ui.data_mut(|d| d.insert_temp(fid, (now, q.clone())));
             let ql = q.to_lowercase();
             let mut more: Vec<Pane> = MORE_PANES.iter().copied().filter(|p| p.title().to_lowercase().contains(&ql)).collect();
             more.sort_by_key(|p| p.title().to_lowercase());
@@ -648,7 +652,7 @@ impl App {
     /// load onto the page on screen).
     fn layout_menu(&mut self, ui: &mut egui::Ui) {
         let one = self.settings.one_window;
-        if menu::check(ui, !one, "Pages", "").on_hover_text("Media, Plan, Edit, Animate, Color, Audio and Export tabs in the top bar, each with its own layout").clicked() {
+        if menu::check(ui, !one, "Pages", "").on_hover_text("Edit, Color, Audio and Export tabs in the top bar, each with its own layout; Media, Plan and Animate are under Window ▸ Pages").clicked() {
             layout_ctl::set_one_window(self, false);
         }
         if menu::check(ui, one, "One Window", "").on_hover_text(crate::hotkeys::words("One workspace with no page tabs: every panel is in Window and Ctrl+P, and stays where you dock it")).clicked() {

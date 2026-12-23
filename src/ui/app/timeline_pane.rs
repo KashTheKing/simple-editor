@@ -123,7 +123,9 @@ pub(super) fn draw(app: &mut App, ui: &mut egui::Ui) {
     let mut zoom = app.timeline.zoom;
     // tools-panel: the tool groups lead the row, Premiere-style (right-click / long-press a group)
     let mut acts = Vec::new();
-    ui.horizontal(|ui| {
+    // (Aero's buttons are outlined: clear of the pane's edge and of the tabs above)
+    let margin = if crate::theme::aero() { egui::Margin { left: 6, right: 3, top: 4, bottom: 2 } } else { egui::Margin::ZERO };
+    egui::Frame::NONE.inner_margin(margin).show(ui, |ui| ui.horizontal(|ui| {
         let over = app.project.over_by();
         let (va, vb) = app.timeline.visible_span();
         let view = (va, vb, app.timeline.lanes_rect.width());
@@ -136,7 +138,7 @@ pub(super) fn draw(app: &mut App, ui: &mut egui::Ui) {
         let s = &app.settings;
         let flags = (s.snap, s.linked_selection, s.auto_close_gaps, s.assistant_follow);
         acts = toolbar(ui, &app.palette, flags, &mut zoom, view, over);
-    });
+    }));
     app.pending_actions.extend(acts);
     if zoom != app.timeline.zoom {
         // a set length zooms around the playhead while it is on screen, like Ctrl+wheel around the pointer

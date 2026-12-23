@@ -346,6 +346,18 @@ fn curve_y(y: f32) -> f64 {
     (1.0 - y as f64).clamp(0.0, 1.0)
 }
 
+/// A channel's curve on the graph: Luma in the text's colour, R / G / B as dark as it takes to stand out on a
+/// bright graph.
+fn curve_ink(rgb: [u8; 3], pal: &Palette) -> egui::Color32 {
+    let bg = [pal.bg.r(), pal.bg.g(), pal.bg.b()];
+    if rgb[0] == rgb[1] && rgb[1] == rgb[2] {
+        return pal.text;
+    }
+    let dim = |k: i32| rgb.map(|c| (c as f32 * (1.0 - k as f32 * 0.05)) as u8);
+    let c = (0..14).map(dim).find(|c| crate::theme::contrast(*c, bg) >= 4.0).unwrap_or(rgb);
+    egui::Color32::from_rgb(c[0], c[1], c[2])
+}
+
 /// Luma/R/G/B custom curves over the clip's `Curves` effect (created on first drag). Drag a point up or
 /// down; double-click the graph to reset the channel; ◆ keys the channel's three points.
 pub fn color_curves(ui: &mut egui::Ui, clip: &mut Clip, lt: f64, palette: &Palette, g: &mut Gesture) {
@@ -371,7 +383,7 @@ pub fn color_curves(ui: &mut egui::Ui, clip: &mut Clip, lt: f64, palette: &Palet
     let (_, i0, rgb) = CURVE_CHANNELS[ch];
     let side = ui.available_width().min(ui.available_height()).max(60.0);
     let (rect, r) = ui.allocate_exact_size(egui::vec2(side, side), egui::Sense::click_and_drag());
-    let col = egui::Color32::from_rgb(rgb[0], rgb[1], rgb[2]);
+    let col = curve_ink(rgb, palette);
     let defaults = [0.25, 0.5, 0.75];
     let ys: [f64; 3] = std::array::from_fn(|k| find_value(clip, EffectKind::Curves, i0 + k, defaults[k], lt));
     let at = |x: f64, y: f64| rect.left_bottom() + egui::vec2(x as f32 * rect.width(), -(y as f32) * rect.height());
@@ -387,7 +399,7 @@ pub fn color_curves(ui: &mut egui::Ui, clip: &mut Clip, lt: f64, palette: &Palet
     let pts = [at(0.0, 0.0), at(0.25, ys[0]), at(0.5, ys[1]), at(0.75, ys[2]), at(1.0, 1.0)];
     p.add(egui::Shape::line(pts.to_vec(), egui::Stroke::new(2.0, col)));
     for q in &pts[1..4] {
-        p.circle_filled(*q, 4.0, col);
+        p.circle(*q, 4.5, col, egui::Stroke::new(1.5, palette.bg));
     }
     if r.double_clicked() {
         for k in 0..3 {
@@ -523,5 +535,25 @@ mod tests {
         }
         assert!(!ctx.has_requested_repaint(), "assert_no_idle_repaint: colour curves");
         assert!(fresh.effects.is_empty(), "drawing the curves adds nothing");
+    }
+
+    /// Every curve stands out from the graph, on the dark looks and on Aero's white one.
+    #[test]
+    fn the_curves_show_on_every_graph() {
+        for name in std::iter::once("").chain(crate::theme::PRESETS.iter().copied()) {
+            let ov = crate::theme::preset(name).unwrap_or_default();
+            for look in ["cozy", "aero"] {
+                let ctx = ctx();
+                crate::theme::apply_visuals(&ctx, "dark", &ov, look);
+                let _ = ctx.run(egui::RawInput::default(), |_| {});
+                let pal = crate::theme::palette_with(&ctx, &ov);
+                for (ch, _, rgb) in CURVE_CHANNELS {
+                    let c = curve_ink(rgb, &pal);
+                    let r = crate::theme::contrast([c.r(), c.g(), c.b()], [pal.bg.r(), pal.bg.g(), pal.bg.b()]);
+                    assert!(r >= 3.0, "{name} {look} {ch}: {r}");
+                }
+            }
+            crate::theme::apply_visuals(&ctx(), "dark", &Default::default(), "cozy");
+        }
     }
 }

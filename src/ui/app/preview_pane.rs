@@ -234,10 +234,11 @@ pub(super) fn draw(app: &mut App, ui: &mut egui::Ui) {
 /// ---- ws:simplicity (changes 136-139): the assistant bubble ----
 /// With clips selected (and not playing), a small glass bubble sits at the bottom of the Preview: a line
 /// to type a request about the selection and a few one-tap suggestions. Sending goes to the Assistant
-/// with the selection as its context; the reply lands in the Assistant pane. Settings > General turns
-/// it off. Nothing selected or playing: nothing drawn, nothing repainted.
+/// with the selection as its context; the reply lands in the Assistant pane, and while that is on screen the bubble
+/// is not. Its × folds it to an Ask button in the corner (kept in Settings); Settings > General turns it off.
+/// Nothing selected or playing: nothing drawn, nothing repainted.
 fn assistant_bubble(app: &mut App, ui: &mut egui::Ui) {
-    if !app.settings.assistant_bubble || app.fullscreen || app.selection.is_empty() || app.player.is_playing() {
+    if !app.settings.assistant_bubble || app.fullscreen || app.selection.is_empty() || app.player.is_playing() || app.pane_drawn(Pane::Assistant) {
         return;
     }
     // over the picture, clear of the transport under it; out of the way of a tool that draws there and of a drag
@@ -252,13 +253,27 @@ fn assistant_bubble(app: &mut App, ui: &mut egui::Ui) {
     if area.width() < 260.0 || area.height() < 160.0 {
         return;
     }
+    let pal = app.palette;
+    if app.settings.assistant_bubble_small {
+        let at = egui::Rect::from_min_size(area.right_bottom() - egui::vec2(76.0, 38.0), egui::vec2(66.0, 28.0));
+        let mut child = ui.new_child(egui::UiBuilder::new().id_salt(bubble).max_rect(at).layout(egui::Layout::right_to_left(egui::Align::Center)));
+        let b = crate::ui::tools::primary_button(&mut child, &pal, crate::ui::tools::Glyph::Assistant, "Ask");
+        if b.on_hover_text("Ask the assistant about the selection").clicked() {
+            app.settings.assistant_bubble_small = false;
+            app.settings.save_async();
+        }
+        ui.data_mut(|d| d.insert_temp(bubble, child.min_rect()));
+        return;
+    }
     let n = app.selection.len();
     let what = if n == 1 { "this clip".to_string() } else { format!("these {n} clips") };
     let id = egui::Id::new("assistant_bubble_text");
     let mut text: String = ui.data(|d| d.get_temp(id)).unwrap_or_default();
     let w = (area.width() - 32.0).min(460.0);
     let mut send: Option<String> = None;
-    let pal = app.palette;
+    let mut typed = false;
+    let mut fold = false;
+    let ideas = bubble_ideas(&app.project, &app.selection);
     // (part of the pane, not an area of its own: windows and menus cover it. As high as it was last time)
     let h = was.map_or(80.0, |r| r.height());
     let at = egui::Rect::from_min_size(egui::pos2(area.center().x - w / 2.0, area.bottom() - 10.0 - h), egui::vec2(w, h));
@@ -281,18 +296,21 @@ fn assistant_bubble(app: &mut App, ui: &mut egui::Ui) {
                 ui.set_width(w - 20.0);
                 ui.horizontal(|ui| {
                     let hint = format!("Ask about {what}…");
-                    let te = ui.add(egui::TextEdit::singleline(&mut text).hint_text(hint).desired_width(w - 110.0));
+                    let te = ui.add(egui::TextEdit::singleline(&mut text).hint_text(hint).desired_width(w - 142.0));
                     let enter = te.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-                    let go = crate::ui::tools::primary_button(ui, &pal, crate::ui::tools::Glyph::Assistant, "Ask");
-                    if (enter || go.clicked()) && !text.trim().is_empty() {
-                        send = Some(std::mem::take(&mut text));
+                    let ready = !text.trim().is_empty();
+                    let go = ui.add_enabled_ui(ready, |ui| crate::ui::tools::primary_button(ui, &pal, crate::ui::tools::Glyph::Assistant, "Ask")).inner;
+                    if (enter || go.clicked()) && ready {
+                        (send, typed) = (Some(std::mem::take(&mut text)), true);
                     }
+                    let x = crate::ui::tools::icon_button(ui, &pal, bubble.with("fold"), crate::ui::tools::Glyph::Cross, "Fold to a small Ask button (Settings ▸ General turns it off)", false);
+                    fold = x.clicked();
                 });
                 ui.horizontal_wrapped(|ui| {
                     // (one short row where the Preview is wide enough: it is there to be looked at)
                     ui.spacing_mut().item_spacing = egui::vec2(6.0, 4.0);
                     ui.spacing_mut().button_padding.x = 7.0;
-                    for s in ["Cut the silences", "Match the colours", "Add captions", "Make it punchier"] {
+                    for s in ideas {
                         if ui.small_button(egui::RichText::new(s).size(12.0)).clicked() {
                             send = Some(format!("{s} for {what}"));
                         }
@@ -305,12 +323,29 @@ fn assistant_bubble(app: &mut App, ui: &mut egui::Ui) {
         ui.data_mut(|d| d.insert_temp(bubble, now));
         ui.ctx().request_repaint(); // (only when it changed: in its place next frame)
     }
-    ui.data_mut(|d| d.insert_temp(id, text));
+    if fold {
+        app.settings.assistant_bubble_small = true;
+        app.settings.save_async();
+    }
     if let Some(req) = send {
         if let Err(e) = super::assistant_ctl::ask(app, &req) {
             app.toast(format!("The assistant couldn't take that: {e}"));
+            if typed {
+                text = req; // (busy with the last one: the words are not lost)
+            }
         }
     }
+    ui.data_mut(|d| d.insert_temp(id, text));
+}
+
+/// The bubble's one-tap requests that make sense for the selection: silences and captions need sound, colours a
+/// picture that was filmed.
+fn bubble_ideas(p: &Project, sel: &[Id]) -> Vec<&'static str> {
+    let has = |f: &dyn Fn(ClipKind) -> bool| sel.iter().filter_map(|&id| p.clip(id)).any(|c| f(c.kind));
+    let sound = has(&|k| matches!(k, ClipKind::Audio | ClipKind::Video | ClipKind::Sequence));
+    let picture = has(&|k| matches!(k, ClipKind::Video | ClipKind::Image | ClipKind::Sequence));
+    let all = [("Cut the silences", sound), ("Match the colours", picture), ("Add captions", sound), ("Make it punchier", true)];
+    all.into_iter().filter(|(_, on)| *on).map(|(s, _)| s).collect()
 }
 
 /// The bar's speed menu, Reverse and Loop (`ui::media_bar`). A speed plays at it, keeping the direction;

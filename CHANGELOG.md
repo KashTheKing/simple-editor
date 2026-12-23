@@ -4,16 +4,17 @@
 
 ### A new look: Aero
 - **Aero** is the default look: a bright sky behind glass panes, glossy buttons, full-colour icons in the Library, bigger text and targets. Settings that still had Cozy move over once; Cozy and Sharp are in Settings ▸ Appearance.
-- **Navigator**: hold Alt alone for a card with every page, the everyday panels and jobs, and a search box over every command. Let go over a tile to run it.
+- **Navigator**: hold Alt alone for a card with every page, the everyday panels and jobs, and a search box over every command. Let go over a tile to run it, or press the key it shows.
 - **Status line** along the bottom: what is selected and how long it is, the tool, snapping, playing or paused.
 - **Page bar** with Edit, Color, Audio and Export; Media, Plan and Animate are in Window ▸ Pages ▸ Show in the page bar. The **Window menu** lists eight panels, the rest under More panels with a filter. The **Gallery** shows four tabs, the rest under More. Color wheels, curves and scopes share one strip.
 - **Timeline**: the mouse wheel zooms around the pointer (Shift sideways, Ctrl up and down, Alt track height; Settings ▸ General turns it off), and on a Mac's trackpad two fingers pan as before. **Z** zooms to the selection and back. The view keeps the whole project in sight until you zoom or scroll. The time on screen replaces the zoom slider. A double-click on the ruler shows everything, one on a gap selects it. Wider trim edges, a name on the snap line, hatched locked tracks, bigger track buttons, and the volume line and fade handles only on the clip under the pointer or selected.
-- **M** always adds a marker to the timeline, and so does the flag above it; Add Marker on Clip is in the clip's menu. A message offers Undo instead of the Markers panel opening.
-- **Voiceover** is one big Record button; after a take a card offers Keep or Again.
-- **Ask about the selection** in a small box over the Preview. The **Inspector** is quiet when nothing is selected, with the project's settings one click away.
+- **M** always adds a marker to the timeline, and so does the flag above it; Add Marker on Clip is in the clip's menu, for a playhead over the clip. A message offers Undo instead of the Markers panel opening.
+- **Voiceover** is one big Record button, which leads to the input list while no input is picked; after a take a card offers Keep or Again.
+- **Ask about the selection** in a small box over the Preview: its × folds it to an Ask button in the corner, and it stays away while the Assistant panel is on screen. The **Inspector** is quiet when nothing is selected, with the project's settings one click away.
 - **Plain words find commands** ("cut", "slow motion", "louder"). Plain names: Device Preview, Export Progress, Project Notes, References, Pre-render.
 - A clean timeline import skips the report, and What's New is a message with a button.
-- The wheel over a tab bar slides its tabs.
+- The wheel over a tab bar slides its tabs, and the tab in front is always whole.
+- Each timeline tab keeps its own zoom. The Audio page gives the Library and the Gallery back as they were.
 
 ### macOS
 - **Simple Editor runs on Macs**: macOS 13 or later, Apple silicon and Intel, one app in a disk image. It has the features of the Windows app; what it can't do yet is at the end of this list. Projects open on both systems and find their media by folder and name, also XML, EDL and Shotcut files.
