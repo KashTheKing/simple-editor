@@ -1095,3 +1095,8 @@ A button that opens a panel/pane/window (e.g. the top-right Performance button) 
   box with the keyboard (Option types letters). Closing it gives the keyboard back: it stayed on the search box and every
   shortcut was dead.
 - Looking at it without a desktop: `SE_MAC_PROBE` steps `hold Option => 600`, `ui x.png` in a copy of `scripts/skydive-walk.sh`.
+- `src/ui/app/live_tests.rs` draws whole frames of the App without a window (`Live`): who gets a key first, what a page leaves
+  behind, whether a text is cut off (`texts()` gives each one's visible part). State shared by the whole process has to be
+  per thread in tests then (`media_sync::rescan`), or one App takes what another test waits for.
+- Panes that fill their edges (Preview, Source, Timeline) get `theme::aero_sheet` + `aero_edge`, never the rounded frame.
+  egui_tiles counts on 20 pt scroll arrows: `top_bar_right_ui` takes the padding down for them.

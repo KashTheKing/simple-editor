@@ -107,14 +107,14 @@ Pulled forward from CHANGELOG.md — mark new completions here as they land.
   `reports/`). The second half serves "Skydive", an agent with only screenshots, mouse and keyboard, and with it
   anybody who prefers typing a value to dragging.
   - Done: the native backends, the bundle, the scripts' `.sh` twins, CI for both systems (written, never run on GitHub);
-    `cargo test` 3071 passed on an M1 Pro, `--selftest` OK, `scripts/skydive-walk.sh` 16 of 16 cases.
+    `cargo test` 3167 passed on an M1 Pro, `--selftest` OK, `scripts/skydive-walk.sh` 16 of 16 cases.
   - Open: Skydive's own run on a real desktop (`plans/mac-port/skydive-tests.md`); a run of the Windows build, which is only
     type-checked here (`scripts/check-windows.sh`); signing and notarising with the owner's identity; publishing the Mac
     files of se-html, se-matte, se-sam2 and demucs and committing their manifests; re-hosting the pinned FFmpeg
     (one person's site); an Intel Mac and macOS 13 to 26.
   - Open, quality: background removal "Best" is unusably slow on a Mac (BiRefNet runs on the CPU, 8 to 20 s a frame;
     a smaller general model is the fix); the frame cache on 8 GB Macs; `.fcpxml`; an "a new version is out" notice.
-  - **Size (arm64 / x64, before the last merges): 19,952,496 / 22,120,448 B.** Mac rows in `size_log.csv` start with
+  - **Size (arm64 / x64, before the last merges): 19,952,496 / 22,120,448 B; arm64 with #178 (the Aero look): 22,234,304 B.** Mac rows in `size_log.csv` start with
     `macos-` and are only compared with each other. No new third-party library in the Windows exe.
 
 - [ ] **Creator Kit** (shipped in 1.2.0, 2026-11-12; the web-snapshot / fake-mouse follow-up too) - HTML + CSS layers, assistant skills, shader effects / transitions from files, the
