@@ -159,7 +159,7 @@ fn a_missing_root_reads_offline_and_comes_back() {
     let cache = Cache::new(EXTS, |_| None);
     let (here, there) = (t.path(), gone.to_string_lossy().into_owned());
     cache.set_roots([here.as_str(), there.as_str()].into_iter());
-    assert_eq!(cache.online(&there), None, "unknown until checked");
+    assert_ne!(cache.online(&there), Some(true), "unknown until checked (by the watcher's own first pass at the soonest)");
     cache.poll(); // (the watcher's own first pass may have been quicker)
     assert_eq!(cache.online(&there), Some(false));
     assert_eq!(cache.online(&here), Some(true));

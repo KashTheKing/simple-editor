@@ -92,7 +92,7 @@ jobs:
             export APPDATA="$RUNNER_TEMP/appdata" LOCALAPPDATA="$RUNNER_TEMP/localappdata"
             mkdir -p "$APPDATA" "$LOCALAPPDATA"
           fi
-          cargo test --locked -- --skip bench
+          scripts/ci-tests.sh
       # the app's own crate is rebuilt every time: caching it would only fill the 10 GB
       - name: Trim the cache
         if: always()

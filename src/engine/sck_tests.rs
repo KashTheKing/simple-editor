@@ -369,7 +369,7 @@ fn close(a: [i32; 3], b: (u8, u8, u8)) -> bool {
 /// whatever size it takes meanwhile, black where it no longer is, and its last picture once it has closed.
 #[test]
 fn a_window_is_recorded_through_its_resizes() {
-    if !allowed() {
+    if !allowed() || crate::mac::sys::virtual_machine() {
         return;
     }
     const BLUE: (u8, u8, u8) = (109, 181, 84); // sRGB (30, 120, 220)
@@ -435,6 +435,9 @@ fn a_listed_window_has_a_thumbnail() {
     if !allowed() {
         return;
     }
+    if crate::mac::sys::virtual_machine() {
+        return; // its display has colours of its own, when it answers at all
+    }
     let Some(win) = Helper::start("se-helper-thumb") else { return };
     let mut got = Vec::new();
     kit::thumbnails(&[0, win.window], (112, 70), |id, f| got.push((id, f)));
@@ -443,9 +446,6 @@ fn a_listed_window_has_a_thumbnail() {
     }
     let [(id, f)] = &got[..] else { panic!("{} pictures", got.len()) };
     assert_eq!((*id, f.size), (win.window, [112, 70]));
-    if crate::mac::sys::virtual_machine() {
-        return; // its display has colours of its own
-    }
     let red = &f.rgba[(35 * 112 + 80) * 4..][..3];
     assert!(red.iter().zip([200, 40, 40]).all(|(a, b)| (*a as i32 - b).abs() < 5), "{red:?}");
 }

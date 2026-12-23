@@ -4513,7 +4513,8 @@ mod tests {
         assert!(!p.is_playing() && p.time() == 0.0, "buffering does not move the clock");
         assert_eq!(p.video_report(1.0), (true, 1.0));
         // a bigger window than the cache looks ahead is capped by it, never unreachable
-        wait_until("the most it looks ahead", || p.video_report(60.0).0 || p.video_report(60.0).1 > 0.5);
+        p.preroll(60.0);
+        wait_until("the most it looks ahead", || p.video_report(60.0).0);
         // an edit in flight: not ready until the render thread has drained it and looked again
         let project = lock(&p.shared.project).clone();
         let sent0 = p.shared.sent.load(Ordering::Acquire);
