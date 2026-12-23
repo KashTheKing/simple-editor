@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Screen recording
+- **A second recording in the same session no longer crashes the app** (Windows): the system's capture library could be unloaded after the first one.
+- A window recorded the moment it opens is recorded at its real size (macOS).
+
 ### A new look: Aero
 - **Aero** is the default look: a bright sky behind glass panes, glossy buttons, full-colour icons in the Library, bigger text and targets. Settings that still had Cozy move over once; Cozy and Sharp are in Settings ▸ Appearance.
 - **Navigator**: hold Alt alone for a card with every page, the everyday panels and jobs, and a search box over every command. Let go over a tile to run it, or press the key it shows.
