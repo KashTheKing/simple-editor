@@ -5208,11 +5208,14 @@ mod tests {
             });
         };
         frame(&mut state);
-        let t0 = std::time::Instant::now();
-        for _ in 0..10 {
-            frame(&mut state);
-        }
-        let ms = t0.elapsed().as_secs_f64() * 1000.0 / 10.0;
+        // (the quickest of ten: the other tests share the processor, and what this looks for is in every frame)
+        let ms = (0..10)
+            .map(|_| {
+                let t0 = std::time::Instant::now();
+                frame(&mut state);
+                t0.elapsed().as_secs_f64() * 1000.0
+            })
+            .fold(f64::MAX, f64::min);
         println!("library: 1000 assets, list view: {ms:.2} ms/frame");
         assert_eq!(state.visible.len(), 1000);
         // ponytail: every row is still laid out (no show_rows virtualisation, the tree is not
