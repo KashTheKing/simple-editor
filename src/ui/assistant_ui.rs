@@ -1087,6 +1087,7 @@ pub fn skill_window(ctx: &egui::Context, state: &mut AssistantState, running: bo
                 }
             });
         });
+    crate::ui::esc_closes(ctx, &mut open);
     if !open || cancel {
         state.skill_draft = None;
     }
@@ -1468,6 +1469,7 @@ pub fn preview_window(ctx: &egui::Context, state: &mut AssistantState) {
                 }
             }
         });
+    crate::ui::esc_closes(ctx, &mut open);
     if !open {
         state.preview = None;
         state.preview_tex = None;

@@ -78,11 +78,16 @@ impl Run {
         if let Ok(mut c) = self.child.lock() {
             if let Some(c) = c.as_mut() {
                 // a `.cmd` shim's real agent (node) is a grandchild: kill the whole tree, not just cmd.exe
+                #[cfg(windows)]
                 let _ = crate::media::ffpipe::command(Path::new("taskkill"))
                     .args(["/PID", c.id().to_string().as_str(), "/T", "/F"])
                     .stdout(Stdio::null())
                     .stderr(Stdio::null())
                     .status();
+                #[cfg(target_os = "macos")]
+                if matches!(c.try_wait(), Ok(None)) {
+                    crate::mac::proc::kill_tree(c.id());
+                }
                 let _ = c.kill();
             }
         }
@@ -193,6 +198,7 @@ pub fn claude_args(mcp_config: &str, model: &str, effort: &str, resume: Option<&
 
 /// `name` on PATH as given, `.exe` or `.cmd` (npm installs `claude.cmd` / `codex.cmd`); an absolute or
 /// relative path that exists is returned as is.
+#[cfg(windows)]
 pub fn which(name: &str) -> Option<PathBuf> {
     let p = Path::new(name);
     if p.components().count() > 1 {
@@ -211,6 +217,24 @@ pub fn which(name: &str) -> Option<PathBuf> {
     None
 }
 
+/// `name` on PATH or in the folders installers use: an app opened from Finder gets only the system's PATH,
+/// not the one the user's shell sets up.
+#[cfg(target_os = "macos")]
+pub fn which(name: &str) -> Option<PathBuf> {
+    use std::os::unix::fs::PermissionsExt;
+    let runs = |p: &PathBuf| p.metadata().is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0);
+    if Path::new(name).components().count() > 1 {
+        return Some(PathBuf::from(name)).filter(runs);
+    }
+    crate::mac::shellpath::dirs(true).into_iter().map(|d| d.join(name)).find(runs)
+}
+
+#[cfg(target_os = "macos")]
+pub fn claude_exe() -> Option<PathBuf> {
+    which("claude")
+}
+
+#[cfg(windows)]
 pub fn claude_exe() -> Option<PathBuf> {
     which("claude").or_else(|| {
         let p = PathBuf::from(std::env::var_os("USERPROFILE")?).join(".local").join("bin").join("claude.exe");
@@ -404,6 +428,8 @@ fn run_child(
             cmd.arg(a);
         }
     }
+    #[cfg(target_os = "macos")]
+    cmd.env("PATH", crate::mac::shellpath::path(true)); // npm's are `env node` scripts
     if let Some((name, value)) = key.filter(|(n, v)| !n.trim().is_empty() && !v.is_empty()) {
         cmd.env(name.trim(), value);
     }
@@ -445,10 +471,11 @@ fn run_child(
 }
 
 // ---------------------------------------------------------------------------------------------------
-// API key in Windows Credential Manager
+// API key in Windows Credential Manager (macOS: the login keychain)
 
 const CRED_TARGET: &str = "SimpleEditor/assistant";
 
+#[cfg(windows)]
 pub fn key_load() -> Option<String> {
     use windows::core::HSTRING;
     use windows::Win32::Security::Credentials::{CredFree, CredReadW, CREDENTIALW, CRED_TYPE_GENERIC};
@@ -470,6 +497,7 @@ pub fn key_load() -> Option<String> {
     String::from_utf8(bytes).ok().filter(|s| !s.is_empty())
 }
 
+#[cfg(windows)]
 pub fn key_save(key: &str) -> Result<(), String> {
     use windows::core::PWSTR;
     use windows::Win32::Security::Credentials::{CredWriteW, CREDENTIALW, CRED_PERSIST_LOCAL_MACHINE, CRED_TYPE_GENERIC};
@@ -488,10 +516,37 @@ pub fn key_save(key: &str) -> Result<(), String> {
     unsafe { CredWriteW(&cred, 0) }.map_err(|e| e.to_string())
 }
 
+#[cfg(windows)]
 pub fn key_delete() {
     use windows::core::HSTRING;
     use windows::Win32::Security::Credentials::{CredDeleteW, CRED_TYPE_GENERIC};
     let _ = unsafe { CredDeleteW(&HSTRING::from(CRED_TARGET), CRED_TYPE_GENERIC, None) };
+}
+
+/// Is a key stored? (Without reading it: macOS may ask the user before it hands one out.)
+#[cfg(target_os = "macos")]
+pub fn key_stored() -> bool {
+    crate::mac::keychain::exists(CRED_TARGET)
+}
+
+#[cfg(windows)]
+pub fn key_stored() -> bool {
+    key_load().is_some()
+}
+
+#[cfg(target_os = "macos")]
+pub fn key_load() -> Option<String> {
+    crate::mac::keychain::load(CRED_TARGET)
+}
+
+#[cfg(target_os = "macos")]
+pub fn key_save(key: &str) -> Result<(), String> {
+    crate::mac::keychain::save(CRED_TARGET, key.trim())
+}
+
+#[cfg(target_os = "macos")]
+pub fn key_delete() {
+    crate::mac::keychain::delete(CRED_TARGET);
 }
 
 #[cfg(test)]

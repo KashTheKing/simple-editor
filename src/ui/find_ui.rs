@@ -86,6 +86,8 @@ pub fn jump_for(hit: &Hit) -> Jump {
 pub struct FindState {
     pub open: bool,
     pub query: String,
+    /// The result Enter goes to (Up / Down move it).
+    pub sel: usize,
 }
 
 /// Non-blocking Ctrl+F window body: a query field and a results list. Returns the chosen `Hit`'s `Jump`
@@ -101,9 +103,18 @@ pub fn window(ctx: &egui::Context, state: &mut FindState, p: &Project) -> Option
         let resp =
             ui.add(egui::TextEdit::singleline(&mut state.query).hint_text("Search clips, markers, cues, sequences…"));
         resp.request_focus();
+        if resp.changed() {
+            state.sel = 0;
+        }
         let hits = find(p, &state.query);
+        let moved = ui.input(|i| {
+            let down = i.key_pressed(egui::Key::ArrowDown);
+            state.sel = (state.sel + down as usize).min(hits.len().saturating_sub(1));
+            state.sel -= (i.key_pressed(egui::Key::ArrowUp) && state.sel > 0) as usize;
+            down || i.key_pressed(egui::Key::ArrowUp)
+        });
         if ui.input(|i| i.key_pressed(egui::Key::Enter)) {
-            if let Some(h) = hits.first() {
+            if let Some(h) = hits.get(state.sel) {
                 jump = Some(jump_for(h));
             }
         }
@@ -112,14 +123,18 @@ pub fn window(ctx: &egui::Context, state: &mut FindState, p: &Project) -> Option
             if hits.is_empty() && !state.query.trim().is_empty() {
                 ui.weak("No matches");
             }
-            for h in &hits {
+            for (i, h) in hits.iter().enumerate() {
                 let kind = match h.kind {
                     HitKind::Clip => "Clip",
                     HitKind::Marker => "Marker",
                     HitKind::Cue => "Cue",
                     HitKind::Sequence => "Sequence",
                 };
-                if ui.selectable_label(false, format!("{kind}  {}", h.text)).clicked() {
+                let r = ui.selectable_label(i == state.sel, format!("{kind}  {}", h.text));
+                if moved && i == state.sel {
+                    r.scroll_to_me(None);
+                }
+                if r.clicked() {
                     jump = Some(jump_for(h));
                 }
             }
@@ -164,6 +179,30 @@ mod tests {
         assert_eq!(hits2[0].kind, HitKind::Clip);
         assert!(find(&p, "").is_empty());
         assert!(find(&p, "nope-nothing-matches-this").is_empty());
+    }
+
+    /// Down goes to the second match, Enter jumps there; a new query starts at its first.
+    #[test]
+    fn arrows_pick_the_result_enter_opens() {
+        use crate::ui::menu::typed;
+        let (ctx, p) = (egui::Context::default(), seeded());
+        let mut st = FindState { open: true, ..Default::default() };
+        let mut got = None;
+        let mut draw = |ctx: &egui::Context| got = got.take().or(window(ctx, &mut st, &p));
+        typed::frame(&ctx, vec![], &mut draw);
+        typed::text(&ctx, "bea", &mut draw);
+        for key in [egui::Key::ArrowDown, egui::Key::ArrowDown, egui::Key::ArrowDown] {
+            typed::press(&ctx, key, &mut draw);
+        }
+        typed::press(&ctx, egui::Key::ArrowUp, &mut draw);
+        typed::press(&ctx, egui::Key::Enter, &mut draw);
+        assert_eq!(got.map(|j| j.kind), Some(HitKind::Cue), "marker, cue, sequence: three down stop at the last, one up");
+        assert!(!st.open);
+        st = FindState { open: true, query: "bea".into(), sel: 2 };
+        let mut draw = |ctx: &egui::Context| drop(window(ctx, &mut st, &p));
+        typed::frame(&ctx, vec![], &mut draw);
+        typed::text(&ctx, "t", &mut draw);
+        assert_eq!(st.sel, 0);
     }
 
     #[test]

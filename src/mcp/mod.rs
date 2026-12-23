@@ -171,6 +171,7 @@ impl Server {
 /// copy of the socket: when the connection's thread closed it, it stayed open, and the client's next
 /// request on that keep-alive connection was never read nor refused. It looked like a frozen UI
 /// (perf-bench: `playback.seek` timed out after 300 s while the UI thread was idle).
+#[cfg(windows)]
 pub(crate) fn clone_socket(s: &TcpStream) -> std::io::Result<TcpStream> {
     use std::os::windows::io::AsRawSocket;
     use windows::Win32::Foundation::{SetHandleInformation, HANDLE, HANDLE_FLAGS, HANDLE_FLAG_INHERIT};
@@ -179,6 +180,12 @@ pub(crate) fn clone_socket(s: &TcpStream) -> std::io::Result<TcpStream> {
     unsafe { SetHandleInformation(HANDLE(c.as_raw_socket() as _), HANDLE_FLAG_INHERIT.0, HANDLE_FLAGS(0)) }
         .map_err(std::io::Error::other)?;
     Ok(c)
+}
+
+/// (std's clone is close-on-exec here already)
+#[cfg(not(windows))]
+pub(crate) fn clone_socket(s: &TcpStream) -> std::io::Result<TcpStream> {
+    s.try_clone()
 }
 
 /// The `claude mcp add` command line shown in the settings UI. `port` is the configured one; while the
@@ -551,7 +558,10 @@ mod tests {
         let (server, _) = l.accept().unwrap();
         let reader = super::clone_socket(&server).unwrap(); // as `handle_connection` does
         // a long-lived child, like a decoder's ffmpeg pipe
+        #[cfg(windows)]
         let mut child = std::process::Command::new("cmd").args(["/c", "ping -n 8 127.0.0.1 >nul"]).spawn().unwrap();
+        #[cfg(not(windows))]
+        let mut child = std::process::Command::new("sleep").arg("8").spawn().unwrap();
         drop((server, reader));
         client.set_read_timeout(Some(std::time::Duration::from_secs(3))).unwrap();
         let got = client.read(&mut [0u8; 8]);

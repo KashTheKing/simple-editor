@@ -50,6 +50,12 @@ impl Onboarding {
         }
     }
 
+    /// FFmpeg was just installed: look again.
+    #[cfg(target_os = "macos")]
+    pub fn recheck_ffmpeg(&mut self) {
+        self.ffmpeg = None;
+    }
+
     /// The cards in order: Screens only with more than one monitor.
     pub fn cards(&self) -> Vec<Card> {
         let mut c = vec![Card::Workspace];
@@ -179,6 +185,7 @@ pub fn show(ctx: &egui::Context, st: &mut Onboarding, settings: &Settings, hotke
                 });
             });
         });
+    crate::ui::esc_closes(ctx, &mut open);
     if !open && out.is_none() {
         out = Some(Outcome::Dismiss);
     }
@@ -192,7 +199,7 @@ fn workspace_card(ui: &mut egui::Ui, st: &mut Onboarding) {
     ui.columns(2, |cols| {
         let cards = [
             (false, "Pages", "Media, Plan, Edit, Animate, Color, Audio and Export tabs in the top bar, each with its own layout"),
-            (true, "One window", "One workspace, no page tabs: every panel is in Window and Ctrl+P, and stays where you dock it"),
+            (true, "One window", crate::hotkeys::words("One workspace, no page tabs: every panel is in Window and Ctrl+P, and stays where you dock it")),
         ];
         for (ui, (one, name, text)) in cols.iter_mut().zip(cards) {
             let on = st.one_window == one;
@@ -246,11 +253,21 @@ fn ffmpeg_card(ui: &mut egui::Ui, st: &mut Onboarding) {
     ui.horizontal(|ui| {
         let color = if found { ui.visuals().selection.bg_fill } else { ui.visuals().warn_fg_color };
         glyph_label(ui, if found { Glyph::Dot } else { Glyph::Cross }, color);
+        #[cfg(target_os = "macos")] // a long home folder must not stretch the window
+        ui.add(egui::Label::new(&text).truncate()).on_hover_text(&text);
+        #[cfg(windows)]
         ui.label(text);
     });
     if found {
         ui.weak("Exports, proxies, conversions and imports of unusual formats are all ready.");
     } else {
+        #[cfg(target_os = "macos")]
+        {
+            ui.weak("Playback of common formats works without it, but exports, proxies, conversions and some imports need it.");
+            ui.add_space(6.0);
+            crate::ui::app::programs_ctl::card(ui);
+        }
+        #[cfg(windows)]
         ui.weak(
             "Playback of common formats works without it (Media Foundation), but exports, proxies, \
              conversions and some imports need it. Put ffmpeg.exe and ffprobe.exe next to \
@@ -290,7 +307,8 @@ fn keys_card(ui: &mut egui::Ui, hotkeys: &Hotkeys) -> bool {
 fn template_card(ui: &mut egui::Ui, st: &mut Onboarding, settings: &Settings) {
     ui.heading("Start with a format");
     ui.add_space(4.0);
-    ui.radio_value(&mut st.template, None, "Keep the default - 1920×1080 at 60 fps");
+    let p = crate::model::Project::new();
+    ui.radio_value(&mut st.template, None, format!("Keep the default - {}×{} at {:.0} fps", p.width, p.height, p.fps));
     egui::ScrollArea::vertical().max_height(150.0).show(ui, |ui| {
         for (i, p) in PRESETS.iter().enumerate() {
             ui.horizontal(|ui| {
@@ -305,12 +323,17 @@ fn template_card(ui: &mut egui::Ui, st: &mut Onboarding, settings: &Settings) {
             settings.project_templates.len()
         ));
     }
+    // (a Mac needs nothing here: Finder's Open With lists every installed app that opens the file)
+    #[cfg(windows)]
     ui.add_space(6.0);
+    #[cfg(windows)]
     ui.separator();
+    #[cfg(windows)]
     ui.checkbox(
         &mut st.install_context_menu,
         "Add \"Edit with Simple Editor\" to Explorer's right-click menu for videos",
     );
+    #[cfg(windows)]
     ui.weak(
         "Opt-in: the registry entry is written only when you press Finish with this ticked (never from a \
          debug build, never twice). Settings ▸ General adds or removes it later.",
@@ -424,5 +447,20 @@ mod tests {
             }
             assert!(!ctx.has_requested_repaint(), "idle welcome window (card {step}) requested a repaint");
         }
+    }
+
+    /// "Keep the default" names the format a new project really has.
+    #[test]
+    fn the_default_format_is_the_new_projects() {
+        let ctx = egui::Context::default();
+        ctx.set_fonts(crate::theme::test_fonts());
+        let mut st = fresh();
+        let out = ctx.run(egui::RawInput::default(), |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| template_card(ui, &mut st, &Settings::default()));
+        });
+        let p = crate::model::Project::new();
+        let want = format!("Keep the default - {}×{} at {:.0} fps", p.width, p.height, p.fps);
+        let said = out.shapes.iter().any(|c| matches!(&c.shape, egui::Shape::Text(t) if t.galley.text() == want));
+        assert!(said, "{want}");
     }
 }

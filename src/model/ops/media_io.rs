@@ -12,7 +12,7 @@ impl Project {
         let key = self
             .assets
             .iter()
-            .find(|a| a.path.eq_ignore_ascii_case(path))
+            .find(|a| crate::paths::same(&a.path, path))
             .map_or(path, |a| a.path.as_str())
             .to_string();
         if io.is_default() {
@@ -21,7 +21,7 @@ impl Project {
             self.media_io.insert(key.clone(), io);
         }
         let mut n = 0;
-        for a in self.assets.iter_mut().filter(|a| a.path.eq_ignore_ascii_case(&key)) {
+        for a in self.assets.iter_mut().filter(|a| crate::paths::same(&a.path, &key)) {
             n += 1;
             if let Some(coded) = coded.filter(|c| c.0 > 0 && c.1 > 0) {
                 (a.width, a.height) = io.display_size(coded, file_rot);
@@ -31,7 +31,7 @@ impl Project {
     }
     /// The override in effect for `path` (default = none).
     pub fn media_io_of(&self, path: &str) -> MediaIo {
-        self.media_io.iter().find(|(k, _)| k.eq_ignore_ascii_case(path)).map(|(_, v)| *v).unwrap_or_default()
+        self.media_io.iter().find(|(k, _)| crate::paths::same(k, path)).map(|(_, v)| *v).unwrap_or_default()
     }
 }
 

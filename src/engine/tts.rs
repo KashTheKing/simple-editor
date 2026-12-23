@@ -16,12 +16,14 @@ use std::sync::{Arc, Mutex, OnceLock};
 pub type ProbedWav = Arc<Mutex<Option<Result<Asset, String>>>>;
 
 /// A PowerShell single-quoted literal (the only escape inside one is a doubled quote).
+#[cfg(windows)]
 fn ps_quote(s: &str) -> String {
     format!("'{}'", s.replace('\'', "''"))
 }
 
 /// The script `speak_to_wav` runs: load System.Speech, pick `voice` (when given), synthesize `text`
 /// straight into `out`. Pure - see `tts_speak_builds_expected_powershell_command`.
+#[cfg(windows)]
 pub fn script(text: &str, voice: Option<&str>, out: &Path) -> String {
     let mut s = String::from(
         "Add-Type -AssemblyName System.Speech; $s = New-Object System.Speech.Synthesis.SpeechSynthesizer; ",
@@ -37,7 +39,19 @@ pub fn script(text: &str, voice: Option<&str>, out: &Path) -> String {
     s
 }
 
+/// macOS's own voices, through `say`: a 22.05 kHz mono 16-bit WAV like SAPI's. Not spawned here.
+#[cfg(target_os = "macos")]
+pub fn command(text: &str, voice: Option<&str>, out: &Path) -> Command {
+    let mut c = ffpipe::command(Path::new("/usr/bin/say"));
+    if let Some(v) = voice.map(str::trim).filter(|v| !v.is_empty()) {
+        c.args(["-v", v]);
+    }
+    c.args(["--file-format=WAVE", "--data-format=LEI16@22050", "-o"]).arg(out).arg("--").arg(text);
+    c
+}
+
 /// The `powershell.exe` invocation for `script`, windowless (`ffpipe::command`). Not spawned here.
+#[cfg(windows)]
 pub fn command(text: &str, voice: Option<&str>, out: &Path) -> Command {
     let mut c = ffpipe::command(Path::new("powershell.exe"));
     c.args(["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command"]).arg(script(text, voice, out));
@@ -45,7 +59,8 @@ pub fn command(text: &str, voice: Option<&str>, out: &Path) -> Command {
 }
 
 // ---- ws:addon-voice ----
-/// Which synthesiser speaks: the built-in Windows voices, or an add-on (`tts_addon`).
+/// Which synthesiser speaks: the built-in Windows voices (`Windows` is the system's own voices, so on macOS
+/// `say`'s; the saved id stays "windows"), or an add-on (`tts_addon`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Engine {
@@ -66,7 +81,10 @@ impl Engine {
     }
     pub fn label(self) -> &'static str {
         match self {
+            #[cfg(windows)]
             Engine::Windows => "Windows",
+            #[cfg(target_os = "macos")]
+            Engine::Windows => "macOS",
             Engine::Kokoro => "Kokoro",
             Engine::Chatterbox => "Chatterbox",
         }
@@ -74,6 +92,10 @@ impl Engine {
     pub fn parse(s: &str) -> Option<Engine> {
         let s = s.trim();
         if s.eq_ignore_ascii_case("sapi") {
+            return Some(Engine::Windows);
+        }
+        #[cfg(target_os = "macos")]
+        if s.eq_ignore_ascii_case("macos") {
             return Some(Engine::Windows);
         }
         Engine::ALL.into_iter().find(|e| e.id().eq_ignore_ascii_case(s))
@@ -94,7 +116,7 @@ impl Engine {
         if self.available() {
             (self, None)
         } else {
-            (Engine::Windows, Some(format!("{} voices are not installed; used a Windows voice", self.label())))
+            (Engine::Windows, Some(format!("{} voices are not installed; used a {} voice", self.label(), Engine::Windows.label())))
         }
     }
 }
@@ -168,7 +190,7 @@ fn finish_wav(parts: &[PathBuf], speed: f32, pitch: f32, rate: u32, out: &Path, 
             .or_else(|_| std::fs::copy(&parts[0], out).map(|_| ()))
             .map_err(|e| e.to_string());
     }
-    let ffmpeg = ffpipe::ffmpeg_exe().ok_or("ffmpeg.exe not found")?;
+    let ffmpeg = ffpipe::ffmpeg_exe().ok_or(ffpipe::missing("ffmpeg.exe not found"))?;
     let mut c = ffpipe::command(&ffmpeg);
     c.args(["-v", "error", "-y"]);
     for p in parts {
@@ -241,7 +263,7 @@ pub fn remove_clone(name: &str) -> Result<(), String> {
 
 /// ffmpeg: `src` from `start`, 15 s at most, as a 24 kHz mono 16-bit WAV (the runner's reference format).
 fn to_reference(src: &Path, start: f64, out: &Path) -> Result<(), String> {
-    let ffmpeg = ffpipe::ffmpeg_exe().ok_or("ffmpeg.exe not found")?;
+    let ffmpeg = ffpipe::ffmpeg_exe().ok_or(ffpipe::missing("ffmpeg.exe not found"))?;
     let o = ffpipe::command(&ffmpeg)
         .args(["-v", "error", "-y", "-ss", &format!("{:.3}", start.max(0.0)), "-t", "15", "-i"])
         .arg(src)
@@ -318,10 +340,13 @@ fn synth(speech: &Speech, engine: Engine, tmp: &Path, out: &Path, prog: &Progres
                 .stdout(Stdio::null())
                 .stderr(Stdio::piped())
                 .spawn()
-                .map_err(|e| format!("powershell: {e}"))?;
+                .map_err(|e| format!("{}: {e}", if cfg!(windows) { "powershell" } else { "say" }))?;
             let tail = export::stderr_tail(&mut child);
             export::wait_ffmpeg(&mut child, tail, prog)?;
             if std::fs::metadata(&wav).map(|m| m.len()).unwrap_or(0) <= 44 {
+                #[cfg(target_os = "macos")]
+                return Err("no speech was written (is that voice still installed?)".into());
+                #[cfg(windows)]
                 return Err("no speech was written (is a SAPI voice installed?)".into());
             }
             vec![wav]
@@ -381,9 +406,29 @@ pub fn voice_list(engine: Engine) -> Vec<Voice> {
     }
 }
 
+/// `say`'s voice names, queried once per process.
+#[cfg(target_os = "macos")]
+pub fn voices() -> &'static [String] {
+    static V: OnceLock<Vec<String>> = OnceLock::new();
+    V.get_or_init(|| match ffpipe::command(Path::new("/usr/bin/say")).args(["-v", "?"]).stdin(Stdio::null()).output() {
+        Ok(o) => parse_say_voices(&String::from_utf8_lossy(&o.stdout)),
+        Err(_) => Vec::new(),
+    })
+}
+
+/// The names out of `say -v ?`: `Eddy (English (US)) en_US    # Hello! My name is Eddy.`
+#[cfg(target_os = "macos")]
+fn parse_say_voices(list: &str) -> Vec<String> {
+    list.lines()
+        .filter_map(|l| l.split(" # ").next()?.trim().rsplit_once(char::is_whitespace))
+        .map(|(name, _locale)| name.trim().to_string())
+        .collect()
+}
+
 /// Installed SAPI voice names, queried once per process (about a second of powershell) - only ever
 /// called when the Speech panel is first opened, never at startup. Empty when powershell or
 /// System.Speech is unavailable; the combo then offers just "(default)".
+#[cfg(windows)]
 pub fn voices() -> &'static [String] {
     static V: OnceLock<Vec<String>> = OnceLock::new();
     V.get_or_init(|| {
@@ -413,6 +458,20 @@ mod tests {
     use super::*;
 
     #[test]
+    #[cfg(target_os = "macos")]
+    fn tts_speak_runs_say() {
+        let c = command("-v is not a flag here", Some(" Alva "), Path::new("/out/it's here.wav"));
+        assert_eq!(c.get_program(), "/usr/bin/say");
+        let args: Vec<String> = c.get_args().map(|a| a.to_string_lossy().into_owned()).collect();
+        assert_eq!(args[..2], ["-v", "Alva"]);
+        assert_eq!(args[args.len() - 4..], ["-o", "/out/it's here.wav", "--", "-v is not a flag here"]);
+        assert!(!command("x", Some("  "), Path::new("o.wav")).get_args().any(|a| a == "-v"));
+        let list = "Alva                sv_SE    # Hej! Jag heter Alva.\nEddy (English (US)) en_US    # Hello! # 1\nMajed               ar_001   # x\n";
+        assert_eq!(parse_say_voices(list), ["Alva", "Eddy (English (US))", "Majed"]);
+    }
+
+    #[test]
+    #[cfg(windows)]
     fn tts_speak_builds_expected_powershell_command() {
         let out = Path::new("C:\\out\\it's here.wav");
         let s = script("Hello, it's me", Some("Microsoft Zira Desktop"), out);

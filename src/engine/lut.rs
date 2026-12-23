@@ -131,7 +131,8 @@ fn resolve_in(path: &str, project_luts: Option<&std::path::Path>, lib_luts: &std
     if p.is_file() {
         return p.to_path_buf();
     }
-    let Some(name) = p.file_name() else { return p.to_path_buf() };
+    let stored = crate::paths::of(path);
+    let Some(name) = stored.file_name() else { return p.to_path_buf() };
     project_luts.into_iter().chain([lib_luts]).map(|d| d.join(name)).find(|c| c.is_file()).unwrap_or(p.to_path_buf())
 }
 

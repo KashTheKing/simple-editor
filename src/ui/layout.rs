@@ -1479,6 +1479,11 @@ impl egui_tiles::Behavior<Pane> for Behaviour<'_> {
         }
         self.panes.push((*pane, ui.max_rect()));
         (self.draw)(ui, *pane);
+        // usability: several keys go to the pane under the pointer (Delete, Copy, Paste): mark it
+        if crate::ui::always_show() && self.hovered == Some(*pane) {
+            let accent = ui.visuals().selection.stroke.color.gamma_multiply(0.5);
+            ui.painter().rect_stroke(ui.max_rect(), 0.0, egui::Stroke::new(1.0, accent), egui::StrokeKind::Inside);
+        }
         egui_tiles::UiResponse::None
     }
     fn tab_title_for_pane(&mut self, pane: &Pane) -> egui::WidgetText {
@@ -1650,7 +1655,7 @@ impl egui_tiles::Behavior<Pane> for Behaviour<'_> {
             // the theme's override_text_color is baked into the title galley: force the tab's own colour
             ui.painter().galley_with_override_text_color(tp, galley, text_color);
             // ---- ws:timeline-tabs ----: each timeline drawn like a pane tab - the active one in the accent
-            // (cozy) or the active tab fill and outline (sharp), the others lit on hover; × while hovered
+            // (cozy) or the active tab fill and outline (sharp), the others lit on hover; × fainter at rest
             let on = egui_tiles::TabState { active: true, ..Default::default() };
             for (i, g) in strip.into_iter().enumerate() {
                 let (x, rect, close_r) = spots[i];
@@ -1680,7 +1685,9 @@ impl egui_tiles::Behavior<Pane> for Behaviour<'_> {
                     text_color
                 };
                 ui.painter().galley(egui::pos2(x, inner.center().y - g.size().y / 2.0), g, color);
-                if closable && names[i].1 && hovered {
+                if closable && names[i].1 {
+                    // at rest as faint as the + beside the tabs: a click there closes the tab either way
+                    let color = if hovered { color } else { color.gamma_multiply(0.6) };
                     if hot[i].1 {
                         let fill = color.gamma_multiply(0.2);
                         ui.painter().rect_filled(close_r.shrink2(egui::vec2(1.0, 5.0)), 3.0, fill);
@@ -2950,6 +2957,10 @@ mod tests {
 
     /// One frame of `show` in a bare 1200x800 window.
     fn frame(ctx: &egui::Context, l: &mut Layout, chrome: &Chrome, events: Vec<egui::Event>, t: f64) -> Shown {
+        frame_out(ctx, l, chrome, events, t).0
+    }
+
+    fn frame_out(ctx: &egui::Context, l: &mut Layout, chrome: &Chrome, events: Vec<egui::Event>, t: f64) -> (Shown, egui::FullOutput) {
         let input = egui::RawInput {
             screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1200.0, 800.0))),
             time: Some(t),
@@ -2957,10 +2968,40 @@ mod tests {
             ..Default::default()
         };
         let mut out = Shown::default();
-        let _ = ctx.run(input, |ctx| {
+        let full = ctx.run(input, |ctx| {
             egui::CentralPanel::default().show(ctx, |ui| out = show(ctx, ui, l, chrome, &mut |_, _| {}, &mut |_| {}));
         });
-        out
+        (out, full)
+    }
+
+    // ---- usability ----
+    /// "Keep controls visible" outlines the pane under the pointer, the one Delete and Copy go to; never without
+    /// the setting, and it asks for no repaint.
+    #[test]
+    fn the_pane_that_has_the_keys_is_outlined_when_asked() {
+        let ctx = egui::Context::default();
+        ctx.set_fonts(crate::theme::test_fonts());
+        let icons = BTreeMap::new();
+        let chrome =
+            Chrome { icons: &icons, tab_bar: None, cozy: true, editing: None, locked: false, monitors: 1, timelines: vec![] };
+        let mut l = Layout::default_layout();
+        frame(&ctx, &mut l, &chrome, vec![], 0.0);
+        let at = egui::Event::PointerMoved(egui::pos2(600.0, 300.0));
+        let mut outlined = |ev: Vec<egui::Event>, t: f64| {
+            let out = frame_out(&ctx, &mut l, &chrome, ev, t).1;
+            let col = ctx.style().visuals.selection.stroke.color.gamma_multiply(0.5);
+            let n = out.shapes.iter().filter(|c| matches!(&c.shape, egui::Shape::Rect(r) if r.stroke.color == col)).count();
+            n
+        };
+        assert_eq!(outlined(vec![at.clone()], 0.1), 0);
+        crate::ui::set_always_show(true);
+        assert_eq!(outlined(vec![at], 0.2), 1);
+        outlined(vec![egui::Event::PointerGone], 0.3);
+        assert_eq!(outlined(vec![], 0.4), 0);
+        for i in 0..5 {
+            outlined(vec![], 1.0 + i as f64);
+        }
+        assert!(!ctx.has_requested_repaint());
     }
 
     fn button(pos: egui::Pos2, pressed: bool) -> egui::Event {
@@ -3006,6 +3047,16 @@ mod tests {
             *t += 1.0; // two clicks this close together would read as a double-click (maximise)
             got
         };
+        // usability: the pointer is nowhere near, and the × that closes a tab is on it (none on Main)
+        let out = frame_out(&ctx, &mut l, &chrome, vec![], t).1;
+        let cross = |part: egui::Id| {
+            let (r, want) = (ctx.read_response(part).unwrap().rect, Glyph::Cross.icon().unwrap().to_string());
+            out.shapes.iter().any(|c| match &c.shape {
+                egui::Shape::Text(t) => t.galley.text() == want && r.expand(1.0).contains(t.visual_bounding_rect().center()),
+                _ => false,
+            })
+        };
+        assert!(cross(tab.with(("tl_close", 1))) && cross(tab.with(("tl_close", 2))) && !cross(tab.with(("tl_tab", 0))));
         let primary = egui::PointerButton::Primary;
         assert_eq!(click(&mut l, at(tab.with(("tl_tab", 1))), primary, &mut t), vec![TabCmd::Switch(1)]);
         let active = click(&mut l, at(tab.with(("tl_tab", 0))), primary, &mut t);

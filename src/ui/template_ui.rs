@@ -374,6 +374,7 @@ pub fn builder_window(ctx: &egui::Context, st: &mut BuilderState) -> Option<Buil
                 act = builder_body(ui, st);
             });
         });
+    crate::ui::esc_closes(ctx, &mut open);
     if !open {
         act = Some(BuildAct::Cancel);
     }

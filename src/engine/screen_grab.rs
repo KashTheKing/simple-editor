@@ -116,6 +116,12 @@ impl Preview {
     pub fn start(source: CaptureSource, cursor: bool) -> Option<Preview> {
         let slot = FrameSlot::new(true);
         let mut p = Preview { source: source.clone(), cursor, slot: slot.clone(), child: None, app: None };
+        // macOS: every source, a camera too, is an `engine::sck` capture (there is no gdigrab to fall back to)
+        #[cfg(target_os = "macos")]
+        if let Some((t, crop)) = crate::engine::capture::capture_target(&source) {
+            p.app = AppCapture::preview(t, crop, cursor, PREVIEW_FPS, slot).ok();
+            return Some(p);
+        }
         // a screen (or a region inside one) previews through WGC too: the GPU crops and halves it, so a
         // 1440p screen at 30 fps costs what a 480 px frame costs (a gdigrab preview took ~80 % of a core)
         use crate::engine::wgc::{AppCapture, Target};
@@ -174,6 +180,7 @@ pub fn windows() -> Vec<String> {
 }
 
 /// Calls `f(hwnd, title)` for each recordable window until it returns true.
+#[cfg(windows)]
 pub(crate) fn for_each_window(mut f: impl FnMut(windows::Win32::Foundation::HWND, &str) -> bool) {
     use windows::core::BOOL;
     use windows::Win32::Foundation::{HWND, LPARAM};
@@ -209,6 +216,17 @@ pub(crate) fn for_each_window(mut f: impl FnMut(windows::Win32::Foundation::HWND
     }
 }
 
+/// A window id in `HWND`'s shape (`.0`): a `CGWindowID`.
+#[cfg(target_os = "macos")]
+#[derive(Clone, Copy)]
+pub(crate) struct WindowId(pub isize);
+
+/// Calls `f(window id, title)` for each recordable window until it returns true.
+#[cfg(target_os = "macos")]
+pub(crate) fn for_each_window(mut f: impl FnMut(WindowId, &str) -> bool) {
+    let _ = crate::mac::screen::windows().iter().any(|w| f(WindowId(w.id as isize), w.title.trim_end()));
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -225,6 +243,10 @@ mod tests {
     /// stores nothing at all, and it picks up again when someone looks.
     #[test]
     fn idle_preview_is_live_and_pauses() {
+        #[cfg(target_os = "macos")]
+        if !crate::engine::wgc::tests::allowed() {
+            return;
+        }
         if ffpipe::ffmpeg_exe().is_none() {
             return;
         }
@@ -247,10 +269,12 @@ mod tests {
         assert_eq!(f.size, [320, 180]);
     }
     /// A small window in the top-left corner whose colour the bench flips (white <-> black).
+    #[cfg(windows)]
     struct Flash {
         hwnd: windows::Win32::Foundation::HWND,
     }
 
+    #[cfg(windows)]
     impl Flash {
         fn new() -> Flash {
             use windows::Win32::UI::WindowsAndMessaging::*;
@@ -296,6 +320,7 @@ mod tests {
         }
     }
 
+    #[cfg(windows)]
     impl Drop for Flash {
         fn drop(&mut self) {
             unsafe {
@@ -305,6 +330,7 @@ mod tests {
     }
 
     /// Mean brightness of the frame's centre (the flash fills it).
+    #[cfg(windows)]
     fn centre_brightness(f: &Frame) -> f32 {
         let [w, h] = f.size;
         let (cx, cy) = (w / 2, h / 2);
@@ -319,6 +345,7 @@ mod tests {
     }
 
     /// Flip the flash `n` times; per flip, the time until a stored frame shows the new colour.
+    #[cfg(windows)]
     fn lag_ms(slot: &FrameSlot, flash: &Flash, n: usize) -> Vec<f64> {
         let mut out = Vec::new();
         let mut white = false;
@@ -343,6 +370,7 @@ mod tests {
         out
     }
 
+    #[cfg(windows)]
     fn report(name: &str, slot: &FrameSlot, flash: &Flash) {
         let g0 = slot.generation();
         let t0 = Instant::now();
@@ -363,6 +391,7 @@ mod tests {
     /// 33 ms UI frame for the time on screen).
     #[test]
     #[ignore]
+    #[cfg(windows)]
     fn preview_bench() {
         let flash = Flash::new();
         flash.paint(false);

@@ -69,6 +69,9 @@ const RULER_H: f32 = 22.0;
 const SUB_LANE_H: f32 = 20.0;
 const EDGE_W: f32 = 6.0;
 const HANDLE_H: f32 = 4.0;
+/// How far a press on a volume line or a fade handle travels before it is a drag and not a click. Well under
+/// egui's own 6 pt: one point of the line is over 1 dB, so a short drag has to count.
+const GRAB_SLOP: f32 = 2.0;
 const SNAP_PX: f32 = 8.0;
 /// Scrollbar strip thickness (points).
 const HBAR_H: f32 = 10.0;
@@ -89,6 +92,8 @@ const HTML_CLIP: Color32 = Color32::from_rgb(104, 82, 184);
 const MINI_GRAPH_H: f32 = 48.0;
 /// Insertion gutter shown when clips are dragged past the first/last row.
 const GUTTER_H: f32 = 5.0;
+/// Seconds an empty timeline shows.
+const EMPTY_FIT: f64 = 30.0;
 /// Marker flag size on the ruler / inside clips.
 const FLAG_W: f32 = 7.0;
 /// (major tick, minor tick) seconds; the first major that spans >= 80 px wins.
@@ -132,8 +137,12 @@ pub struct TimelineState {
     pub drag_key: String,
     /// Content rect (lanes area, excluding header & ruler) from the last frame - used by the app for file drops.
     pub lanes_rect: egui::Rect,
+    /// An empty timeline still to be fitted to the first clips it gets: Some(it was drawn empty), None = done.
+    first_fit: Option<bool>,
     /// Active move/trim gesture.
     drag: Option<Drag>,
+    /// A volume line or fade handle pressed, and where: a click until the pointer moves `GRAB_SLOP`.
+    grab: Option<(Id, Handle, Pos2)>,
     /// The user panned/zoomed while playing: stop following the playhead until it is back in view.
     user_panned: bool,
     /// Rubber band in progress: (press origin, add to the selection instead of replacing it).
@@ -207,7 +216,9 @@ impl Default for TimelineState {
             drag_len: 3.0,
             drag_key: String::new(),
             lanes_rect: egui::Rect::NOTHING,
+            first_fit: Some(false),
             drag: None,
+            grab: None,
             user_panned: false,
             band: None,
             selected_marker: None,
@@ -283,9 +294,10 @@ impl TimelineState {
         }
         None
     }
-    /// Fit [0, duration] into `avail_w` points.
+    /// Fit [0, duration] into `avail_w` points; `EMPTY_FIT` seconds with nothing to fit.
     pub fn zoom_to_fit(&mut self, duration: f64, avail_w: f32) {
-        let d = duration.max(1.0) as f32;
+        let d = if duration > 0.0 { duration.max(1.0) } else { EMPTY_FIT } as f32;
+        self.first_fit = (duration <= 0.0).then_some(false);
         self.zoom = ((avail_w - 20.0).max(50.0) / d).clamp(0.5, 2000.0);
         self.scroll_x = 0.0;
     }
@@ -405,6 +417,16 @@ pub struct TimelineResponse {
     pub edit_labels: bool,
     /// "Import Subtitles…" from the subtitle lane's right-click - the app runs the file dialog.
     pub import_subtitles: bool,
+    /// Clips dragged and let go where they could not go, so they are back where they were - the app says so.
+    pub no_room: bool,
+}
+
+/// The parts of a clip that change its sound or picture level when dragged.
+#[derive(Clone, Copy, PartialEq)]
+enum Handle {
+    Volume,
+    FadeIn,
+    FadeOut,
 }
 
 struct Drag {
@@ -443,10 +465,11 @@ enum Gesture {
     /// Rate-stretch one clip by dragging an edge: the source window (`src_len` source seconds) is kept
     /// and the speed follows the new duration.
     Stretch { id: Id, start: bool, edge: f64, src_len: f64, changed: bool },
-    /// Drag the volume line of an audio clip vertically.
-    Volume { id: Id, changed: bool },
-    /// Drag a fade handle horizontally (`out` = fade-out, else fade-in).
-    Fade { id: Id, out: bool, changed: bool },
+    /// Drag the volume line of an audio clip vertically. `off` = how far from the line it was pressed, so
+    /// the line moves with the pointer instead of jumping to it.
+    Volume { id: Id, off: f32, changed: bool },
+    /// Drag a fade handle horizontally (`out` = fade-out, else fade-in); `off` as in `Volume`, in seconds.
+    Fade { id: Id, out: bool, off: f64, changed: bool },
     /// Drag the keyframe diamond(s) at clip-local time `t`: horizontally = time (every property keyed there),
     /// vertically = the value of curve-editor property `prop` (value-lane mode only), mapped through the
     /// value `range` captured at press so the diamond does not chase the pointer as the range grows.
@@ -588,6 +611,58 @@ enum Act {
     SetTrackAudioEdges(usize, Option<f32>, Option<bool>),
 }
 
+impl Act {
+    /// History row of the Acts that push their undo step up front; the others set theirs once they worked.
+    fn label(&self, p: &Project) -> &'static str {
+        match self {
+            Act::SplitAt(_) => "Split",
+            Act::RemoveTrack(_) => "Delete track",
+            Act::RemoveTracks(_) => "Delete tracks",
+            Act::Mute(ti) => match p.tracks.get(*ti).map(|t| (t.kind, t.muted)) {
+                Some((TrackKind::Video, false)) => "Hide track",
+                Some((TrackKind::Video, true)) => "Show track",
+                Some((_, true)) => "Unmute track",
+                _ => "Mute track",
+            },
+            Act::Solo(_) => "Solo track",
+            Act::DropAsset(..) => "Place media",
+            Act::Label(_) | Act::LabelToAsset => "Label",
+            Act::ToggleEffect(_) => "Toggle effect",
+            Act::StretchToScreen => "Stretch to screen",
+            Act::FitToScreen => "Fit to screen",
+            Act::Transform(_) => "Transform",
+            Act::SetEase(..) | Act::EaseBlock(..) => "Easing",
+            Act::DelKeys(..) => "Delete keyframe",
+            Act::DelBlock(..) => "Delete keyframe block",
+            Act::PenKey(..) => "Add keyframe",
+            Act::RemoveTransition(_) => "Remove transition",
+            Act::RemoveTransitions(_) => "Remove transitions",
+            Act::SetTransitionsKind(..) => "Transition type",
+            Act::SetTransitionsEase(..) => "Transition easing",
+            Act::MoveTransition(..) => "Move transition",
+            Act::AddMarker(_) | Act::AddRangeMarker(..) => "Add marker",
+            Act::RenameMarker(..) => "Rename marker",
+            Act::DelMarker(_) => "Delete marker",
+            Act::MarkerLabel(..) | Act::MarkerCategory(..) => "Marker label",
+            Act::AddZone(_) => "Add effect zone",
+            Act::Bus(_) => "Audio bus",
+            Act::ReplaceContainerMedia(_) | Act::ReplaceContainerPair(_) => "Replace media",
+            Act::CloseGap(..)
+            | Act::Unnest(_)
+            | Act::ReplaceClip(_)
+            | Act::SaveTransition(_)
+            | Act::RenameTrack(..)
+            | Act::SetTrackColor(..)
+            | Act::ReorderTrack(..)
+            | Act::SetTrackWaveform(..)
+            | Act::DuplicateTrack(_)
+            | Act::Layout(_)
+            | Act::Censor(_)
+            | Act::SetTrackAudioEdges(..) => "",
+        }
+    }
+}
+
 mod arm;
 mod cue_lane;
 mod zone_lane; // ws:zones-markers
@@ -689,6 +764,19 @@ pub fn show(ui: &mut egui::Ui, state: &mut TimelineState, mut c: TimelineCtx<'_>
     let header = Rect::from_min_max(pos2(full.left(), lanes.top()), pos2(lanes.left(), full.bottom()));
     let body = Rect::from_min_max(pos2(full.left(), lanes.top()), lanes.max);
     state.lanes_rect = lanes;
+    // the first clips of an empty timeline come into view whole; after that the zoom is the user's
+    if let Some(was_empty) = state.first_fit {
+        // (a file still being read has no length yet)
+        let reading = |cl: &Clip| c.project.asset(cl.asset).is_some_and(|a| crate::engine::import::is_probing(&a.path));
+        if c.project.tracks.iter().all(|t| t.clips.is_empty()) {
+            state.first_fit = Some(true);
+        } else if !was_empty || !c.project.all_clips().any(|(_, cl)| reading(cl)) {
+            state.first_fit = None;
+            if was_empty && state.x_at(c.project.duration()) > lanes.right() {
+                state.zoom_to_fit(c.project.view_len().max(EMPTY_FIT), lanes.width());
+            }
+        }
+    }
     if c.playing {
         state.ensure_visible(*c.playhead);
     } else {
@@ -704,6 +792,7 @@ pub fn show(ui: &mut egui::Ui, state: &mut TimelineState, mut c: TimelineCtx<'_>
     if escape {
         state.band = None;
         state.gap_sel = None;
+        state.grab = None;
         if let Some(d) = state.drag.take() {
             *c.project = d.before;
         }
@@ -836,8 +925,22 @@ pub fn show(ui: &mut egui::Ui, state: &mut TimelineState, mut c: TimelineCtx<'_>
     let mut start_spacer = false;
     let mut start_move: Option<Id> = None;
     let mut start_trim: Option<(Id, bool)> = None;
-    let mut start_vol: Option<Id> = None;
-    let mut start_fade: Option<(Id, bool)> = None;
+    // the pressed volume line / fade handle: `start_grab` once it is dragged, `tapped` when it was only clicked
+    let mut start_grab: Option<(Id, Handle, Pos2)> = None;
+    let mut tapped: Option<(Id, Handle)> = None;
+    if let Some((cid, h, origin)) = state.grab {
+        let moved = pointer.map_or(0.0, |p| p.distance(origin));
+        // held still for a while first (egui then calls it a drag too): one point is enough
+        let held = ui.input(|i| i.pointer.is_decidedly_dragging());
+        if moved > GRAB_SLOP || (held && moved >= 1.0) {
+            start_grab = state.grab.take();
+        } else if !primary_down {
+            tapped = Some((cid, h));
+            state.grab = None;
+        }
+    }
+    let grabbing =
+        start_grab.is_some() || matches!(&state.drag, Some(Drag { g: Gesture::Volume { .. } | Gesture::Fade { .. }, .. }));
     let mut start_key: Option<(Id, f64, Option<usize>)> = None;
     let mut start_block: Option<(Id, usize, bool)> = None;
     let block_hits: Vec<(Id, usize, Rect)> = Vec::new(); // ws:animator: no bars on clips
@@ -962,7 +1065,8 @@ pub fn show(ui: &mut egui::Ui, state: &mut TimelineState, mut c: TimelineCtx<'_>
             let is_html = clip.uses_asset() && c.project.asset(clip.asset).is_some_and(|a| a.html.is_some());
             let mut slow_tip: Option<(Rect, String)> = None;
             let mut color = label_color(c.project, clip_label, if is_html { HTML_CLIP } else { pal.clip_color(clip.kind) });
-            if !clip.enabled || !active {
+            let dimmed = !clip.enabled || !active;
+            if dimmed {
                 color = color.gamma_multiply(0.5);
             }
             let cr = CornerRadius::same(pal.clip_rounding as u8);
@@ -984,7 +1088,7 @@ pub fn show(ui: &mut egui::Ui, state: &mut TimelineState, mut c: TimelineCtx<'_>
             }
             if !detailed {
                 if c.selection.contains(&clip.id) {
-                    lp.rect_stroke(rect, cr, Stroke::new(2.0, pal.selection), StrokeKind::Inside);
+                    selected_outline(&lp, rect, cr, &pal);
                 }
                 continue;
             }
@@ -1027,7 +1131,8 @@ pub fn show(ui: &mut egui::Ui, state: &mut TimelineState, mut c: TimelineCtx<'_>
                         .map_or(16.0 / 9.0, |a| a.width as f32 / a.height as f32)
                 };
                 if let Some(th) = c.thumbs.as_deref_mut() {
-                    draw_filmstrip(&lp, ui.ctx(), state, clip, aspect, &path_at, rect, vis.shrink(1.0), th);
+                    let tint = Color32::WHITE.gamma_multiply(if dimmed { 0.4 } else { 1.0 });
+                    draw_filmstrip(&lp, ui.ctx(), state, clip, aspect, &path_at, rect, vis.shrink(1.0), th, tint);
                 }
             } else if c.view.thumbs && clip.text.as_ref().is_some_and(|t| !t.text.trim().is_empty()) {
                 // a text clip's picture: its own words in its own colour on a dark strip, under the name row
@@ -1054,7 +1159,12 @@ pub fn show(ui: &mut egui::Ui, state: &mut TimelineState, mut c: TimelineCtx<'_>
                 }
             }
             let name_pc = lp.with_clip_rect(vis.shrink(1.0));
-            let name_pos = pos2(vis.left() + 4.0, rect.top() + 2.0);
+            let mut name_pos = pos2(vis.left() + 4.0, rect.top() + 2.0);
+            if !clip.enabled {
+                // switched off by itself (a hidden track says so in its header)
+                draw_glyph(&name_pc, Rect::from_min_size(name_pos, vec2(15.0, 15.0)), Glyph::EyeOff, pal.text);
+                name_pos.x += 18.0;
+            }
             if clip.kind == ClipKind::Sequence {
                 let badge = Rect::from_min_size(name_pos, vec2(15.0, 15.0));
                 draw_glyph(&name_pc, badge, Glyph::Sequence, pal.text);
@@ -1245,7 +1355,7 @@ pub fn show(ui: &mut egui::Ui, state: &mut TimelineState, mut c: TimelineCtx<'_>
                 lp.rect_stroke(rect, cr, Stroke::new(1.5, col), StrokeKind::Outside);
             }
             if selected {
-                lp.rect_stroke(rect, cr, Stroke::new(2.0, pal.selection), StrokeKind::Inside);
+                selected_outline(&lp, rect, cr, &pal);
             } else if linked_sel.contains(&clip.id) {
                 lp.rect_stroke(rect, cr, Stroke::new(1.0, pal.selection), StrokeKind::Inside);
             }
@@ -1261,6 +1371,34 @@ pub fn show(ui: &mut egui::Ui, state: &mut TimelineState, mut c: TimelineCtx<'_>
             // Blade is on the toolbar now); with the Blade active a hairline shows where a click cuts.
             // The later marker_hits registration still wins hit-testing over it.
             let br = ui.interact(vis, cid, Sense::click_and_drag());
+            if br.drag_started_by(egui::PointerButton::Primary) {
+                start_move = Some(clip.id);
+            }
+            // a click on the volume line is a click on the clip: only dragging it changes the level
+            let vol = (clip.kind == ClipKind::Audio)
+                .then_some(pointer)
+                .flatten()
+                .filter(|p| p.x >= vis.left() && p.x <= vis.right())
+                .and_then(|p| {
+                    let lt = (state.time_at(p.x) - clip.start).clamp(0.0, clip.duration);
+                    let y = rect.bottom() - db_frac(gain_db(clip.volume.at(lt) as f32)) * rect.height();
+                    let vr = Rect::from_x_y_ranges(vis.x_range(), (y - 4.0)..=(y + 4.0)).intersect(vis);
+                    vr.is_positive().then(|| ui.interact(vr, cid.with("vol"), Sense::click_and_drag()))
+                })
+                .map(|r| r.on_hover_cursor(CursorIcon::ResizeVertical));
+            let mut clicked = br.clicked() || tapped == Some((clip.id, Handle::Volume));
+            let mut double_clicked = br.double_clicked();
+            let br = match vol {
+                Some(r) => {
+                    if let Some(p) = pressed_at(ui, &r) {
+                        state.grab = Some((clip.id, Handle::Volume, p));
+                    }
+                    clicked |= r.clicked() && !grabbing;
+                    double_clicked |= r.double_clicked() && !grabbing;
+                    br.union(r)
+                }
+                None => br,
+            };
             // ws:parity-editing: a commented clip gets a folded corner, and hovering shows the note
             if !clip.comment.is_empty() {
                 let (tr, s) = (rect.right_top(), 7.0_f32.min(rect.height() * 0.4));
@@ -1284,7 +1422,7 @@ pub fn show(ui: &mut egui::Ui, state: &mut TimelineState, mut c: TimelineCtx<'_>
                     lp.vline(state.x_at(t).clamp(vis.left(), vis.right()), vis.y_range(), Stroke::new(1.0, pal.accent));
                 }
             }
-            if br.clicked() {
+            if clicked {
                 // razor / marker tools act where the pointer is instead of selecting
                 let (snap_on, zoom, ph) = (c.snap, state.zoom, *c.playhead);
                 match c.tool {
@@ -1311,7 +1449,7 @@ pub fn show(ui: &mut egui::Ui, state: &mut TimelineState, mut c: TimelineCtx<'_>
                     _ => click = Some(clip.id),
                 }
             }
-            if br.double_clicked() {
+            if double_clicked {
                 c.selection.clear();
                 c.selection.push(clip.id);
                 let html = clip.uses_asset() && c.project.asset(clip.asset).is_some_and(|a| a.html.is_some());
@@ -1323,9 +1461,6 @@ pub fn show(ui: &mut egui::Ui, state: &mut TimelineState, mut c: TimelineCtx<'_>
                     *c.playhead = snap_playhead(state.time_at(p.x).max(0.0), c.snap, state.zoom, c.project);
                     out.seeked = true;
                 }
-            }
-            if br.drag_started_by(egui::PointerButton::Primary) {
-                start_move = Some(clip.id);
             }
             let cm = ClipMenu {
                 id: clip.id,
@@ -1358,23 +1493,6 @@ pub fn show(ui: &mut egui::Ui, state: &mut TimelineState, mut c: TimelineCtx<'_>
                         state.mini_graph_open.remove(i);
                     }
                     None => state.mini_graph_open.push(clip.id),
-                }
-            }
-            if clip.kind == ClipKind::Audio {
-                if let Some(pos) = pointer {
-                    if pos.x >= vis.left() && pos.x <= vis.right() {
-                        let lt = (state.time_at(pos.x) - clip.start).clamp(0.0, clip.duration);
-                        let y = rect.bottom() - db_frac(gain_db(clip.volume.at(lt) as f32)) * rect.height();
-                        let vr = Rect::from_x_y_ranges(vis.x_range(), (y - 4.0)..=(y + 4.0)).intersect(vis);
-                        if vr.is_positive() {
-                            let r = ui
-                                .interact(vr, cid.with("vol"), Sense::drag())
-                                .on_hover_cursor(CursorIcon::ResizeVertical);
-                            if r.drag_started_by(egui::PointerButton::Primary) {
-                                start_vol = Some(clip.id);
-                            }
-                        }
-                    }
                 }
             }
             if rect.width() >= 3.0 * EDGE_W {
@@ -1412,16 +1530,22 @@ pub fn show(ui: &mut egui::Ui, state: &mut TimelineState, mut c: TimelineCtx<'_>
             if clip.kind != ClipKind::Adjustment {
                 let fi_x = (rect.left() + clip.fade_in as f32 * state.zoom).min(rect.right());
                 let fo_x = (rect.right() - clip.fade_out as f32 * state.zoom).max(rect.left());
-                for (hx, is_out, salt) in [(fi_x, false, "fi"), (fo_x, true, "fo")] {
+                for (hx, h, salt) in [(fi_x, Handle::FadeIn, "fi"), (fo_x, Handle::FadeOut, "fo")] {
                     let fr = Rect::from_center_size(pos2(hx, rect.top() + 3.0), vec2(10.0, 10.0)).intersect(lanes);
                     if !fr.is_positive() {
                         continue;
                     }
-                    let r =
-                        ui.interact(fr, cid.with(salt), Sense::drag()).on_hover_cursor(CursorIcon::ResizeHorizontal);
-                    if r.drag_started_by(egui::PointerButton::Primary) {
-                        start_fade = Some((clip.id, is_out));
+                    let r = ui
+                        .interact(fr, cid.with(salt), Sense::click_and_drag())
+                        .on_hover_cursor(CursorIcon::ResizeHorizontal);
+                    if let Some(p) = pressed_at(ui, &r) {
+                        state.grab = Some((clip.id, h, p));
                     }
+                    if tapped == Some((clip.id, h)) || (r.clicked() && !grabbing) {
+                        click = Some(clip.id);
+                    }
+                    rclick |= r.secondary_clicked();
+                    menu::context(&r, |ui| clip_menu(ui, &cm, &mut act, &mut false, &mut out.edit_labels));
                 }
             }
             // the menu's Actions run on the selection: a right-click retargets it, like a click would
@@ -1490,6 +1614,16 @@ pub fn show(ui: &mut egui::Ui, state: &mut TimelineState, mut c: TimelineCtx<'_>
                     }
                     menus::acts(ui, &[Some(crate::hotkeys::Action::AddTransition)]);
                 });
+            }
+        }
+
+        // the edit point the trim keys act on, while an edge is still there: ] the end before it, [ the start after
+        if let Some(ep) = state.edit_point.filter(|e| e.track == ti) {
+            let near = |t: f64| (t - ep.t).abs() < ABUT_EPS;
+            if track.clips.iter().any(|cl| near(cl.start) || near(cl.end())) {
+                // (clear of the duplicate-source bar along the clip's bottom)
+                let y = Rangef::new(row.top() + 2.0, row.bottom() - 6.0);
+                edit_bracket(&lp, state.x_at(ep.t), y, ep.side, &pal);
             }
         }
 
@@ -1847,7 +1981,7 @@ pub fn show(ui: &mut egui::Ui, state: &mut TimelineState, mut c: TimelineCtx<'_>
             });
         }
         if r.secondary_clicked() {
-            (c.undo)(c.project, "");
+            (c.undo)(c.project, if is_out { "Clear Out point" } else { "Clear In point" });
             if is_out {
                 c.project.out_point = None;
             } else {
@@ -1988,7 +2122,7 @@ pub fn show(ui: &mut egui::Ui, state: &mut TimelineState, mut c: TimelineCtx<'_>
     }
     state.sel_tracks.retain(|id| c.project.tracks.iter().any(|t| t.id == *id));
     if !state.sel_tracks.is_empty()
-        && !ui.ctx().wants_keyboard_input()
+        && !crate::ui::typing(ui.ctx())
         && ui.input_mut(|i| {
             i.consume_key(egui::Modifiers::NONE, egui::Key::Delete) || i.consume_key(egui::Modifiers::NONE, egui::Key::Backspace)
         })
@@ -2007,7 +2141,7 @@ pub fn show(ui: &mut egui::Ui, state: &mut TimelineState, mut c: TimelineCtx<'_>
         }
     }
     if let Some((ti, a, b)) = state.gap_sel {
-        if !ui.ctx().wants_keyboard_input() && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Delete))
+        if !crate::ui::typing(ui.ctx()) && ui.input_mut(|i| crate::hotkeys::take_delete(i))
         {
             act = Some(Act::CloseGap(ti, (a + b) * 0.5));
         }
@@ -2150,7 +2284,7 @@ pub fn show(ui: &mut egui::Ui, state: &mut TimelineState, mut c: TimelineCtx<'_>
                     } else if vis_drop(mods) {
                         "Adds an audio visualizer"
                     } else {
-                        "Ctrl+Shift: add with audio visualizer"
+                        crate::hotkeys::words("Ctrl+Shift: add with audio visualizer")
                     };
                     let font = egui::TextStyle::Small.resolve(ui.style());
                     let g = lp.layout_no_wrap(hint.into(), font, pal.text);
@@ -2351,12 +2485,13 @@ pub fn show(ui: &mut egui::Ui, state: &mut TimelineState, mut c: TimelineCtx<'_>
                 | Act::Layout(_)
                 | Act::Censor(_)
                 | Act::SetTrackAudioEdges(..)
+                | Act::SaveTransition(_)
         );
         let before = refusable.then(|| p.clone());
         let mut changed = true;
         let mut label: &'static str = "";
         if !refusable {
-            (c.undo)(p, "");
+            (c.undo)(p, a.label(p));
         }
         let ids = p.expand_links(c.selection);
         match a {
@@ -2382,7 +2517,6 @@ pub fn show(ui: &mut egui::Ui, state: &mut TimelineState, mut c: TimelineCtx<'_>
             }
             Act::RemoveTrack(ti) => p.remove_track(ti),
             Act::RemoveTracks(ids) => {
-                label = "Delete tracks";
                 remove_tracks(p, &ids);
             }
             Act::Mute(ti) => p.tracks[ti].muted = !p.tracks[ti].muted,
@@ -2642,8 +2776,7 @@ pub fn show(ui: &mut egui::Ui, state: &mut TimelineState, mut c: TimelineCtx<'_>
         start_spacer,
         start_move,
         start_trim,
-        start_vol,
-        start_fade,
+        start_grab,
         start_key,
         start_block,
         start_trans,
@@ -2714,10 +2847,18 @@ pub fn show(ui: &mut egui::Ui, state: &mut TimelineState, mut c: TimelineCtx<'_>
             if edited {
                 (c.undo)(&d.before, d.g.label());
                 out.edited = true;
+            } else if let Gesture::Move { want, .. } = &d.g {
+                out.no_room = want.0.abs() > 1e-6 || want.1 != 0;
             }
         }
     }
     out
+}
+
+/// Where the primary button went down on this widget, on the frame it did.
+fn pressed_at(ui: &egui::Ui, r: &egui::Response) -> Option<Pos2> {
+    let press = ui.input(|i| i.pointer.primary_pressed().then(|| i.pointer.press_origin()));
+    press.flatten().filter(|_| r.is_pointer_button_down_on())
 }
 
 /// Removes the tracks with these ids (clips and all), renaming the rest V1.. / A1...

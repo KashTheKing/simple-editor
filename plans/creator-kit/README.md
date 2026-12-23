@@ -303,7 +303,7 @@ WHAT TO BUILD, IN ORDER
     Produce one contact-sheet image of all thumbnails and send it to me.
 3.  Live-test the five checks in the plan's Verification section, fix what they find, build
     `cargo build --profile release-fast`, and copy the exe over
-    C:\Users\Kash\Downloads\simple-editor (1).exe (my taskbar shortcut; a 1.1.0 backup sits beside
+    %USERPROFILE%\Downloads\simple-editor (1).exe (my taskbar shortcut; a 1.1.0 backup sits beside
     it; if the file is locked, tell me instead of closing my app).
 4.  .mogrt limited import: only after I give you sample files. Ask me for them at the end.
 

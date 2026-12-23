@@ -29,7 +29,7 @@ pub fn show(ctx: &egui::Context, state: &mut PasteUi, source_name: &str, targets
     let mut open = true;
     egui::Window::new("Paste Attributes").open(&mut open).resizable(false).show(ctx, |ui| {
         if source_name.is_empty() {
-            ui.weak("Nothing copied - use Copy Attributes (Ctrl+Alt+C) first");
+            ui.weak(crate::hotkeys::words("Nothing copied - use Copy Attributes (Ctrl+Alt+C) first"));
         } else {
             ui.weak(format!("from '{source_name}'"));
         }
@@ -64,6 +64,7 @@ pub fn show(ctx: &egui::Context, state: &mut PasteUi, source_name: &str, targets
             }
         });
     });
+    crate::ui::esc_closes(ctx, &mut open);
     // confirming closes the window too (the app applies the set once)
     state.open = open && !close && out.is_none();
     out
@@ -133,6 +134,15 @@ mod tests {
         let got = h.click(r.center()).expect("Paste returns the attribute set");
         assert_eq!(got, AttrSet::default());
         assert!(!h.state.open, "confirming closes the window");
+    }
+
+    #[test]
+    fn esc_closes_without_pasting() {
+        let mut h = H::new();
+        h.frame(vec![]);
+        let key = egui::Key::Escape;
+        let ev = egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers: Default::default() };
+        assert!(h.frame(vec![ev]).is_none() && !h.state.open);
     }
 
     #[test]

@@ -16,9 +16,15 @@ use crate::media::ffpipe;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
+#[cfg(windows)]
 pub const EXE: &str = "deep-filter.exe";
+#[cfg(target_os = "macos")]
+pub const EXE: &str = "deep-filter";
 /// The library file that names the download.
+#[cfg(windows)]
 pub const MANIFEST: &str = "bin/deepfilter.json";
+#[cfg(target_os = "macos")]
+pub const MANIFEST: &str = crate::mac_manifest!("deepfilter");
 pub const NOT_INSTALLED: &str =
     "Speech denoise (DeepFilterNet) is not installed (Settings ▸ Add-ons ▸ Speech denoise, or denoise.install)";
 /// The strength a first Clean uses: strong, with a little of the room left so voices stay natural.
@@ -203,6 +209,8 @@ fn verify(file: &Path, size: u64, sha256: &str) -> Result<(), String> {
 
 /// It starts and is DeepFilterNet (`--version` prints "deep_filter 0.5.6").
 fn check_runs(exe: &Path) -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    crate::mac::addons::ready(exe);
     let out = ffpipe::command(exe)
         .arg("--version")
         .stdin(Stdio::null())
@@ -465,7 +473,7 @@ pub fn run(req: &Request, prog: &Progress) -> Result<(), String> {
         Engine::DeepFilter => Some(exe().ok_or(NOT_INSTALLED)?),
         Engine::Ffmpeg => None,
     };
-    let ffmpeg = ffpipe::ffmpeg_exe().ok_or("ffmpeg.exe not found")?;
+    let ffmpeg = ffpipe::ffmpeg_exe().ok_or(ffpipe::missing("ffmpeg.exe not found"))?;
     let parent = req.out.parent().ok_or("no output folder")?;
     std::fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
     let stem = req.out.file_stem().unwrap_or_default().to_string_lossy().into_owned();
@@ -529,7 +537,7 @@ pub fn run(req: &Request, prog: &Progress) -> Result<(), String> {
 /// its sound cleaned. Blocking; a background job only.
 pub fn remux(src: &Path, out: &Path, strength: f64, prog: &Progress) -> Result<(), String> {
     let df = exe().ok_or(NOT_INSTALLED)?;
-    let ffmpeg = ffpipe::ffmpeg_exe().ok_or("ffmpeg.exe not found")?;
+    let ffmpeg = ffpipe::ffmpeg_exe().ok_or(ffpipe::missing("ffmpeg.exe not found"))?;
     let dur = probe_duration(src).unwrap_or(0.0);
     let parent = out.parent().ok_or("no output folder")?;
     let tmp = parent.join(format!(".{}.denoise-tmp", out.file_stem().unwrap_or_default().to_string_lossy()));
@@ -612,9 +620,9 @@ fn probe_duration(path: &Path) -> Option<f64> {
     String::from_utf8_lossy(&o.stdout).trim().parse().ok()
 }
 
-#[cfg(not(windows))]
-fn set_low(_child: &std::process::Child, _low: bool) -> bool {
-    true
+#[cfg(target_os = "macos")]
+fn set_low(child: &std::process::Child, low: bool) -> bool {
+    crate::mac::sys::set_child_low(child, low)
 }
 
 #[cfg(windows)]
@@ -677,7 +685,7 @@ mod tests {
 
     #[test]
     fn the_cache_key_changes_with_range_strength_and_engine() {
-        let src = Path::new(r"C:\nope\voice.wav");
+        let src = Path::new(if cfg!(windows) { r"C:\nope\voice.wav" } else { "/nope/voice.wav" });
         let a = cached_path(src, (0.0, 5.0), 0.8, Engine::DeepFilter);
         assert!(a.starts_with(cache_dir()));
         assert!(a.file_name().unwrap().to_string_lossy().starts_with("voice."));

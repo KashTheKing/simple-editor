@@ -420,6 +420,23 @@ fn no_absolute_path_survives_in_a_shared_header() {
     assert_eq!(v, json!({"a": "warm.cube", "b": ["x.mp4", "y.mov", "C: is a drive", "/s"], "c": {"file": "page.html", "n": 3}}));
 }
 
+/// A template shared from a Mac says nothing about the Mac: no home folder, no disk names, and its files
+/// unpack on Windows too.
+#[cfg(target_os = "macos")]
+#[test]
+fn nothing_of_a_mac_survives_in_a_shared_header() {
+    let home = std::env::home_dir().unwrap().to_string_lossy().into_owned();
+    let mut v = json!({"a": format!("{home}/luts/warm.cube"), "b": ["/Volumes/T7/x.mp4", "/private/tmp/y.mov", "/sub", "/sub/title and more", "file:///Users/me/p.png", "and/or"],
+                       "src": format!("<img src=\"file://{home}/Pictures/a.png\">\n<p>/Users is a word</p>")});
+    scrub(&mut v);
+    assert_eq!(
+        v,
+        json!({"a": "warm.cube", "b": ["x.mp4", "y.mov", "/sub", "/sub/title and more", "p.png", "and/or"],
+               "src": "<img src=\"file://~/Pictures/a.png\">\n<p>/Users is a word</p>"})
+    );
+    assert_eq!(base_name("/Users/me/12:30 what?.mp4"), "12_30 what_.mp4");
+}
+
 #[test]
 fn shared_footage_is_trimmed_to_what_the_template_uses() {
     let Some(ff) = crate::media::ffpipe::ffmpeg_exe() else { return };

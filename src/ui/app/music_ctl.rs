@@ -1187,7 +1187,10 @@ pub const TOOLS: &[ToolDef] = &[
     },
     ToolDef {
         name: "disc.drives",
+        #[cfg(windows)]
         desc: "Disc burners Windows can write with (index, name), and with `drive` the disc in it: type, blank, rewritable, free space, write speeds.",
+        #[cfg(target_os = "macos")]
+        desc: "Disc burners this Mac can write with (index, name), and with `drive` the disc in it: type, blank, rewritable, free space, write speeds.",
         args: &["drive:integer:false:index from this list"],
         kind: ToolKind::Read,
         run: |_, args| {

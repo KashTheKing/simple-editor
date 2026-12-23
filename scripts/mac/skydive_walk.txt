@@ -1,0 +1,343 @@
+# The cases of plans/mac-port/skydive-tests.md as steps for scripts/skydive-walk.sh; src/mac/walk.rs says what each
+# one does. Files are relative to the output folder. After a case the project is saved and copied for the check.
+wait 1500
+ui 01-start.png
+wait 200
+
+# 1 keep controls visible
+tap File @ Clip
+wait 200
+ui 01-file-menu.png
+wait 200
+tap Settings…
+tap Appearance
+tap Keep controls visible
+wait 300
+ui 01-settings.png
+wait 200
+key Escape
+gone Open maximised
+
+# 2 import, save
+answer media/first.mp4|media/second.mp4|media/music.wav
+tap Import media…
+see second.mp4
+tap Match
+gone Match project to this video?
+wait 1500
+ui 02-imported.png
+wait 200
+answer out/trip.sedit
+tap File @ Clip
+tap Save Project As…
+see trip @ Export
+see Project saved
+wait 300
+ui 02-saved.png
+copy out/trip.sedit => out/case2.sedit
+
+# 3 place
+tap first.mp4
+tap Add to Timeline
+see first.mp4 @ V1
+wait 500
+ui 03-placed.png
+wait 200
+tap second.mp4
+tap Append
+see second.mp4 @ V1
+wait 800
+ui 03-appended.png
+wait 200
+key Cmd+S
+wait 500
+copy out/trip.sedit => out/case3.sedit
+
+# 4 cut: go to 6 s, split, delete the short part and close the gap
+tap first.mp4 @ V1
+wait 300
+ui 04-clip-selected.png
+wait 200
+tap 00:00:00:00 @ Marker
+wait 200
+ui 04-time-open.png
+type 00:00:06:00
+key Enter
+see 00:00:06:00 @ Marker
+tap Clip @ Edit
+wait 200
+ui 04-clip-menu.png
+wait 200
+tap Split at Playhead
+wait 500
+ui 04-split.png
+wait 200
+tap first.mp4 @ 0:06
+tap Edit @ File
+wait 200
+ui 04-edit-menu.png
+wait 200
+tap Delete and Close Gap
+see Deleted 2 clips
+wait 500
+ui 04-deleted.png
+wait 200
+key Cmd+S
+wait 500
+copy out/trip.sedit => out/case4.sedit
+
+# 5 exact trim and move by typed values
+tap second.mp4 @ V1
+beside Duration
+wait 200
+ui 05-value-open.png
+type 00:00:04:00
+key Enter
+see 00:00:10:00 @ End
+wait 300
+ui 05-trimmed.png
+wait 200
+beside Start
+type 00:00:08:00
+key Enter
+see 00:00:12:00 @ End
+wait 300
+ui 05-moved.png
+wait 200
+beside Start
+type 00:00:06:00
+key Enter
+see 00:00:10:00 @ End
+key Cmd+S
+wait 500
+copy out/trip.sedit => out/case5.sedit
+
+# 6 change the order
+tap Clip @ Edit
+tap Move Earlier
+see 00:00:04:00 @ End
+wait 400
+ui 06-moved-earlier.png
+wait 200
+key Cmd+S
+wait 500
+copy out/trip.sedit => out/case6.sedit
+tap Clip @ Edit
+tap Move Later
+see 00:00:10:00 @ End
+
+# 7 music, its length, volume and fade
+tap 00:00:06:00 @ Marker
+type 0
+key Enter
+see 00:00:00:00 @ Marker
+tap music.wav
+tap Add to Timeline
+see music.wav @ A2
+tap music.wav @ A2
+beside Duration
+type 10
+key Enter
+see 00:00:10:00 @ End
+beside Volume
+type -12
+key Enter
+beside Fade out
+type 2
+key Enter
+wait 500
+ui 07-music.png
+wait 200
+key Cmd+S
+wait 500
+copy out/trip.sedit => out/case7.sedit
+
+# 8 a title, typed right after it is added
+tap Clip @ Edit
+tap Add
+wait 300
+ui 08-add-menu.png
+wait 200
+tap Add Text Clip
+wait 200
+type Hello Skydive
+see Hello Skydive @ V2
+wait 500
+ui 08-title.png
+key Escape
+wait 200
+key Cmd+S
+wait 500
+copy out/trip.sedit => out/case8.sedit
+
+# 9 a cross fade on the cut
+tap second.mp4 @ V1
+tap Clip @ Edit
+tap Transition
+wait 300
+ui 09-transition-menu.png
+wait 200
+tap Add Last Used Transition
+see Cross Fade
+wait 500
+ui 09-transition.png
+wait 200
+tap Cross Fade @ V1
+wait 300
+beside Duration
+type 0.5
+key Enter
+see 0.50 s
+wait 300
+ui 09-length.png
+wait 200
+key Cmd+S
+wait 500
+copy out/trip.sedit => out/case9.sedit
+
+# 10 undo and redo
+key Cmd+Z
+see Undid Change transition
+wait 400
+ui 10-undone.png
+wait 200
+tap Edit @ File
+wait 200
+see Undo Add Last Used Transition
+ui 10-redo-row.png
+wait 200
+tap Redo
+see Redid Change transition
+wait 400
+ui 10-redone.png
+wait 200
+key Cmd+S
+wait 500
+copy out/trip.sedit => out/case10.sedit
+
+# 11 another project, and the saved one opened again
+tap File @ Clip
+tap New Project
+see Projects
+wait 500
+ui 11-home.png
+wait 200
+tap Open @ Rename
+see second.mp4 @ V1
+wait 1000
+ui 11-reopened.png
+wait 200
+
+# 12 export
+tap Export @ Audio
+wait 800
+ui 12-export-page.png
+wait 200
+tap trip_edit
+key Cmd+A
+type trip-final
+answer out
+tap Choose…
+see out
+wait 300
+ui 12-named.png
+wait 200
+answer out/trip-final.mp4
+tap Export… @ Add to Queue
+patience 120
+see Done
+patience 10
+wait 300
+ui 12-exported.png
+wait 200
+
+# 13 text that is no time
+tap Edit @ Plan
+wait 500
+tap 00:00:00:00 @ Marker
+type abc
+key Enter
+wait 400
+ui 13-junk-time.png
+see abc @ Marker
+key Escape
+see 00:00:00:00 @ Marker
+tap second.mp4 @ V1
+beside Duration
+type abc
+key Enter
+wait 300
+see 00:00:04:00 @ Duration
+ui 13-junk-duration.png
+wait 200
+
+# 14 what has no room, no selection or no meaning says so
+beside Start
+type 00:00:03:00
+key Enter
+see No room
+see 00:00:06:00 @ Start
+wait 300
+ui 14-no-room.png
+wait 200
+tap Timeline @ Playback
+tap Trim
+wait 300
+ui 14-trim-menu.png
+wait 200
+tap Trim End to Playhead
+see The playhead is outside the clip
+wait 300
+ui 14-outside.png
+wait 200
+key Cmd+S
+wait 500
+copy out/trip.sedit => out/case14.sedit
+
+# 15 a cancelled export: a title of ten minutes
+tap File @ Clip
+tap New Project
+see Projects
+tap Blank
+see Import media…
+tap Clip @ Edit
+tap Add
+tap Add Text Clip
+wait 200
+type Long title
+key Escape
+wheel Font => -900
+wait 500
+ui 15-title-timing.png
+wait 200
+beside Duration
+type 10:00
+key Enter
+see 00:10:00:00 @ End
+tap Export @ Audio
+wait 500
+answer out/long.mp4
+tap Export… @ Add to Queue
+see Cancel
+wait 1000
+ui 15-exporting.png
+wait 200
+tap Cancel
+see Cancelled
+wait 300
+ui 15-cancelled.png
+wait 200
+
+# 16 leaving with unsaved work
+tap File @ Clip
+tap New Project
+see Unsaved changes
+wait 300
+ui 16-unsaved.png
+wait 200
+key Escape
+gone Unsaved changes
+see Long title @ V1
+quit
+see Unsaved changes
+tap Discard

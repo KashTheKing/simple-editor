@@ -1,0 +1,96 @@
+{
+  "name": "Chatterbox voices (Resemble AI Chatterbox, ONNX export)",
+  "version": "chatterbox-ONNX 3cab09a, onnxruntime 1.23.2, Python 3.12.16",
+  "license": "Chatterbox code and weights: MIT (https://github.com/resemble-ai/chatterbox, https://huggingface.co/onnx-community/chatterbox-ONNX); the runner script: MIT (Simple Editor); Python (python-build-standalone): PSF-2.0; onnxruntime: MIT; numpy: BSD-3-Clause; tokenizers: Apache-2.0.",
+  "files": [
+    {
+      "url": "https://github.com/astral-sh/python-build-standalone/releases/download/20261215/cpython-3.12.16%2B20261215-x86_64-apple-darwin-install_only_stripped.tar.gz",
+      "sha256": "c6383b7e07bfda82bde259e716b1a66b57e794601bc883c4a60a14d5685fa995",
+      "size": 22298272,
+      "unpack": true,
+      "to": "py"
+    },
+    {
+      "url": "https://files.pythonhosted.org/packages/91/9d/a81aafd899b900101988ead7fb14974c8a58695338ab6a0f3d6b0100f30b/onnxruntime-1.23.2-cp312-cp312-macosx_13_0_x86_64.whl",
+      "sha256": "218295a8acae83905f6f1aed8cacb8e3eb3bd7513a13fe4ba3b2664a19fc4a6b",
+      "size": 19157705,
+      "unpack": true,
+      "to": "py/python/lib/python3.12/site-packages"
+    },
+    {
+      "url": "https://files.pythonhosted.org/packages/20/74/5b99f425938870958d43dc9f7b17c684e793ce47ec46b7885cdc7acea285/numpy-2.5.5-cp312-cp312-macosx_10_13_x86_64.whl",
+      "sha256": "7da9a248f149cfbb220c6da964a59c8d051d516704f7758acfb81eb382a05d97",
+      "size": 14750374,
+      "unpack": true,
+      "to": "py/python/lib/python3.12/site-packages"
+    },
+    {
+      "url": "https://files.pythonhosted.org/packages/aa/2e/4ce5b9716f26e526eff6b0502ebed4ea8d7161f03b3c77617c9f25528e97/tokenizers-0.23.3-cp310-abi3-macosx_10_12_x86_64.whl",
+      "sha256": "9d2b5c97daf61688c2ad1803ca851800feaba50fb68d5821779e9ea5880d968c",
+      "size": 3148800,
+      "unpack": true,
+      "to": "py/python/lib/python3.12/site-packages"
+    },
+    {
+      "url": "https://huggingface.co/onnx-community/chatterbox-ONNX/resolve/3cab09af388d3f02bba43443fce88c1f4525ac43/tokenizer.json",
+      "sha256": "ecddf6aaae85e271610a2743409f7e447886957d0b0836687c1eaec5ccac2891",
+      "size": 28543,
+      "to": "models/tokenizer.json"
+    },
+    {
+      "url": "https://huggingface.co/onnx-community/chatterbox-ONNX/resolve/3cab09af388d3f02bba43443fce88c1f4525ac43/default_voice.wav",
+      "sha256": "3ebc531cdaba358a327099c1c4f0448026719957bcf4d8e9868767f227e02f4e",
+      "size": 714320,
+      "to": "models/default_voice.wav"
+    },
+    {
+      "url": "https://huggingface.co/onnx-community/chatterbox-ONNX/resolve/3cab09af388d3f02bba43443fce88c1f4525ac43/onnx/embed_tokens.onnx",
+      "sha256": "160722ec14789f616abdb1e31916cbbf9223c03fde0ab546d64ca74fb72e430b",
+      "size": 13286,
+      "to": "models/onnx/embed_tokens.onnx"
+    },
+    {
+      "url": "https://huggingface.co/onnx-community/chatterbox-ONNX/resolve/3cab09af388d3f02bba43443fce88c1f4525ac43/onnx/embed_tokens.onnx_data",
+      "sha256": "898c563c3a5ca1b9ea10ce89b0cdcf252b0bb5ab460dfc4eadea003b56e5d2ee",
+      "size": 61640704,
+      "to": "models/onnx/embed_tokens.onnx_data"
+    },
+    {
+      "url": "https://huggingface.co/onnx-community/chatterbox-ONNX/resolve/3cab09af388d3f02bba43443fce88c1f4525ac43/onnx/language_model_q4.onnx",
+      "sha256": "7f8cdca83b2493536cbf3acf421199808a3d68736f55f4eabd20ef8a99da4313",
+      "size": 227911,
+      "to": "models/onnx/language_model_q4.onnx"
+    },
+    {
+      "url": "https://huggingface.co/onnx-community/chatterbox-ONNX/resolve/3cab09af388d3f02bba43443fce88c1f4525ac43/onnx/language_model_q4.onnx_data",
+      "sha256": "5203d1e83c159316f9923c5c83759f6a34f87be1322ce4ad0facd9fc4aef4790",
+      "size": 353621248,
+      "to": "models/onnx/language_model_q4.onnx_data"
+    },
+    {
+      "url": "https://huggingface.co/onnx-community/chatterbox-ONNX/resolve/3cab09af388d3f02bba43443fce88c1f4525ac43/onnx/speech_encoder.onnx",
+      "sha256": "8f1c8a0f89b77bf9cd5dd8f2e034eb2c79dc00fe70d41196b28c257643b00ccb",
+      "size": 1184608,
+      "to": "models/onnx/speech_encoder.onnx"
+    },
+    {
+      "url": "https://huggingface.co/onnx-community/chatterbox-ONNX/resolve/3cab09af388d3f02bba43443fce88c1f4525ac43/onnx/speech_encoder.onnx_data",
+      "sha256": "04431dcef6325c54b02de2219845888b464bcd1f1ac2f8839c2fecd1ed2ef294",
+      "size": 591274880,
+      "to": "models/onnx/speech_encoder.onnx_data"
+    },
+    {
+      "url": "https://huggingface.co/onnx-community/chatterbox-ONNX/resolve/3cab09af388d3f02bba43443fce88c1f4525ac43/onnx/conditional_decoder.onnx",
+      "sha256": "1656d0d31332bae1854839959a3139300ebb67c178651dfa3f8c5fbfa5351351",
+      "size": 6350448,
+      "to": "models/onnx/conditional_decoder.onnx"
+    },
+    {
+      "url": "https://huggingface.co/onnx-community/chatterbox-ONNX/resolve/3cab09af388d3f02bba43443fce88c1f4525ac43/onnx/conditional_decoder.onnx_data",
+      "sha256": "51d58345a272747665ec9d5bb61e01835258a940e321a288582ac4c18cf01b5a",
+      "size": 533970816,
+      "to": "models/onnx/conditional_decoder.onnx_data"
+    }
+  ],
+  "min_macos": "13.4"
+}

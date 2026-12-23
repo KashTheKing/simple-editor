@@ -49,6 +49,7 @@ pub fn props_window(ctx: &egui::Context, open: &mut bool, st: &mut PropsUi, v: &
                 out = props_body(ui, st, v);
             });
         });
+    crate::ui::esc_closes(ctx, open);
     out
 }
 
@@ -377,6 +378,7 @@ pub fn stream_window(ctx: &egui::Context, open: &mut bool, st: &mut StreamUi, v:
         .default_width(480.0)
         .default_pos(crate::ui::popup_open_pos(ctx))
         .show(ctx, |ui| out = stream_body(ui, st, v));
+    crate::ui::esc_closes(ctx, open);
     out
 }
 

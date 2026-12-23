@@ -575,7 +575,7 @@ fn bar(ui: &mut egui::Ui, state: &mut PreviewState, c: &mut PreviewCtx<'_>, r: &
     let name = (!edit)
         .then(|| {
             project.all_clips().find_map(|(_, cl)| project.asset(cl.asset)).map(|a| {
-                std::path::Path::new(&a.path).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()
+                crate::paths::of(&a.path).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()
             })
         })
         .flatten();
@@ -664,7 +664,7 @@ fn zoom_label(view: (f32, Vec2), fit_px: f32, project_w: u32) -> String {
 pub(crate) fn zoom_button(ui: &mut egui::Ui, view: &mut (f32, Vec2), fit_px: f32, width: u32) {
     let zr = ui
         .button(format!("{} ▾", zoom_label(*view, fit_px, width)))
-        .on_hover_text("Viewer zoom (Ctrl+scroll zooms, middle-drag pans)");
+        .on_hover_text(crate::hotkeys::words("Viewer zoom (Ctrl+scroll zooms, middle-drag pans)"));
     // up, like the play buttons' tooltips: below the transport is another pane
     egui::Popup::menu(&zr).align(egui::RectAlign::TOP_END).show(|ui| zoom_rows(ui, view, fit_px, width));
 }
@@ -675,6 +675,10 @@ pub(crate) fn zoom_pan(ui: &egui::Ui, resp: &egui::Response, view: &mut (f32, Ve
         let z = ui.input(|i| i.zoom_delta());
         if z != 1.0 {
             view.0 = (view.0 * z).clamp(ZOOM_RANGE.0, ZOOM_RANGE.1);
+        }
+        #[cfg(target_os = "macos")] // no middle button on a trackpad: two fingers move the zoomed picture
+        if view.0 > 1.0 {
+            view.1 += ui.input(|i| i.smooth_scroll_delta);
         }
     }
     if resp.dragged_by(PointerButton::Middle) {
@@ -700,42 +704,80 @@ pub(crate) fn zoom_rows(ui: &mut egui::Ui, view: &mut (f32, Vec2), fit_px: f32, 
 }
 
 // ---- ws:canvas-handles-monitor ----
-/// The playhead timecode: a click turns it into a text field; Enter parses it with `parse_timecode`
-/// (hh:mm:ss:ff, mm:ss, +N / -N frames, +1.5s) and returns the seek target; Esc or clicking away drops
-/// the edit. `edit` holds the text being typed. Shared with the Source monitor.
+/// The playhead timecode: a click turns it into a text field with the time selected; Enter or Tab parses it with
+/// `parse_timecode` (hh:mm:ss:ff, mm:ss, +N / -N frames, +1.5s) and returns the seek target. Text that is no time
+/// keeps the field open, outlined; Esc or clicking away drops the edit. `edit` holds the text being typed, `shown`
+/// is the time as it reads otherwise. Shared with the Source monitor.
 pub(crate) fn timecode_label(
     ui: &mut egui::Ui,
     edit: &mut Option<String>,
+    shown: egui::RichText,
     playhead: f64,
     duration: f64,
     fps: f64,
 ) -> Option<f64> {
     let mut seek = None;
     let mut close = false;
+    let id = ui.id().with("timecode-edit");
+    // the refused text, while it stands
+    let bad_id = id.with("bad");
     if let Some(text) = edit.as_mut() {
-        let te = ui.add(egui::TextEdit::singleline(text).desired_width(100.0).font(egui::TextStyle::Monospace));
+        if !ui.memory(|m| m.has_focus(id) || m.had_focus_last_frame(id)) {
+            focus_all(ui.ctx(), id, text);
+        }
+        let bad = ui.data(|d| d.get_temp::<String>(bad_id)).is_some_and(|b| b == *text);
+        let te = crate::ui::readable_selection(ui, true, |ui| {
+            ui.add(egui::TextEdit::singleline(text).id(id).desired_width(100.0).font(egui::TextStyle::Monospace))
+        });
+        if bad {
+            let warn = Stroke::new(2.0, ui.visuals().warn_fg_color);
+            let round = ui.visuals().widgets.active.corner_radius;
+            ui.painter().rect_stroke(te.rect, round, warn, egui::StrokeKind::Inside);
+        }
         if te.lost_focus() {
-            if ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+            if ui.input(|i| i.key_pressed(egui::Key::Enter) || i.key_pressed(egui::Key::Tab)) {
                 seek = parse_timecode(text, fps, playhead);
+                close = seek.is_some();
+                if !close {
+                    focus_all(ui.ctx(), id, text);
+                    ui.data_mut(|d| d.insert_temp(bad_id, text.clone()));
+                    ui.ctx().request_repaint();
+                }
+            } else {
+                close = true;
             }
-            close = true;
-        } else if !te.has_focus() {
-            te.request_focus();
+        } else if bad {
+            if te.changed() {
+                ui.ctx().request_repaint(); // the outline goes
+            }
+            te.on_hover_text(format!("Not a time. Type {}", crate::ui::TIME_FORMS));
         }
     } else {
         let hint = format!(
-            "Duration {} - click to type a time: hh:mm:ss:ff, mm:ss, +N / -N frames, +1.5s / -2s",
-            timecode(duration, fps)
+            "Duration {} - click to type a time: {}",
+            timecode(duration, fps),
+            crate::ui::TIME_FORMS
         );
-        let text = egui::RichText::new(timecode(playhead, fps)).monospace();
-        if ui.add(egui::Label::new(text).sense(Sense::click())).on_hover_text(hint).clicked() {
+        if ui.add(egui::Label::new(shown).sense(Sense::click())).on_hover_text(hint).clicked() {
             *edit = Some(timecode(playhead, fps));
+            ui.ctx().request_repaint();
         }
     }
     if close {
         *edit = None;
+        ui.data_mut(|d| d.remove::<String>(bad_id));
     }
     seek
+}
+
+/// Give the text box `id` the keyboard with its whole `text` selected, so typing replaces it. Before or after the
+/// box is drawn.
+pub(crate) fn focus_all(ctx: &egui::Context, id: egui::Id, text: &str) {
+    use egui::text::{CCursor, CCursorRange};
+    let mut st = egui::TextEdit::load_state(ctx, id).unwrap_or_default();
+    st.cursor.set_char_range(Some(CCursorRange::two(CCursor::new(0), CCursor::new(text.chars().count()))));
+    st.store(ctx, id);
+    ctx.memory_mut(|m| m.request_focus(id));
 }
 
 // ---- ws:viewer-surface ----
@@ -1206,7 +1248,7 @@ fn viewer_menu(resp: &egui::Response, state: &mut PreviewState, c: &mut PreviewC
             if menu::check(ui, c.use_proxies, "Proxies", &menu::shortcut(Action::ToggleProxies)).clicked() {
                 r.actions.push(Action::ToggleProxies);
             }
-            if menu::check(ui, c.movie_mode, "Movie Mode (pre-render)", &menu::shortcut(Action::MovieMode)).clicked() {
+            if menu::check(ui, c.movie_mode, "Movie Mode", &menu::shortcut(Action::MovieMode)).clicked() {
                 r.set_movie_mode = Some(!c.movie_mode);
             }
             // ws:preview-audio-only
@@ -1473,7 +1515,7 @@ fn video_body(ui: &mut egui::Ui, state: &mut PreviewState, c: &mut PreviewCtx<'_
             }
         }
         // T = theatre, F = fullscreen, Esc leaves fullscreen: only over the desktop long-form player
-        if g.platform().pg == "watch" && g.dev().k == "desktop" && ui.rect_contains_pointer(rect) && ui.ctx().memory(|m| m.focused().is_none()) {
+        if g.platform().pg == "watch" && g.dev().k == "desktop" && ui.rect_contains_pointer(rect) && !crate::ui::typing(ui.ctx()) {
             use crate::ui::social::ViewMode;
             let none = egui::Modifiers::NONE;
             let want = if ui.input_mut(|i| i.consume_key(none, egui::Key::T)) {
@@ -1901,7 +1943,7 @@ fn prerender_badge(ui: &egui::Ui, painter: &egui::Painter, lb: Rect, c: &Preview
     if c.prerender.is_none() {
         // say WHICH file, so the pre-proxy window reads as progress on something, not vague churn
         if let Some((src, _)) = crate::media::proxy::building() {
-            if let Some(name) = std::path::Path::new(&src).file_name() {
+            if let Some(name) = crate::paths::of(&src).file_name() {
                 text = format!("{text} - {}", name.to_string_lossy());
             }
         }
@@ -2152,6 +2194,8 @@ mod tests {
         buffer_note: Option<String>,
         fullscreen: bool,
         playing: bool,
+        /// What the last frame painted.
+        shapes: Vec<egui::epaint::ClippedShape>,
     }
 
     impl H {
@@ -2180,6 +2224,7 @@ mod tests {
                 buffer_note: None,
                 fullscreen: false,
                 playing: false,
+                shapes: Vec::new(),
             }
         }
         fn frame(&mut self, events: Vec<Event>) -> PreviewResponse {
@@ -2212,11 +2257,12 @@ mod tests {
                 buffer_note,
                 fullscreen,
                 playing,
+                shapes,
                 ..
             } = self;
             let mut out = PreviewResponse::default();
             let mut tools = ToolsState { tool: *tool, ..Default::default() };
-            let _ = ctx.run(input, |ctx| {
+            let full = ctx.run(input, |ctx| {
                 egui::CentralPanel::default().show(ctx, |ui| {
                     let mut undo = |_: &Project| *undos += 1;
                     out = show(
@@ -2263,8 +2309,30 @@ mod tests {
                     });
                 });
             });
+            *shapes = full.shapes;
             *tool = tools.tool;
             out
+        }
+        /// The middle of a painted text.
+        fn text_at(&self, text: &str) -> Pos2 {
+            let at = self.shapes.iter().find_map(|s| match &s.shape {
+                Shape::Text(t) if t.galley.text() == text => Some(t.visual_bounding_rect().center()),
+                _ => None,
+            });
+            at.unwrap_or_else(|| {
+                let all: Vec<&str> = self
+                    .shapes
+                    .iter()
+                    .filter_map(|s| if let Shape::Text(t) = &s.shape { Some(t.galley.text()) } else { None })
+                    .collect();
+                panic!("{text:?} is not on screen: {all:?}")
+            })
+        }
+        fn key(&mut self, key: egui::Key) -> PreviewResponse {
+            let ev = |pressed| Event::Key { key, physical_key: None, pressed, repeat: false, modifiers: Modifiers::NONE };
+            let r = self.frame(vec![ev(true)]);
+            self.frame(vec![ev(false)]);
+            r
         }
         // ---- ws:canvas-handles-monitor ----
         /// A 1280x720 video asset on clip 7 (16:9, so it fills the 1920x1080 canvas exactly) and a
@@ -2367,6 +2435,55 @@ mod tests {
         // in the preview's own layer (not a Foreground one that menus / popups / other panes sit under)
         assert_eq!(h.guide_chip.len(), 1, "guide chip painted once, in the preview's layer");
         assert!(lb.contains_rect(h.guide_chip[0]), "guide clipped to the video {lb:?}: {:?}", h.guide_chip[0]);
+    }
+
+    /// The playhead's time takes plain typing: a click selects it, Enter and Tab go there, Esc drops it, and text
+    /// that is no time keeps the field open, outlined.
+    #[test]
+    fn typed_timecode_replaces_the_shown_one() {
+        let warn = egui::Visuals::dark().warn_fg_color;
+        let outlined = |h: &H| {
+            h.shapes.iter().any(|s| matches!(&s.shape, Shape::Rect(r) if r.stroke.color == warn && r.stroke.width > 1.0))
+        };
+        let text = |s: &str| vec![Event::Text(s.into())];
+        let mut h = H::new();
+        h.ctx.set_theme(egui::Theme::Dark);
+        h.frame(vec![]);
+        // one clip: the player's clock, typed over the same way
+        h.click(h.text_at("0:00:01"));
+        h.frame(text("00:00:03:00"));
+        assert_eq!(h.key(egui::Key::Enter).seek, Some(3.0), "a timeline of one clip");
+        h.project.tracks[0].clips.push(Clip::new(8, ClipKind::Video, "w", 4.0, 2.0));
+        h.frame(vec![]);
+        for (typed, key, want) in [
+            ("00:00:05:00", egui::Key::Enter, 5.0),
+            ("00:00:02:15", egui::Key::Tab, 2.5),
+            ("+30", egui::Key::Enter, 2.0),
+        ] {
+            h.click(h.text_at("00:00:01:00"));
+            h.frame(text(typed)); // the very next frame
+            assert_eq!(h.state.tc_edit.as_deref(), Some(typed), "typing replaces the time");
+            let r = h.key(key);
+            assert_eq!((r.seek, &h.state.tc_edit), (Some(want), &None), "{typed}, {key:?}");
+        }
+        for key in [egui::Key::Enter, egui::Key::Tab] {
+            h.click(h.text_at("00:00:01:00"));
+            h.frame(text("abc"));
+            assert!(!outlined(&h));
+            assert_eq!(h.key(key).seek, None);
+            h.frame(vec![]);
+            assert_eq!(h.state.tc_edit.as_deref(), Some("abc"), "{key:?}: still open");
+            assert!(outlined(&h), "{key:?}: and it shows");
+            h.frame(text("3"));
+            h.frame(vec![]);
+            assert_eq!(h.state.tc_edit.as_deref(), Some("3"), "the refused text is selected again");
+            assert!(!outlined(&h));
+            assert_eq!(h.key(egui::Key::Enter).seek, Some(3.0));
+        }
+        h.click(h.text_at("00:00:01:00"));
+        h.frame(text("abc"));
+        assert_eq!(h.key(egui::Key::Escape).seek, None);
+        assert_eq!(h.state.tc_edit, None, "Esc closes it");
     }
 
     #[test]

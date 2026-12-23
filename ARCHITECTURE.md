@@ -1,6 +1,6 @@
 # Simple Editor — architecture & module contracts
 
-A fast video editor for Windows. Rust + egui, single binary (~11.6 MB release), OpenGL render path.
+A fast video editor for Windows and macOS. Rust + egui, single binary (~11.6 MB release), OpenGL render path.
 **Read this before changing anything.** It is the contract between modules and the map for future agents.
 
 Priorities, in order: **performance (startup, seek, playback, export), low memory/CPU/GPU, frictionless
@@ -14,6 +14,60 @@ playback caches fill — the playback cache may then grow to its budget (`Settin
 ¼ of RAM clamped 512 MB–4 GB, plus ¼ of that for decoded source frames; deliberate, user-tunable in
 Settings ▸ Performance) · **1439 unit/integration tests + a headless `--selftest`** (`cargo test` at 1.2.0:
 1439 passed, 9 ignored by design, 0 failed).
+
+## Platforms: Windows and macOS
+
+One source tree. This file describes the Windows build, which came first; on a Mac the same modules run on Apple's
+frameworks, and **callers never know which system they are on**. Two shapes, nothing else:
+
+* **A sibling file with the same API**, picked in the parent `mod`:
+  `#[cfg(target_os = "macos")] #[path = "avf.rs"] pub mod mf;`, so `media::mf` is AVFoundation there.
+* **Twin items side by side**: `#[cfg(windows)] fn f(..)` and `#[cfg(target_os = "macos")] fn f(..)`, the Mac one calling a
+  helper in `src/mac/<subsystem>.rs`.
+
+`src/mac/` holds everything that touches objc2 (bindings eframe, cpal and rfd bring anyway); its `mod.rs` lists the files
+with a line each. The `windows` / `winreg` crates and the Apple ones are target dependencies in `Cargo.toml`.
+
+| Job | Windows | macOS |
+|---|---|---|
+| Decode, probe | `media/mf.rs` (Media Foundation) | `media/avf.rs` (AVFoundation), `media/mkv.rs` (Matroska / WebM), `media/resample.rs` (48 kHz) |
+| Decoder's frame to GL | `media/d3d.rs`, `engine/gpu/interop.rs` (D3D11, WGL interop) | `media/iosurface.rs`, `engine/gpu/interop_iosurface.rs` (IOSurface, CGL) |
+| Pictures in-process | WIC | `mac/image.rs` (ImageIO) |
+| Encoders (`engine/encoders.rs`) | NVENC, QSV, AMF | VideoToolbox; all of them through ffmpeg |
+| Screen / window / app capture | `engine/wgc.rs` | `engine/sck.rs` on `mac/capturekit.rs` (ScreenCaptureKit), `engine/rec_pause.rs` |
+| One app's or all sound | `engine/audio_tap/app_audio.rs`, WASAPI loopback | `engine/audio_tap/process_tap.rs` |
+| Webcam, voiceover | ffmpeg (dshow) | `mac/camera.rs`, `mac/voiceover.rs` |
+| Stop pill, stop hotkey | `engine/rec_pill.rs` | `engine/rec_pill/panel.rs` |
+| Speakers | cpal | `mac/audio_out.rs`, imported as `cpal` by the two players |
+| Discs | `engine/disc/imapi.rs` | `engine/disc/discrec.rs` (DiscRecording) |
+| ShuttlePRO (`engine/shuttle.rs`) | raw HID | `mac/hid.rs` (IOKit) |
+| Window frame, title bar | `winpos.rs`, `ui/titlebar.rs` | `mac/window.rs`, `ui/titlebar/mac.rs` |
+| Quit, documents, menu bar | - | `mac/app.rs`; `mac/launch.rs` (joining the desktop) |
+| File panels | `rfd` | `mac/dialogs.rs`, which *is* `rfd` there (`extern crate self as rfd` in `main.rs`) |
+| Keys | `hotkeys.rs` | `mac/keys.rs`: an egui plugin folds Command into the app's Ctrl before anything reads input |
+| UI and title fonts, icons | Segoe UI, Segoe Fluent Icons | `mac/fonts.rs`, `engine/text_mac.rs`, `assets/fonts/SimpleEditorIcons.ttf` (`scripts/mac-icons.py`) |
+| Keymap import | `keymaps/import.rs` | the same, plus `keymaps/import_mac.rs` |
+| Secrets | Credential Manager | `mac/keychain.rs` (login keychain) |
+| Reveal, trash, open with | Explorer, `contextmenu.rs` | `mac/workspace.rs`, `assets/mac/Info.plist.in` |
+| Children die with the app | job object | `mac/proc.rs` |
+| Add-ons and FFmpeg | `tools/se-setup`, `library/bin/<name>.json` | `mac/programs.rs`, `mac/addons.rs`, `library/bin/<name>-mac-<arch>.json` |
+| Privacy, sleep | - | `mac/access.rs`; `mac/power.rs` |
+| Data / cache folder | `%APPDATA%` / `%LOCALAPPDATA%` | `~/Library/Application Support` / `~/Library/Caches`; autosaves in the first, since macOS may empty the second. The two variables win on both systems when set: that is how a scratch profile works |
+
+`src/paths.rs` is the one place that knows both kinds of stored path (`\` and `/`, NFC and NFD): split, compare and
+relocate project paths through it, never by hand.
+
+**Decode on a Mac.** `AVAssetReader` starts at the exact frame (an `AVSampleCursor` finds it and its keyframe) and hands out
+the decoder's own surfaces. For the GPU path VideoToolbox converts each into a pooled BGRA IOSurface,
+`CGLTexImageIOSurface2D` binds that as a GL texture without a copy, and a fence keeps the surface until GL has read it.
+`.mkv` / `.webm`, which AVFoundation can't open, get a small MP4 header in `cache/mkv/` whose tables point into the original
+file. HDR comes down to SDR by ffmpeg's `zscale` as on Windows, else by AVFoundation. Whatever is left goes to ffmpeg.
+
+**A new Windows API call is always a pair.** Put it behind a function whose name and result say nothing about the system,
+write the Mac twin (a real one, or one that fails with a sentence saying what to do, never a silent no-op), keep the tests
+under the same names on both, then check the other system: `scripts/check-windows.sh` on a Mac, CI on Windows. Texts the
+user reads go through `paths::per_os!("Explorer", "Finder")` or `hotkeys::words("… (Ctrl+S)")`; a test fails on a Windows
+key name in the Mac UI.
 
 ## Browser layer (`ClipKind::Browser`)
 
@@ -704,6 +758,8 @@ pane costs all of the following — do every step, in this order, before calling
 
 ## Size & idle-CPU gates
 
+(On a Mac: `scripts/size.sh`, whose rows start with `macos-` and are compared only with each other.)
+
 `scripts/size.ps1 [-Note]`: builds `--release`, appends `<sha>,<bytes>,<note>` to `size_log.csv`
 (`.gitattributes` marks it `merge=union` — and *only* it plus `CHANGELOG.md`; every `.rs` file relies
 on disjoint hunks, never a union merge), and prints the delta against the previous row. `/se-verify`
@@ -735,7 +791,9 @@ each row of its `$Shots` table launches the app with `--screenshot <ppm>`, drive
 creates the `SE_SCREENSHOT_WHEN` file, which makes `screenshot_tick` (`ui/app/jobs.rs`) capture that frame.
 One launch per shot because a live `ui.screenshot` reads back black frames while Windows is locked; the
 `--screenshot` path doesn't. `website/docs/shortcuts.md` is written by `simple-editor --dump-hotkeys <path>`
-(`cheatsheet::markdown`, the F1 sheet with the default keymap). Re-run both after a UI change.
+(`cheatsheet::markdown`, the F1 sheet with the default keymap). Re-run both after a UI change, on Windows: the published
+pictures and keys are its own (a Mac writes ⌘ signs). `scripts/docs-shots.sh` takes the same shots of the Mac app into a
+`mac/` folder beside them.
 
 ## Feature inventory (implemented and tested)
 
@@ -841,6 +899,7 @@ cargo run -- --selftest                     # real media through decoders, engin
 cargo run -- <video> --screenshot out.ppm   # renders the UI; SE_SCREENSHOT_DELAY=<s> to warm caches,
                                             # SE_SCREENSHOT_WHEN=<file> to shoot once that file exists
 ```
-Convert the screenshot with `ffmpeg -i out.ppm out.png` and actually look at it. Run
+Convert the screenshot with `ffmpeg -i out.ppm out.png` and actually look at it. After touching anything behind a
+`cfg`, type-check the other system too (`scripts/check-windows.sh` on a Mac). Run
 `scripts/size.ps1 [-Note <name>]` whenever the change adds code or a dependency (see "Size & idle-CPU
 gates" above).

@@ -159,7 +159,7 @@ pub fn parse_probe(v: &Value) -> MediaTags {
 }
 
 fn ffprobe_json(path: &Path) -> Result<Value, String> {
-    let exe = ffpipe::ffprobe_exe().ok_or("ffprobe.exe not found")?;
+    let exe = ffpipe::ffprobe_exe().ok_or(ffpipe::missing("ffprobe.exe not found"))?;
     let out = ffpipe::command(&exe)
         .args(["-v", "error", "-print_format", "json", "-show_format", "-show_streams"])
         .arg(path)
@@ -287,7 +287,7 @@ fn ext_name(c: Container) -> &'static str {
 }
 
 fn run_ffmpeg(args: &[std::ffi::OsString]) -> Result<(), String> {
-    let exe = ffpipe::ffmpeg_exe().ok_or("ffmpeg.exe not found")?;
+    let exe = ffpipe::ffmpeg_exe().ok_or(ffpipe::missing("ffmpeg.exe not found"))?;
     let out = ffpipe::command(&exe)
         .args(["-nostdin", "-hide_banner", "-v", "error", "-y"])
         .args(args)
@@ -373,6 +373,8 @@ pub fn write(path: &Path, edit: &TagEdit) -> Result<MediaTags, String> {
 pub fn replace(path: &Path, tmp: &Path) -> Result<(), String> {
     let bak = bak_path(path);
     let _ = std::fs::remove_file(&bak);
+    #[cfg(target_os = "macos")]
+    crate::mac::sys::keep_attributes(path, tmp);
     if let Err(e) = std::fs::rename(path, &bak) {
         let _ = std::fs::remove_file(tmp);
         return Err(in_use(path, e));
@@ -472,6 +474,7 @@ pub fn merged(all: &[&MediaTags]) -> BTreeMap<&'static str, Option<String>> {
 /// 11: MP3's handler says "writable" but refuses every commit (Explorer offers no Tags for MP3 either),
 /// FLAC's says "writable" and drops them silently, WAV / MKV / Ogg have no handler that writes them -
 /// so the handler's word is checked against this list, and a write is read back.
+#[cfg(windows)]
 mod keywords {
     use std::path::Path;
     use windows::core::{HSTRING, PCWSTR, PWSTR};
@@ -573,6 +576,27 @@ mod keywords {
     }
 }
 
+/// Finder's tags, what macOS shows and searches in their place: kept beside the file, not in it, so every
+/// type can hold them.
+#[cfg(target_os = "macos")]
+mod keywords {
+    use crate::mac::workspace;
+    use std::path::Path;
+
+    pub use workspace::tags as read;
+
+    /// Every media type (the list the Metadata settings name).
+    pub const FORMATS: &[&str] = &["m4a", "mp4", "m4v", "mov", "mp3", "wav", "flac", "mkv", "aac", "aiff"];
+
+    pub fn writable(path: &Path) -> bool {
+        path.metadata().is_ok_and(|m| m.is_file() && !m.permissions().readonly())
+    }
+
+    pub fn write(path: &Path, tags: &[String]) -> Result<(), String> {
+        workspace::set_tags(path, tags).map_err(|e| format!("couldn't save the tags in {}: {e}", path.display()))
+    }
+}
+
 /// A saved set of tags applied in one click (Settings ▸ Metadata, the player's Metadata panel, the
 /// Library's right-click, the Export panel): only the fields it fills are written.
 #[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -617,7 +641,7 @@ pub fn apply_preset(path: &Path, preset: &MetaPreset) -> Result<Vec<String>, Str
         if keywords_writable(path) {
             write_keywords(path, &kw)?;
         } else {
-            notes.push(format!("{} files can't hold Explorer tags", path.extension().and_then(|e| e.to_str()).unwrap_or("These").to_uppercase()));
+            notes.push(format!("{} files can't hold {} tags", path.extension().and_then(|e| e.to_str()).unwrap_or("These").to_uppercase(), crate::paths::per_os!("Explorer", "Finder")));
         }
     }
     Ok(notes)
@@ -711,6 +735,7 @@ mod tests {
 
     /// Explorer's Tags (System.Keywords) round-trip through Windows' own handlers in M4A / MP4; MP3, FLAC
     /// and WAV count as unable (their handlers refuse or drop them).
+    #[cfg(windows)]
     #[test]
     fn explorer_tags_round_trip_where_windows_can_hold_them() {
         if !have_ffmpeg() {
@@ -729,6 +754,28 @@ mod tests {
             write_keywords(&p, &[]).unwrap();
             assert!(read_keywords(&p).is_empty(), "{name}: cleared");
         }
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn finder_tags_round_trip() {
+        let p = tmpdir("kw").join("a.mp3");
+        std::fs::write(&p, b"x").unwrap();
+        assert!(keywords_writable(&p) && read_keywords(&p).is_empty());
+        let tags = split_keywords("road trip; summer ;2026");
+        write_keywords(&p, &tags).unwrap();
+        assert_eq!(read_keywords(&p), tags);
+        // what rewrites the file (Save Tags, Overwrite) keeps them, and the day it was made
+        let made = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_500_000_000);
+        std::fs::File::options().write(true).open(&p).unwrap().set_times(std::os::macos::fs::FileTimesExt::set_created(std::fs::FileTimes::new(), made)).unwrap();
+        let tmp = p.with_file_name("a.new.mp3");
+        std::fs::write(&tmp, b"new").unwrap();
+        replace(&p, &tmp).unwrap();
+        assert_eq!((std::fs::read(&p).unwrap(), read_keywords(&p)), (b"new".to_vec(), tags));
+        assert!(crate::mac::sys::replaced_by_us(&p) && !crate::mac::sys::replaced_by_us(&tmp));
+        assert_eq!(p.metadata().unwrap().created().unwrap(), made);
+        write_keywords(&p, &[]).unwrap();
+        assert!(read_keywords(&p).is_empty(), "cleared");
     }
 
     #[test]

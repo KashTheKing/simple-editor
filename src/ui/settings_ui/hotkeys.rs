@@ -79,7 +79,7 @@ pub(super) fn hotkeys_tab(
         egui::Frame::group(ui.style()).show(ui, |ui| {
             ui.colored_label(
                 Color32::from_rgb(224, 150, 40),
-                format!("{} already uses {} - rebind {} to it too?", other.label(), Hotkeys::format(&ks), a.label()),
+                format!("{} already uses {} - rebind {} to it too?", other.label(), Hotkeys::show(&ks), a.label()),
             );
             ui.horizontal(|ui| {
                 if ui.button("Reassign").clicked() {
@@ -149,7 +149,7 @@ pub(super) fn hotkeys_tab(
     );
     ui.add_space(4.0);
     if let Some(a) = state.rebinding {
-        let r = ui.strong(format!("Press keys for \"{}\"… (Esc cancels, Backspace/Delete unbinds)", a.label()));
+        let r = ui.strong(format!("Press keys for \"{}\"… {}", a.label(), crate::hotkeys::words("(Esc cancels, Backspace/Delete unbinds)")));
         // Hold keyboard focus so the app's hotkey polling (which skips while a widget has focus) stays quiet.
         r.request_focus();
         ui.memory_mut(|m| {
@@ -202,7 +202,7 @@ pub(super) fn capture_key(ctx: &egui::Context, state: &mut SettingsUi, a: Action
                     match hotkeys.conflict_all(ks) {
                         Some(Claim::Fixed(name)) => {
                             state.note =
-                                format!("{} is reserved for {name} and can't be rebound.", Hotkeys::format(&ks));
+                                format!("{} is reserved for {name} and can't be rebound.", Hotkeys::show(&ks));
                         }
                         Some(Claim::Action(other)) if other != a => {
                             state.pending_conflict = Some((a, ks, other));
@@ -226,7 +226,7 @@ fn preset_summary(diff: &[(&str, &str)]) -> String {
         return "The shipped defaults".into();
     }
     let rows: Vec<String> =
-        diff.iter().filter_map(|&(id, chord)| Action::from_id(id).map(|a| format!("{}: {chord}", a.label()))).collect();
+        diff.iter().filter_map(|&(id, chord)| Action::from_id(id).map(|a| format!("{}: {}", a.label(), crate::hotkeys::words_of(chord.to_string())))).collect();
     rows.join(
         "
 ",
@@ -271,20 +271,20 @@ fn uses_of(hotkeys: &Hotkeys, key: Key) -> Vec<String> {
     let mut out: Vec<String> = Action::ALL
         .iter()
         .filter(|&&a| hotkeys.get(a).is_some_and(|ks| ks.logical_key == key))
-        .map(|&a| format!("{} - {}", Hotkeys::format(&hotkeys.get(a).unwrap()), a.label()))
+        .map(|&a| format!("{} - {}", Hotkeys::show(&hotkeys.get(a).unwrap()), a.label()))
         .collect();
     out.extend(
         hotkeys
             .extra()
             .iter()
             .filter(|(_, ks)| ks.logical_key == key)
-            .map(|(name, ks)| format!("{} - script: {name}", Hotkeys::format(ks))),
+            .map(|(name, ks)| format!("{} - script: {name}", Hotkeys::show(ks))),
     );
     out.extend(
         RESERVED
             .iter()
             .filter(|&&(_, _, k)| k == key)
-            .map(|&(name, m, k)| format!("{} - {name}", Hotkeys::format(&KeyboardShortcut::new(m, k)))),
+            .map(|&(name, m, k)| format!("{} - {name}", Hotkeys::show(&KeyboardShortcut::new(m, k)))),
     );
     out
 }

@@ -8,6 +8,7 @@
 //! of this table.
 
 use crate::settings::Settings;
+use crate::ui::Keyboard;
 use eframe::egui::{self, Key, KeyboardShortcut, Modifiers};
 use std::collections::HashMap;
 
@@ -20,7 +21,15 @@ macro_rules! actions {
             /// Stable id used in settings.json.
             pub fn id(self) -> &'static str { match self { $(Action::$v => $id),* } }
             pub fn label(self) -> &'static str { match self { $(Action::$v => $label),* } }
+            #[cfg(windows)]
             pub fn default_shortcut(self) -> Option<KeyboardShortcut> { match self { $(Action::$v => $sc),* } }
+            /// The table's own default, before `mac::keys::default_shortcut` has its say.
+            #[cfg(target_os = "macos")]
+            pub fn windows_shortcut(self) -> Option<KeyboardShortcut> { match self { $(Action::$v => $sc),* } }
+            #[cfg(target_os = "macos")]
+            pub fn default_shortcut(self) -> Option<KeyboardShortcut> {
+                crate::mac::keys::default_shortcut(self).or_else(|| self.windows_shortcut())
+            }
             pub fn from_id(s: &str) -> Option<Action> { Self::ALL.iter().copied().find(|a| a.id() == s) }
         }
     };
@@ -52,7 +61,7 @@ actions! {
     NewProject => "new_project", "New Project", sc(CTRL, Key::N);
     OpenFile => "open", "Open Video / Media…", sc(CTRL, Key::O);
     OpenProject => "open_project", "Open Project…", sc(CTRL_SHIFT, Key::O);
-    Save => "save", "Save (project, or overwrite opened video)", sc(CTRL, Key::S);
+    Save => "save", "Save", sc(CTRL, Key::S);
     SaveProjectAs => "save_project_as", "Save Project As…", sc(CTRL_SHIFT, Key::S);
     ExportVideo => "export", "Export Video As…", sc(CTRL, Key::E);
     ExportLossless => "export_lossless", "Fast Lossless Cut…", sc(CTRL_ALT, Key::E);
@@ -139,7 +148,7 @@ actions! {
     ScreenSnapshot => "screen_snapshot", "Screen Snapshot", None; // parity-webcam
     Voiceover => "voiceover", "Record Voiceover", sc(CTRL_ALT, Key::R);
     ImportTimeline => "import_timeline", "Import Timeline (Premiere / Resolve XML, EDL)…", None;
-    MovieMode => "movie_mode", "Movie Mode (pre-render)", None;
+    MovieMode => "movie_mode", "Movie Mode", None;
     // ws:preview-audio-only: unbound; Preview right-click, Playback menu, Ctrl+P, `preview.audio_only`
     AudioOnlyPreview => "audio_only_preview", "Audio Only", None;
     // ---- clip clipboard (Copy/Paste *Attributes* above is a different feature) ----
@@ -183,7 +192,7 @@ actions! {
     // ---- ws:command-palette ----
     // Ctrl+P since 1.3.1 (was Ctrl+K, still an alias while nothing else holds it: `palette_ctl::tick`)
     CommandPalette => "command_palette", "Command Palette", sc(CTRL, Key::P);
-    CheatSheet => "cheat_sheet", "Keyboard Shortcuts overlay", sc(NONE, Key::F1);
+    CheatSheet => "cheat_sheet", "Keyboard Shortcuts", sc(NONE, Key::F1);
     // Owned exclusively by this workstream (see plans/ui-overhaul/issues/command-palette.md's
     // "Actions and hotkeys" table): ws:layout-modes-onboarding (wave 2) consumes these two variants
     // through its own ACT_HANDLERS/WINDOW_DRAWERS arm but must NEVER redeclare them here - a second
@@ -255,8 +264,8 @@ actions! {
     // ---- ws:export-deliver ----
     // bare M is AddMarker (ctrl=false) and Ctrl+Shift+M is AddMask, so Ctrl+M is free (exact match).
     QuickExport => "quick_export", "Quick Export", sc(CTRL, Key::M);
-    RenderSelection => "render_selection", "Render Selection (pre-render)", None;
-    BakeSelection => "bake_selection", "Render in Place (bake to new asset)", None;
+    RenderSelection => "render_selection", "Render Selection", None;
+    BakeSelection => "bake_selection", "Render in Place", None;
     ShapesToHtml => "shapes_to_html", "Convert to HTML Layer", None;
     ExportMarkers => "export_markers", "Export Markers…", None;
     // ---- ws:inspector-gallery ----
@@ -478,6 +487,11 @@ actions! {
     // File ▸ Open Network Stream… (toggles its window) and Media Properties… (the selected asset). Unbound.
     OpenStream => "open_stream", "Open Network Stream…", None;
     MediaProperties => "media_properties", "Media Properties…", None;
+    // ---- usability ----
+    // The drag to reorder clips and the drag from the Library, as commands. Unbound (menus / palette).
+    MoveEarlier => "move_earlier", "Move Earlier", None;
+    MoveLater => "move_later", "Move Later", None;
+    AddToTimeline => "add_to_timeline", "Add to Timeline", None;
     // ---- tool selection (ui::tools) - polled and dispatched there, not through App::act ----
     ToolSelect => "tool_select", "Select Tool", sc(NONE, Key::V);
     ToolText => "tool_text", "Text Tool", sc(NONE, Key::T);
@@ -580,9 +594,29 @@ impl Hotkeys {
     pub fn conflict(&self, ks: KeyboardShortcut) -> Option<Action> {
         Action::ALL.iter().copied().find(|&a| same(self.get(a), Some(ks)))
     }
-    /// Display text for menus ("Ctrl+B" or "").
+    /// Display text for menus ("Ctrl+B" or ""; "⌘B" on a Mac).
     pub fn text(&self, a: Action) -> String {
+        self.get(a).map(|k| Self::show(&k)).unwrap_or_default()
+    }
+    /// The same as stored in settings: "Ctrl+B" on every system.
+    pub fn chord(&self, a: Action) -> String {
         self.get(a).map(|k| Self::format(&k)).unwrap_or_default()
+    }
+    /// `chord` for an agent, which tells people what to press: "Cmd+B" on a Mac. `parse` reads both.
+    pub fn spoken(&self, a: Action) -> String {
+        let c = self.chord(a);
+        #[cfg(target_os = "macos")]
+        let c = c.replace("Ctrl+", "Cmd+").replace("Alt+", "Option+");
+        c
+    }
+    /// How a chord reads on screen; `format` is how it is stored.
+    #[cfg(windows)]
+    pub fn show(ks: &KeyboardShortcut) -> String {
+        Self::format(ks)
+    }
+    #[cfg(target_os = "macos")]
+    pub fn show(ks: &KeyboardShortcut) -> String {
+        crate::mac::keys::symbols(ks)
     }
     pub fn format(ks: &KeyboardShortcut) -> String {
         let mut s = String::new();
@@ -610,12 +644,14 @@ impl Hotkeys {
                 "ctrl" | "control" | "cmd" | "command" => m = m.plus(Modifiers::CTRL),
                 "shift" => m = m.plus(Modifiers::SHIFT),
                 "alt" => m = m.plus(Modifiers::ALT),
+                #[cfg(target_os = "macos")]
+                "option" | "opt" => m = m.plus(Modifiers::ALT),
                 other => key = Key::from_name(other).or_else(|| Key::from_name(part.trim())),
             }
         }
         key.map(|k| KeyboardShortcut::new(m, k))
     }
-    /// Consume matching shortcuts this frame. Nothing fires while a text field has focus.
+    /// Consume matching shortcuts this frame, but for those the focused widget keeps (`ui::Keyboard`).
     pub fn poll(&self, ctx: &egui::Context) -> Vec<Action> {
         self.poll_pass(ctx, false)
     }
@@ -626,7 +662,8 @@ impl Hotkeys {
         self.poll_pass(ctx, true)
     }
     fn poll_pass(&self, ctx: &egui::Context, late: bool) -> Vec<Action> {
-        if ctx.wants_keyboard_input() {
+        let kb = crate::ui::keyboard(ctx);
+        if kb == Keyboard::Text {
             return Vec::new();
         }
         if !late {
@@ -641,20 +678,70 @@ impl Hotkeys {
             .is_some_and(|p| p.lock().has_selection());
         ctx.input_mut(|i| {
             for &a in Action::ALL.iter().filter(|&&a| is_late(a) == late) {
-                if !fires_with_text_selected(a, text_selected) {
+                // (a widget with keys of its own has something selected too: a transcript's words)
+                if !fires_with_text_selected(a, text_selected || kb == Keyboard::Own) {
                     continue;
                 }
-                if self.get(a).is_some_and(|ks| consume_exact(i, &ks)) {
+                if self.get(a).is_some_and(|ks| !kb.keeps(&ks) && consume_exact(i, &ks)) {
                     out.push(a);
                 }
             }
+            #[cfg(target_os = "macos")]
+            self.poll_aliases(i, late, kb, &mut out);
         });
         // ws:timeline-tabs: egui reads every Tab press (Ctrl ones too) as "move focus", which put the
         // keyboard into a text field and blocked the next Ctrl+Tab. The panes aren't drawn yet: cancel it.
-        if out.iter().any(|a| matches!(a, Action::NextTimeline | Action::PrevTimeline)) {
+        // (Shift+arrow on a focused widget too: the command ran, the focus stays)
+        if out.iter().any(|a| matches!(a, Action::NextTimeline | Action::PrevTimeline)) || (kb != Keyboard::Free && !out.is_empty()) {
             ctx.memory_mut(|m| m.move_focus(egui::FocusDirection::None));
         }
         out
+    }
+}
+
+/// A text that names keys ("Zoom in (Ctrl+wheel)"), as this system writes them.
+#[cfg(windows)]
+pub fn words(s: &'static str) -> &'static str {
+    s
+}
+#[cfg(target_os = "macos")]
+pub fn words(s: &'static str) -> &'static str {
+    crate::mac::keys::words_static(s)
+}
+
+/// `words` for a text put together at run time.
+#[cfg(windows)]
+pub fn words_of(s: String) -> String {
+    s
+}
+#[cfg(target_os = "macos")]
+pub fn words_of(s: String) -> String {
+    crate::mac::keys::words(&s)
+}
+
+/// The key that removes what a pane has selected, taken from this frame's input: Delete, and on a Mac the
+/// delete key (egui's Backspace) as well.
+pub fn take_delete(i: &mut egui::InputState) -> bool {
+    #[cfg(target_os = "macos")]
+    if i.consume_key(Modifiers::NONE, Key::Backspace) {
+        return true;
+    }
+    i.consume_key(Modifiers::NONE, Key::Delete)
+}
+
+#[cfg(target_os = "macos")]
+impl Hotkeys {
+    /// The Windows default of an action still on its Mac default (`mac::keys::alias`), unless it is bound.
+    fn poll_aliases(&self, i: &mut egui::InputState, late: bool, kb: Keyboard, out: &mut Vec<Action>) {
+        if !i.events.iter().any(|e| matches!(e, egui::Event::Key { pressed: true, .. })) {
+            return;
+        }
+        for &a in Action::ALL.iter().filter(|&&a| is_late(a) == late && same(self.get(a), a.default_shortcut())) {
+            let free = |ks: &KeyboardShortcut| !kb.keeps(ks) && self.conflict(*ks).is_none();
+            if crate::mac::keys::alias(a).is_some_and(|ks| free(&ks) && consume_exact(i, &ks)) {
+                out.push(a);
+            }
+        }
     }
 }
 
@@ -688,6 +775,7 @@ pub fn consume_exact(i: &mut egui::InputState, ks: &KeyboardShortcut) -> bool {
 /// `Alt+Space` (Windows' system menu). A rebindable UI that let a user pick one of these would silently
 /// lose it to whichever poll runs first - `conflict_all` reports them so the Hotkeys tab can say so.
 /// The F1 cheat sheet lists these as "Keys outside the table", so the names say what the key does.
+#[cfg(windows)]
 pub const RESERVED: &'static [(&'static str, Modifiers, Key)] = &[
     ("Cycle shape tool", SHIFT, Key::S),
     ("Redo (alias)", CTRL, Key::Y),
@@ -696,6 +784,23 @@ pub const RESERVED: &'static [(&'static str, Modifiers, Key)] = &[
     ("Previous field", SHIFT, Key::Tab),
     ("Windows system menu", ALT, Key::Space),
 ];
+/// On a Mac: no window menu, but the app and Window menus' own keys.
+#[cfg(target_os = "macos")]
+pub const RESERVED: &'static [(&'static str, Modifiers, Key)] = &[
+    ("Cycle shape tool", SHIFT, Key::S),
+    ("Redo (alias)", CTRL, Key::Y),
+    ("Exit fullscreen", NONE, Key::Escape),
+    ("Next field", NONE, Key::Tab),
+    ("Previous field", SHIFT, Key::Tab),
+    ("Quit Simple Editor", CMD, Key::Q),
+    ("Close the tab or window", CMD, Key::W),
+    ("Minimise the window", CMD, Key::M),
+    ("Hide Simple Editor", CMD, Key::H),
+    ("Next window", CMD, Key::Backtick),
+];
+/// The Command key itself, so these show as ⌘ (a binding of ours on the same chord shows its ⌃).
+#[cfg(target_os = "macos")]
+const CMD: Modifiers = Modifiers { alt: false, ctrl: false, shift: false, mac_cmd: true, command: true };
 
 /// Who already claims a chord: a bound `Action`, or one of the hard-coded `RESERVED` rows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -858,6 +963,9 @@ pub fn group(a: Action) -> &'static str {
         ToneGenerator => "Audio",
         // ---- ws:parity-io ----
         OpenStream | MediaProperties => "File",
+        // ---- usability ----
+        MoveEarlier | MoveLater => "Clip",
+        AddToTimeline => "Media",
         // unreachable today (every variant has an arm above); a new variant compiles into "Other" and
         // `group_covers_every_action` names it.
         #[allow(unreachable_patterns)]
@@ -900,6 +1008,7 @@ fn restore_clipboard_keys(ctx: &egui::Context) {
         let mut keys: Vec<Key> = Vec::new();
         for e in &i.events {
             match e {
+                #[cfg(windows)] // (on a Mac only ⌘X cuts, so this would turn ⇧⌘X into a ripple delete)
                 egui::Event::Cut if m.shift => keys.push(Key::Delete),
                 egui::Event::Cut if cmd => keys.push(Key::X),
                 egui::Event::Copy if cmd => keys.push(Key::C),
@@ -1047,6 +1156,61 @@ mod tests {
         assert!(!ctx.wants_keyboard_input(), "no text field took the keyboard");
     }
 
+    /// One frame with `key` pressed and `body` drawn after the poll, as the app does it.
+    fn key_frame(ctx: &egui::Context, key: Option<Key>, m: Modifiers, body: &mut dyn FnMut(&mut egui::Ui)) -> Vec<Action> {
+        let press = |key| egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers: m };
+        let raw = egui::RawInput { modifiers: m, events: key.map(press).into_iter().collect(), ..Default::default() };
+        let mut got = Vec::new();
+        let _ = ctx.run(raw, |ctx| {
+            got = Hotkeys::defaults().poll(ctx);
+            egui::CentralPanel::default().show(ctx, |ui| body(ui));
+        });
+        got
+    }
+
+    /// After Tab reached a button the shortcuts still work (one Tab used to switch them all off); only the
+    /// button's own keys (Space, Enter, the bare arrows) stay with it.
+    #[test]
+    fn shortcuts_work_after_tab() {
+        let ctx = egui::Context::default();
+        let (mut clicks, mut focus) = (0, false);
+        let mut body = |ui: &mut egui::Ui| {
+            let r = ui.button("a");
+            clicks += r.clicked() as u32;
+            focus = r.has_focus();
+            let _ = ui.button("b");
+        };
+        let _ = key_frame(&ctx, Some(Key::Tab), NONE, &mut body);
+        assert_eq!(key_frame(&ctx, Some(Key::I), NONE, &mut body), [Action::MarkIn]);
+        assert_eq!(key_frame(&ctx, Some(Key::Space), NONE, &mut body), [], "Space is the button's");
+        let _ = key_frame(&ctx, Some(Key::Enter), NONE, &mut body);
+        assert_eq!(key_frame(&ctx, Some(Key::ArrowRight), SHIFT, &mut body), [Action::StepFwd10]);
+        assert_eq!(key_frame(&ctx, None, NONE, &mut body), []);
+        assert!(ctx.wants_keyboard_input() && !crate::ui::typing(&ctx));
+        // the arrow walks on to the next button instead of moving the playhead
+        assert_eq!(key_frame(&ctx, Some(Key::ArrowDown), NONE, &mut body), []);
+        assert_eq!(key_frame(&ctx, None, NONE, &mut body), []);
+        assert_eq!((clicks, focus), (2, false), "Space and Enter pressed it, Down left it");
+    }
+
+    /// The key capture of Settings ▸ Hotkeys (a focused label), a text box and a number are typing: the
+    /// poll stays empty.
+    #[test]
+    fn rebind_capture_stays_quiet() {
+        let (mut text, mut v) = (String::new(), 0.0);
+        let mut label = |ui: &mut egui::Ui| ui.strong("Press keys").request_focus();
+        let mut edit = |ui: &mut egui::Ui| ui.text_edit_singleline(&mut text).request_focus();
+        let mut number = |ui: &mut egui::Ui| ui.add(egui::DragValue::new(&mut v)).request_focus();
+        let bodies: [&mut dyn FnMut(&mut egui::Ui); 3] = [&mut label, &mut edit, &mut number];
+        for body in bodies {
+            let ctx = egui::Context::default();
+            let _ = key_frame(&ctx, None, NONE, body);
+            for key in [Key::I, Key::Space, Key::S] {
+                assert_eq!(key_frame(&ctx, Some(key), NONE, body), []);
+            }
+        }
+    }
+
     #[test]
     fn no_duplicate_defaults() {
         let mut seen = std::collections::HashSet::new();
@@ -1135,12 +1299,12 @@ mod tests {
         }
         // pages 7-9 (Export, then user pages) have actions too, unbound by default so the user picks the chord
         for a in [Action::Workspace7, Action::Workspace8, Action::Workspace9] {
-            assert_eq!(Hotkeys::defaults().text(a), "", "{a:?} is unbound by default");
+            assert_eq!(Hotkeys::defaults().chord(a), "", "{a:?} is unbound by default");
         }
         assert_eq!(Action::Workspace7.label(), "Export page");
         let h = Hotkeys::defaults();
-        assert_eq!(h.text(Action::ToggleLayoutMode), "", "ws:pages: the Dynamic/Granular chord left the UI");
-        assert_eq!(h.text(Action::ShowWelcome), "");
+        assert_eq!(h.chord(Action::ToggleLayoutMode), "", "ws:pages: the Dynamic/Granular chord left the UI");
+        assert_eq!(h.chord(Action::ShowWelcome), "");
         use Action::{Workspace1, Workspace2, Workspace3, Workspace4, Workspace5, Workspace6};
         let labels = [Workspace1, Workspace2, Workspace3, Workspace4, Workspace5, Workspace6].map(|a| a.label());
         assert_eq!(labels.map(|l| l.trim_end_matches(" page")), crate::ui::layout::PAGES[..6], "Alt+N is the Nth page");
@@ -1150,10 +1314,10 @@ mod tests {
         s.hotkeys.insert("workspace_6".into(), "Alt+0".into());
         let rebound = Hotkeys::from_settings(&s);
         assert_eq!(
-            (rebound.text(Action::Workspace1), rebound.text(Action::Workspace6)),
+            (rebound.chord(Action::Workspace1), rebound.chord(Action::Workspace6)),
             ("Alt+1".into(), "Alt+0".into())
         );
-        assert_eq!(rebound.text(Action::Workspace7), "Alt+7", "the Export page takes a chord");
+        assert_eq!(rebound.chord(Action::Workspace7), "Alt+7", "the Export page takes a chord");
         for (a, want) in [
             (Action::Workspace1, "Alt+1"),
             (Action::Workspace2, "Alt+2"),
@@ -1168,7 +1332,7 @@ mod tests {
             (Action::TogglePin, ""),
             (Action::ToggleSource, ""),
         ] {
-            assert_eq!(h.text(a), want, "{a:?}");
+            assert_eq!(h.chord(a), want, "{a:?}");
         }
         // the frozen keymap's own reasoning: Alt+N must not fire the Ctrl+N pane toggles, and vice versa
         assert_eq!(h.conflict(KeyboardShortcut::new(ALT, Key::Num1)), Some(Action::Workspace1));

@@ -125,7 +125,7 @@ pub(super) fn assistant_tab(ui: &mut egui::Ui, s: &mut Settings) -> bool {
 /// Save / Remove the key. The typed key sits in egui's temp memory until saved, then is cleared.
 fn key_row(ui: &mut egui::Ui, backend: &str) {
     if KEY_STORED.load(Ordering::Relaxed) == 0 {
-        KEY_STORED.store(if agent::key_load().is_some() { 2 } else { 1 }, Ordering::Relaxed);
+        KEY_STORED.store(if agent::key_stored() { 2 } else { 1 }, Ordering::Relaxed);
     }
     let stored = KEY_STORED.load(Ordering::Relaxed) == 2;
     let id = ui.id().with("assistant_key_buf");
@@ -155,8 +155,9 @@ fn key_row(ui: &mut egui::Ui, backend: &str) {
             "codex" => "OPENAI_API_KEY",
             _ => "the key variable",
         };
+        let place = crate::paths::per_os!("Windows Credential Manager", "your login keychain");
         ui.weak(format!(
-            "Kept in Windows Credential Manager (\"SimpleEditor/assistant\"), passed to the agent as {var}. \
+            "Kept in {place} (\"SimpleEditor/assistant\"), passed to the agent as {var}. \
              Leave empty to use the CLI's own sign-in."
         ));
     });

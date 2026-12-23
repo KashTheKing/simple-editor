@@ -61,6 +61,27 @@ fn player_mode_starts_with_no_editor_project_mcp_or_jobs() {
     assert!(app.tracks.is_none(), "tracks are listed only when the selector opens");
 }
 
+/// Tab onto a button used to switch every key of the player off; now only the button's own stay with it.
+#[test]
+fn keys_work_after_tab_reached_a_button() {
+    let Some((ctx, mut app)) = player(1.0) else { return };
+    until_picture(&ctx, &mut app);
+    run(&ctx, &mut app, vec![Event::PointerMoved(egui::pos2(300.0, 200.0))]);
+    for _ in 0..12 {
+        run(&ctx, &mut app, vec![key(Key::Tab, Modifiers::NONE)]);
+        if crate::ui::button_focused(&ctx) {
+            break;
+        }
+    }
+    assert!(crate::ui::button_focused(&ctx));
+    let muted = app.engine.muted();
+    run(&ctx, &mut app, vec![key(Key::M, Modifiers::NONE)]);
+    assert_ne!(app.engine.muted(), muted);
+    let volume = app.engine.volume();
+    run(&ctx, &mut app, vec![key(Key::ArrowUp, Modifiers::NONE)]);
+    assert_eq!(app.engine.volume(), volume, "the arrows walk the buttons");
+}
+
 #[test]
 fn assert_no_idle_repaint_player_paused_with_controls_hidden() {
     let Some((ctx, mut app)) = player(1.0) else { return };
@@ -130,6 +151,14 @@ fn reverse_runs_the_clock_and_the_picture_backwards() {
     until_picture(&ctx, &mut app);
     app.toggle_reverse();
     assert!(app.engine.is_reverse() && app.engine.is_playing());
+    // (measured once it runs: a Mac has one video decoder, and the tests beside this one use it)
+    #[cfg(target_os = "macos")]
+    for _ in 0..500 {
+        if app.engine.time() < 2.99 {
+            break;
+        }
+        run_for(&ctx, &mut app, 10, |_| {});
+    }
     let mut shown = Vec::new();
     run_for(&ctx, &mut app, 1500, |a| shown.push(a.video.pts));
     let t = app.engine.time();
@@ -141,6 +170,13 @@ fn reverse_runs_the_clock_and_the_picture_backwards() {
     app.toggle_reverse();
     assert!(!app.engine.is_reverse());
     let t0 = app.engine.time();
+    #[cfg(target_os = "macos")]
+    for _ in 0..500 {
+        if app.engine.time() > t0 {
+            break;
+        }
+        run_for(&ctx, &mut app, 10, |_| {});
+    }
     run_for(&ctx, &mut app, 500, |_| {});
     assert!(app.engine.time() > t0 + 0.2, "forwards again: {t0} -> {}", app.engine.time());
 }

@@ -16,7 +16,7 @@ fn helper() -> Option<PathBuf> {
                 return p.is_file().then_some(p);
             }
             let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tools").join("se-html").join("target");
-            let p = ["release", "debug"].iter().map(|d| root.join(d).join("se-html.exe")).find(|p| p.is_file())?;
+            let p = ["release", "debug"].iter().map(|d| root.join(d).join(format!("se-html{}", std::env::consts::EXE_SUFFIX))).find(|p| p.is_file())?;
             std::env::set_var("SE_HTML_HELPER", &p);
             Some(p)
         })

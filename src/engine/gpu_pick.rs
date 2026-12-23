@@ -62,6 +62,7 @@ impl Choice {
         }
     }
     /// The Windows preference value (0 = none / let Windows decide) for this choice among `list`.
+    #[cfg_attr(target_os = "macos", allow(dead_code))]
     pub fn windows_pref(&self, list: &[Adapter]) -> u32 {
         match self {
             Choice::Auto => 0,
@@ -77,6 +78,7 @@ impl Choice {
 }
 
 /// The registry data for a preference (None = remove our value).
+#[cfg_attr(target_os = "macos", allow(dead_code))]
 pub fn pref_data(pref: u32) -> Option<String> {
     (pref != 0).then(|| format!("GpuPreference={pref};"))
 }
@@ -88,6 +90,7 @@ pub fn adapters() -> &'static [Adapter] {
     LIST.get_or_init(enumerate)
 }
 
+#[cfg(windows)]
 fn enumerate() -> Vec<Adapter> {
     use windows::Win32::Graphics::Dxgi::*;
     let mut out: Vec<Adapter> = Vec::new();
@@ -129,6 +132,45 @@ fn enumerate() -> Vec<Adapter> {
     out
 }
 
+/// The Mac's GPUs, as Metal lists them. Apple Silicon has one, with the main memory as its own; an Intel Mac
+/// can have an integrated one, a discrete one and an eGPU.
+#[cfg(target_os = "macos")]
+fn enumerate() -> Vec<Adapter> {
+    use objc2::{msg_send, rc::Retained, runtime::NSObject};
+    use objc2_foundation::{NSArray, NSString};
+    #[link(name = "Metal", kind = "framework")]
+    extern "C" {
+        fn MTLCopyAllDevices() -> *mut NSArray<NSObject>;
+    }
+    // SAFETY: the array comes back retained; the properties are read as MTLDevice.h declares them.
+    let mut found: Vec<(Adapter, bool)> = unsafe {
+        let Some(list) = Retained::from_raw(MTLCopyAllDevices()) else { return Vec::new() };
+        list.iter()
+            .map(|d| {
+                let name: Retained<NSString> = msg_send![&d, name];
+                let memory: u64 = msg_send![&d, recommendedMaxWorkingSetSize];
+                let low_power: bool = msg_send![&d, isLowPower];
+                let name = name.to_string();
+                // Metal has no PCI ids; the maker is the first word of the name
+                let vendor = match name.split(' ').next() {
+                    Some("Apple") => 0x106B,
+                    Some("AMD") => 0x1002,
+                    Some("Intel") | Some("Intel(R)") => 0x8086,
+                    _ => 0,
+                };
+                (Adapter { name, vendor, device: 0, vram_mb: memory >> 20, perf_rank: 0, power_rank: 0 }, low_power)
+            })
+            .collect()
+    };
+    let n = found.len();
+    // the integrated ones first when power counts, last when speed does
+    found.sort_by_key(|(_, low_power)| !low_power);
+    for (i, (a, _)) in found.iter_mut().enumerate() {
+        (a.power_rank, a.perf_rank) = (i, n - 1 - i);
+    }
+    found.into_iter().map(|(a, _)| a).collect()
+}
+
 static CHOICE: RwLock<Option<Choice>> = RwLock::new(None);
 
 /// The choice the hardware-decode device follows (`App::build`, before any decoder opens).
@@ -138,6 +180,7 @@ pub fn set_choice(s: &str) {
 
 /// The adapter the decode device should be created on: the named one, the first by Windows' order for
 /// Power saving / High performance, or None for the system default.
+#[cfg(windows)]
 pub fn decode_adapter() -> Option<windows::Win32::Graphics::Dxgi::IDXGIAdapter> {
     use windows::Win32::Graphics::Dxgi::*;
     let choice = CHOICE.read().unwrap_or_else(|e| e.into_inner()).clone().unwrap_or(Choice::Auto);
@@ -167,9 +210,11 @@ pub fn decode_adapter() -> Option<windows::Win32::Graphics::Dxgi::IDXGIAdapter> 
     None
 }
 
+#[cfg(windows)]
 const PREFS_KEY: &str = r"Software\Microsoft\DirectX\UserGpuPreferences";
 
 /// Write (or remove) Windows' per-app preference for this exe. Called when the setting changes.
+#[cfg(windows)]
 pub fn apply_windows_pref(choice: &Choice) -> Result<(), String> {
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
     let exe = exe.to_string_lossy().into_owned();
@@ -181,6 +226,16 @@ pub fn apply_windows_pref(choice: &Choice) -> Result<(), String> {
             Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.to_string()),
             _ => Ok(()),
         },
+    }
+}
+
+/// macOS has no such preference: it picks the GPU itself, by what the window is on and what the app asks for
+/// (and Apple Silicon has only one).
+#[cfg(target_os = "macos")]
+pub fn apply_windows_pref(choice: &Choice) -> Result<(), String> {
+    match choice {
+        Choice::Auto => Ok(()),
+        _ => Err("macOS picks the GPU itself".into()),
     }
 }
 

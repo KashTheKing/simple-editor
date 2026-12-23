@@ -6,6 +6,7 @@
 use crate::model::beats::{self, BeatFmt, SECTION_PRESETS};
 use crate::model::*;
 use crate::theme::Palette;
+use crate::ui::{edit_start, num};
 use eframe::egui;
 use egui::{pos2, vec2, Align2, Color32, FontId, Rect, Sense, Stroke};
 
@@ -42,6 +43,8 @@ pub struct AlignState {
     pub filled_to: Option<f64>,
     /// Where the waveform was drawn last frame (tests drive the pointer there).
     pub canvas: Rect,
+    /// The pointer or the focus is on the waveform: Delete and Ctrl+A are about its marks.
+    pub over: bool,
     /// The (asset, voice) this state belongs to: another song (from a tool, undo, a pick) resets it.
     seen: (Id, bool),
 }
@@ -70,6 +73,7 @@ impl Default for AlignState {
             detect_pending: false,
             filled_to: None,
             canvas: Rect::NOTHING,
+            over: false,
             seen: (0, false),
         }
     }
@@ -81,6 +85,10 @@ impl AlignState {
         (self.sel, self.sel_section, self.view, self.range, self.drag) = (Vec::new(), None, None, None, None);
         (self.cal, self.filled_to) = (None, None);
         self.seen = seen;
+    }
+
+    pub fn select_all(&mut self, p: &Project) {
+        self.sel = p.beats.marks.iter().map(|m| m.id).collect();
     }
 }
 
@@ -227,8 +235,8 @@ fn source_row(
         ui.separator();
         ui.label("BPM");
         let mut bpm = p.beats.bpm;
-        let r = ui.add(egui::DragValue::new(&mut bpm).range(0.0..=400.0).speed(0.05).fixed_decimals(2));
-        if r.drag_started() || (r.changed() && !r.dragged()) {
+        let r = num(ui, &mut bpm, |v| egui::DragValue::new(v).range(0.0..=400.0).speed(0.05).fixed_decimals(2));
+        if edit_start(&r) {
             undo(p);
         }
         if r.changed() {
@@ -260,10 +268,10 @@ fn source_row(
         }
         ui.label("Offset");
         let mut off = p.beats.offset;
-        let r = ui.add(
-            egui::DragValue::new(&mut off).range(0.0..=view.dur.max(0.0)).speed(0.002).fixed_decimals(3).suffix(" s"),
-        );
-        if r.drag_started() || (r.changed() && !r.dragged()) {
+        let r = num(ui, &mut off, |v| {
+            egui::DragValue::new(v).range(0.0..=view.dur.max(0.0)).speed(0.002).fixed_decimals(3).suffix(" s")
+        });
+        if edit_start(&r) {
             undo(p);
         }
         if r.changed() {
@@ -272,8 +280,11 @@ fn source_row(
         }
         ui.label("Beats per bar");
         let mut m = p.beats.meter;
-        if ui.add(egui::DragValue::new(&mut m).range(1..=12)).changed() {
+        let r = num(ui, &mut m, |v| egui::DragValue::new(v).range(1..=12));
+        if edit_start(&r) {
             undo(p);
+        }
+        if r.changed() {
             p.beats.meter = m;
             out.edited = true;
         }
@@ -316,7 +327,7 @@ fn tap_row(
             }
             ui.separator();
             ui.checkbox(&mut st.snap, "Snap")
-                .on_hover_text("Taps and dragged marks move toward the nearest beat (hold Alt to drag freely)");
+                .on_hover_text(crate::hotkeys::words("Taps and dragged marks move toward the nearest beat (hold Alt to drag freely)"));
             ui.add_enabled(st.snap, egui::Slider::new(&mut st.strength, 0.0..=1.0).show_value(false))
                 .on_hover_text("Snap strength");
             egui::ComboBox::from_id_salt("beat_div").width(56.0).selected_text(div_name(st.div)).show_ui(ui, |ui| {
@@ -328,7 +339,7 @@ fn tap_row(
         ui.separator();
         ui.label("Latency");
         let mut ms = view.latency_ms;
-        if ui.add(egui::DragValue::new(&mut ms).range(-300.0..=500.0).speed(1.0).suffix(" ms")).changed() {
+        if num(ui, &mut ms, |v| egui::DragValue::new(v).range(-300.0..=500.0).speed(1.0).suffix(" ms")).changed() {
             out.latency_ms = Some(ms);
         }
         let cal = st.cal.as_ref().map(|c| c.len());
@@ -375,6 +386,8 @@ fn canvas(
     if resp.hovered() {
         let (scroll, zoom, shift, ptr) =
             ui.input(|i| (i.raw_scroll_delta, i.zoom_delta(), i.modifiers.shift, i.pointer.hover_pos()));
+        #[cfg(target_os = "macos")] // a swipe: one direction at a time, and no zoom from momentum
+        let scroll = crate::mac::keys::one_axis(ui.ctx(), scroll);
         let at = ptr.map_or((v0 + v1) / 2.0, |p| t_of(p.x, v0, v1));
         let mut f = if zoom != 1.0 { 1.0 / zoom as f64 } else { 1.0 };
         if !shift && scroll.y != 0.0 {
@@ -673,22 +686,15 @@ fn canvas(
         }
     }
     menu_on(&resp, st, p, out, undo);
-    // Delete / Backspace remove the selected marks; Ctrl+A selects them all
-    if resp.hovered() || resp.has_focus() {
-        let (del, all) = ui.input(|i| {
-            (
-                i.key_pressed(egui::Key::Delete) || i.key_pressed(egui::Key::Backspace),
-                i.modifiers.command && i.key_pressed(egui::Key::A),
-            )
-        });
-        if del && !st.sel.is_empty() && !ui.ctx().wants_keyboard_input() {
+    // Delete / Backspace remove the selected marks: taken from the input, so the timeline's clips stay
+    st.over = resp.hovered() || resp.has_focus();
+    if st.over && !st.sel.is_empty() && (resp.has_focus() || !crate::ui::typing(ui.ctx())) {
+        let none = egui::Modifiers::NONE;
+        if ui.input_mut(|i| i.consume_key(none, egui::Key::Delete) || i.consume_key(none, egui::Key::Backspace)) {
             undo(p);
             p.beats.delete_marks(&st.sel);
             st.sel.clear();
             out.edited = true;
-        }
-        if all {
-            st.sel = p.beats.marks.iter().map(|m| m.id).collect();
         }
     }
     ui.horizontal(|ui| {
@@ -863,7 +869,7 @@ fn use_row(ui: &mut egui::Ui, st: &mut AlignState, p: &mut Project, view: &View,
         ui.label("Use every");
         ui.horizontal(|ui| {
             let unit = if st.every == 1 { " mark" } else { " marks" };
-            ui.add(egui::DragValue::new(&mut st.every).range(1..=64).suffix(unit));
+            num(ui, &mut st.every, |v| egui::DragValue::new(v).range(1..=64).suffix(unit));
             if ui.add_enabled(has || !p.beats.sections.is_empty(), egui::Button::new("To timeline markers")).clicked() {
                 out.to_markers = true;
             }
@@ -939,4 +945,69 @@ fn nice_step(raw: f64) -> f64 {
 fn clock(t: f64) -> String {
     let t = t.max(0.0);
     format!("{}:{:04.1}", (t / 60.0).floor() as u64, t % 60.0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Delete over the waveform takes the picked marks and leaves nothing for the timeline, whose selected clip
+    /// went with them.
+    #[test]
+    fn delete_takes_the_marks_and_not_the_clips() {
+        use egui::{Event, Key, Modifiers};
+        let mut p = Project::new();
+        p.beats.asset = 1;
+        let id = p.beats.add_mark(20.0, crate::model::MarkKind::default());
+        let (mut st, ctx, hotkeys) = (AlignState::default(), egui::Context::default(), crate::hotkeys::Hotkeys::defaults());
+        let mut undos = 0;
+        let mut frame = |events, st: &mut AlignState, p: &mut Project| {
+            let mut acts = vec![];
+            let _ = ctx.run(egui::RawInput { events, ..Default::default() }, |ctx| {
+                acts = hotkeys.poll(ctx);
+                let view = View { peaks: None, dur: 60.0, songs: &[], sounds: &[], blocks: &[], now: None, playing: false, latency_ms: 0.0 };
+                egui::CentralPanel::default().show(ctx, |ui| show(ui, st, p, &view, &Palette::new(true, Color32::WHITE), &mut |_| undos += 1));
+                acts.extend(hotkeys.poll_late(ctx));
+            });
+            acts
+        };
+        frame(vec![], &mut st, &mut p);
+        assert!(!st.over);
+        st.sel = vec![id];
+        frame(vec![Event::PointerMoved(st.canvas.center())], &mut st, &mut p);
+        assert!(st.over);
+        let del = Event::Key { key: Key::Delete, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::NONE };
+        assert_eq!(frame(vec![del], &mut st, &mut p), []);
+        assert!(p.beats.marks.is_empty());
+        assert_eq!(undos, 1);
+    }
+
+    /// BPM, Offset and Beats per bar land once, typed: one undo step each.
+    #[test]
+    fn typed_tempo_is_one_undo() {
+        let mut p = Project::new();
+        p.beats.asset = 1;
+        (p.beats.bpm, p.beats.offset, p.beats.meter) = (120.0, 0.5, 4);
+        let mut b = crate::ui::tests::Bench::new((AlignState::default(), p, 0), |s, ui| {
+            let view = View {
+                peaks: None,
+                dur: 60.0,
+                songs: &[],
+                sounds: &[],
+                blocks: &[],
+                now: None,
+                playing: false,
+                latency_ms: 0.0,
+            };
+            let pal = Palette::new(true, Color32::WHITE);
+            show(ui, &mut s.0, &mut s.1, &view, &pal, &mut |_| s.2 += 1);
+        });
+        for (i, (shown, typed)) in [("120.00", "128.5"), ("0.500 s", "1.25"), ("4", "12")].into_iter().enumerate() {
+            let at = b.text_at(shown);
+            b.type_into(at, typed);
+            assert_eq!(b.st.2, i + 1, "{shown} -> {typed}");
+        }
+        let g = &b.st.1.beats;
+        assert_eq!((g.bpm, g.offset, g.meter), (128.5, 1.25, 12));
+    }
 }

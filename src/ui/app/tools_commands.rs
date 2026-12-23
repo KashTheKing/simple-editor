@@ -43,6 +43,7 @@ const SCALAR_WHITELIST: &[&str] = &[
     "gpu_adapter",       // "" | power | performance | an adapter name (gpu.list); applies after a restart
     "export_full_range", // SDR exports at 0-255 levels
     "shuttle",           // read a Contour ShuttlePRO / ShuttleXpress
+    "keep_controls",     // hover-only controls stay up, icon buttons show their names
 ];
 
 fn get_scalar(s: &Settings, key: &str) -> Option<Value> {
@@ -77,6 +78,7 @@ fn get_scalar(s: &Settings, key: &str) -> Option<Value> {
         "gpu_adapter" => json!(s.gpu_adapter), // ws:parity-io
         "export_full_range" => json!(s.export_full_range),
         "shuttle" => json!(s.shuttle),
+        "keep_controls" => json!(s.keep_controls),
         "export_captions" => json!(s.export_captions.map_or("follow".to_string(), |b| b.to_string())),
         _ => return None,
     })
@@ -129,6 +131,11 @@ fn set_scalar(s: &mut Settings, key: &str, value: &str) -> Result<(), String> {
         "cache_folder" => return Err("cache_folder: set through settings.set".into()),
         "web_browser" => {
             let v = value.trim();
+            #[cfg(target_os = "macos")]
+            if !v.is_empty() && !v.to_ascii_lowercase().trim_end_matches('/').ends_with(".app") {
+                return Err("web_browser: an .app path, or \"\" for the default browser".into());
+            }
+            #[cfg(windows)]
             if !v.is_empty() && !v.to_ascii_lowercase().ends_with(".exe") {
                 return Err("web_browser: an .exe path, or \"\" for the Windows default".into());
             }
@@ -150,6 +157,7 @@ fn set_scalar(s: &mut Settings, key: &str, value: &str) -> Result<(), String> {
         "gpu_adapter" => s.gpu_adapter = crate::engine::gpu_pick::Choice::parse(value).setting(),
         "export_full_range" => s.export_full_range = parse_bool(value)?,
         "shuttle" => s.shuttle = parse_bool(value)?,
+        "keep_controls" => s.keep_controls = parse_bool(value)?,
         // "follow" = burn captions in when the preview shows them (the old behaviour)
         "export_captions" => s.export_captions = if value == "follow" { None } else { Some(parse_bool(value)?) },
         _ => return Err(format!("'{key}' is not a whitelisted setting")),
@@ -171,6 +179,7 @@ pub(super) fn bool_settings(s: &Settings) -> Vec<(&'static str, &'static str, bo
         ("start_maximized", "Start maximized"),
         ("export_full_range", "Full-range export"), // ws:parity-io
         ("shuttle", "Use a ShuttlePRO"),
+        ("keep_controls", "Keep controls visible"),
     ];
     ROWS.iter().filter_map(|&(k, l)| Some((k, l, get_scalar(s, k)?.as_bool()?))).collect()
 }
@@ -201,7 +210,7 @@ fn command_kind(cmd: &palette::Command) -> &'static str {
 pub const TOOLS: &[ToolDef] = &[
     ToolDef {
         name: "ui.palette",
-        desc: "The Ctrl+P palette's rows for 'query', exactly as the window lists them. Plain text = go to (clips on every timeline, timelines, media, bins, markers / comments, pages, panels, Gallery cards); '>' = commands (Actions, panes, arg-free tools, scripts, on/off settings); '/' = the assistant ('/ask <message>', '/<skill> [args]'); ':' = any tool by name. 'pick' (a row index) does what Enter on that row does, 'alt' what Alt+Enter does (add media at the playhead, apply a Gallery card).",
+        desc: concat!("The ", crate::paths::per_os!("Ctrl+P", "Cmd+P"), " palette's rows for 'query', exactly as the window lists them. Plain text = go to (clips on every timeline, timelines, media, bins, markers / comments, pages, panels, Gallery cards); '>' = commands (Actions, panes, arg-free tools, scripts, on/off settings); '/' = the assistant ('/ask <message>', '/<skill> [args]'); ':' = any tool by name. 'pick' (a row index) does what Enter on that row does, 'alt' what ", crate::paths::per_os!("Alt+Enter", "Option+Enter"), " does (add media at the playhead, apply a Gallery card)."),
         args: &[
             "query:string:false:the palette text, with its leading > / or :",
             "pick:integer:false:run this row (0 = the first)",
@@ -239,7 +248,7 @@ pub const TOOLS: &[ToolDef] = &[
         run: |app, _args| {
             let list: Vec<Value> = Action::ALL
                 .iter()
-                .map(|&a| json!({"id": a.id(), "label": a.label(), "chord": app.hotkeys.text(a), "group": crate::hotkeys::group(a)}))
+                .map(|&a| json!({"id": a.id(), "label": a.label(), "chord": app.hotkeys.spoken(a), "group": crate::hotkeys::group(a)}))
                 .collect();
             Ok(ToolOutcome::Done(json!(list)))
         },
@@ -247,7 +256,7 @@ pub const TOOLS: &[ToolDef] = &[
     ToolDef {
         name: "hotkeys.set",
         desc: "Rebind one action. Empty chord unbinds.",
-        args: &["action:string:true:Action id", "chord:string:true:e.g. Ctrl+Shift+B, empty unbinds"],
+        args: &["action:string:true:Action id", concat!("chord:string:true:e.g. ", crate::paths::per_os!("Ctrl+Shift+B", "Cmd+Shift+B"), ", empty unbinds")],
         kind: ToolKind::Ui,
         run: |app, args| {
             let id = req(arg_str(args, "action"), "action")?;
@@ -256,7 +265,7 @@ pub const TOOLS: &[ToolDef] = &[
             app.hotkeys.set(a, Hotkeys::parse(chord));
             app.hotkeys.to_settings(&mut app.settings);
             app.settings.save();
-            Ok(ToolOutcome::Done(json!({"ok": true, "chord": app.hotkeys.text(a)})))
+            Ok(ToolOutcome::Done(json!({"ok": true, "chord": app.hotkeys.spoken(a)})))
         },
     },
     ToolDef {
@@ -377,6 +386,7 @@ pub const TOOLS: &[ToolDef] = &[
             }
             set_scalar(&mut app.settings, key, value)?;
             crate::ui::set_time_format(crate::ui::TimeFormat::from_id(&app.settings.time_format)); // ws:parity-editing
+            crate::ui::set_always_show(app.settings.keep_controls);
             app.settings.save();
             Ok(ToolOutcome::Done(json!({"ok": true})))
         },
@@ -399,6 +409,19 @@ mod tests {
         assert_eq!(get_scalar(&s, "not_a_real_key"), None);
         // a rejected key must not have mutated settings.json's shape
         assert_eq!(serde_json::to_string(&s).unwrap(), before);
+    }
+
+    /// Off unless asked for, also in a settings file from before it, and it survives a save.
+    #[test]
+    fn keep_controls_is_off_by_default_and_round_trips() {
+        let mut s: Settings = serde_json::from_str("{}").unwrap();
+        assert!(!s.keep_controls && !Settings::default().keep_controls && !crate::ui::always_show());
+        set_scalar(&mut s, "keep_controls", "true").unwrap();
+        let back: Settings = serde_json::from_str(&serde_json::to_string(&s).unwrap()).unwrap();
+        assert_eq!(get_scalar(&back, "keep_controls"), Some(json!(true)));
+        crate::ui::set_always_show(back.keep_controls);
+        assert!(crate::ui::always_show());
+        assert!(bool_settings(&s).contains(&("keep_controls", "Keep controls visible", true)));
     }
 
     #[test]

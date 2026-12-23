@@ -65,6 +65,8 @@ impl Drop for Recorder {
 /// The recorder thread: open the device, collect mono samples until stopped / `MAX_SECS`, write the WAV.
 fn record(mic: &str, stop: &Receiver<()>) -> Result<PathBuf, String> {
     use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
+    #[cfg(target_os = "macos")]
+    crate::mac::access::need(crate::mac::access::Kind::Mic)?;
     let host = cpal::default_host();
     // ponytail: Settings.capture_mic is a dshow name; WASAPI's friendly name is normally the same
     // string, so an exact match picks it and anything else falls back to the default input.

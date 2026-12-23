@@ -33,10 +33,19 @@ use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::{Arc, Mutex};
 
+#[cfg(windows)]
 pub const HELPER: &str = "se-matte.exe";
+#[cfg(target_os = "macos")]
+pub const HELPER: &str = "se-matte";
+#[cfg(windows)]
 pub const RUNTIME: &str = "onnxruntime.dll";
+#[cfg(target_os = "macos")]
+pub const RUNTIME: &str = "libonnxruntime.dylib";
 /// The library file that names the downloads.
+#[cfg(windows)]
 pub const MANIFEST: &str = "bin/bgremove.json";
+#[cfg(target_os = "macos")]
+pub const MANIFEST: &str = crate::mac_manifest!("bgremove");
 /// The cache folder's format number (`matte.json`).
 pub const FORMAT: u32 = 1;
 
@@ -169,8 +178,19 @@ fn part_files(p: &Part) -> Vec<String> {
     if p.extract.is_empty() {
         vec![p.save.clone()]
     } else {
+        #[cfg(target_os = "macos")]
+        return p.extract.iter().map(|m| mac_name(m)).collect();
+        #[cfg(windows)]
         p.extract.iter().map(|m| m.rsplit(['/', '\\']).next().unwrap_or(m).to_string()).collect()
     }
+}
+
+/// A member's file name, ONNX Runtime's without its version: macOS builds hold
+/// `onnxruntime/capi/libonnxruntime.1.23.2.dylib` (a wheel) or `lib/libonnxruntime.1.22.0.dylib` (a release).
+#[cfg(target_os = "macos")]
+fn mac_name(member: &str) -> String {
+    let name = member.rsplit('/').next().unwrap_or(member);
+    if name.starts_with("libonnxruntime.") && name.ends_with(".dylib") { RUNTIME.into() } else { name.into() }
 }
 
 /// The parts quality `q` needs that `d` does not have yet.
@@ -271,10 +291,13 @@ fn fetch(src: &crate::engine::library::Source, p: &Part, to: &Path) -> Result<()
 /// on PATH does not, so it is named exactly).
 fn unpack(zip: &Path, into: &Path, members: &[String]) -> Result<(), String> {
     std::fs::create_dir_all(into).map_err(|e| e.to_string())?;
+    #[cfg(target_os = "macos")]
+    let tar = PathBuf::from("/usr/bin/tar"); // bsdtar too
+    #[cfg(windows)]
     let tar = std::env::var_os("SystemRoot")
         .map(|r| PathBuf::from(r).join("System32").join("tar.exe"))
         .filter(|p| p.is_file())
-        .ok_or("tar.exe not found")?;
+        .ok_or(ffpipe::missing("tar.exe not found"))?;
     let out = ffpipe::command(&tar)
         .arg("-xf")
         .arg(zip)
@@ -292,6 +315,8 @@ fn unpack(zip: &Path, into: &Path, members: &[String]) -> Result<(), String> {
 
 /// It starts and is the helper.
 fn check_runs(exe: &Path) -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    crate::mac::addons::ready(exe);
     let out = ffpipe::command(exe)
         .arg("--version")
         .stdin(Stdio::null())
@@ -636,6 +661,7 @@ fn missing_runs(dir: &Path, n0: i64, n1: i64) -> Vec<(i64, i64)> {
     runs
 }
 
+#[cfg(windows)]
 fn set_low(child: &std::process::Child, low: bool) {
     use std::os::windows::io::AsRawHandle;
     use windows::Win32::System::Threading::{SetPriorityClass, BELOW_NORMAL_PRIORITY_CLASS, NORMAL_PRIORITY_CLASS};
@@ -644,6 +670,11 @@ fn set_low(child: &std::process::Child, low: bool) {
     unsafe {
         let _ = SetPriorityClass(windows::Win32::Foundation::HANDLE(child.as_raw_handle()), class);
     }
+}
+
+#[cfg(target_os = "macos")]
+fn set_low(child: &std::process::Child, low: bool) {
+    crate::mac::sys::set_child_low(child, low);
 }
 
 /// Compute the missing mattes of `req`: ffmpeg decodes each missing run at the matte size, the helper
@@ -661,7 +692,7 @@ pub fn run_in(addon: &Path, d: &Path, req: &Request, prog: &Progress, landed: &d
     if !helper.is_file() || !addon.join(RUNTIME).is_file() || !model.is_file() {
         return Err(format!("background removal ({}) is not installed", req.quality.label()));
     }
-    let ffmpeg = ffpipe::ffmpeg_exe().ok_or("ffmpeg.exe not found")?;
+    let ffmpeg = ffpipe::ffmpeg_exe().ok_or(ffpipe::missing("ffmpeg.exe not found"))?;
     let d = d.to_path_buf();
     std::fs::create_dir_all(&d).map_err(|e| format!("{}: {e}", d.display()))?;
     let (w, h) = matte_size(req.size.0, req.size.1, req.quality);
@@ -855,13 +886,21 @@ mod tests {
         assert!(parse_manifest(one).unwrap_err().contains("incomplete"));
     }
 
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn the_mac_runtime_lands_under_the_name_the_helper_loads() {
+        assert_eq!(mac_name("onnxruntime/capi/libonnxruntime.1.23.2.dylib"), RUNTIME);
+        assert_eq!(mac_name("libonnxruntime.dylib"), RUNTIME);
+        assert_eq!(mac_name("x/onnxruntime/LICENSE"), "LICENSE");
+    }
+
     #[test]
     fn only_the_missing_parts_of_a_quality_are_downloaded() {
         let m = shipped();
         let d = scratch("missing");
         let ids = |q| missing(&m, q, &d).iter().map(|p| p.id.clone()).collect::<Vec<_>>();
         assert_eq!(ids(BgQuality::Fast), ["helper", "runtime", "fast"]);
-        for f in [HELPER, RUNTIME, "onnxruntime_providers_shared.dll", "LICENSE", "ThirdPartyNotices.txt", "modnet.onnx"] {
+        for f in ["se-matte.exe", "onnxruntime.dll", "onnxruntime_providers_shared.dll", "LICENSE", "ThirdPartyNotices.txt", "modnet.onnx"] {
             std::fs::write(d.join(f), b"x").unwrap();
         }
         assert!(ids(BgQuality::Fast).is_empty());

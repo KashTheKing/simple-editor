@@ -3,11 +3,19 @@
 //!  * `ffpipe` - ffmpeg.exe / ffprobe.exe child processes. Universal fallback, images, probing, export.
 //! Everything produces top-down RGBA8 frames and interleaved stereo f32 audio at SAMPLE_RATE.
 
+#[cfg(windows)]
+pub mod d3d;
+#[cfg(target_os = "macos")]
+#[path = "iosurface.rs"]
 pub mod d3d;
 pub mod bg;
 pub mod ffpipe;
 pub mod footage; // ws:mixed-footage
 pub mod io_override; // ws:parity-io: per-file rotation / range overrides
+#[cfg(windows)]
+pub mod mf;
+#[cfg(target_os = "macos")]
+#[path = "avf.rs"]
 pub mod mf;
 pub mod offline; // forum-crash
 pub mod playcheck; // ws:forum-preview
@@ -297,7 +305,7 @@ fn open_known(
             && mf::zero_copy()
             && !is_image_path(path)
             && !proxy::is_stacked(std::path::Path::new(path))
-            && !ffpipe::is_hdr(path)
+            && !hdr_by_ffmpeg(path)
             && io_override::get(path).is_none() =>
         {
             mf::open_video_gpu(path).or_else(|e| {
@@ -310,6 +318,16 @@ fn open_known(
     }
 }
 
+/// An HDR source that ffmpeg tone-maps on decode (`ffpipe::TONEMAP`). Not so on a Mac whose ffmpeg was built
+/// without the filter for it (Homebrew's): AVFoundation brings it down to SDR itself.
+fn hdr_by_ffmpeg(path: &str) -> bool {
+    #[cfg(target_os = "macos")]
+    if !mf::ffmpeg_tonemaps() {
+        return false;
+    }
+    ffpipe::is_hdr(path)
+}
+
 pub fn open_video(path: &str, backend: Backend) -> Result<Box<dyn VideoSource>, String> {
     if offline::is_offline(path) {
         return Err(offline::REFUSED.into()); // forum-crash
@@ -320,7 +338,7 @@ pub fn open_video(path: &str, backend: Backend) -> Result<Box<dyn VideoSource>, 
     }
     let v = match backend {
         // ws:project-color-fps: HDR sources decode through ffmpeg, tone-mapped to SDR (`ffpipe::TONEMAP`)
-        _ if ffpipe::is_hdr(path) => ffpipe::open_video(path),
+        _ if hdr_by_ffmpeg(path) => ffpipe::open_video(path),
         // ws:parity-io: a rotation / range override is an ffmpeg filter (MF can do neither)
         _ if io_override::get(path).is_some() => ffpipe::open_video(path),
         Backend::Ffmpeg => ffpipe::open_video(path),

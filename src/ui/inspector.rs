@@ -10,6 +10,7 @@
 //!    Effects stack's parameters edit every selected clip at once (absolute overwrite of whatever
 //!    changed, diff-against-original - mirrors `transition_section`'s bulk-edit rule); everything else
 //!    (Name included) is disabled and needs a single-clip selection.
+//!  * Timing (inspector_timing.rs: Start, End, Duration, Source In, Track) shows for one clip and starts open.
 //!  * Color and Mask follow the TRACK: a nested sequence's audio twin (a Sequence clip on an audio
 //!    track) gets the Audio section and neither of them.
 //! Hand-offs the app polls each frame (the show() signature has no room for them): Save/Export-style
@@ -24,7 +25,7 @@ use crate::theme::Palette;
 use crate::ui::inspector_text::{set_span, span_draft_at};
 use crate::ui::markers_ui::x_button;
 use crate::ui::tools::Glyph;
-use crate::ui::{edit_start, mask_grid, menu, timecode, Gesture};
+use crate::ui::{edit_start, mask_grid, menu, num, time_field, timecode, Gesture};
 use eframe::egui::{self, DragValue, Grid, Response, RichText};
 use std::cell::RefCell;
 use std::collections::BTreeMap;
@@ -263,9 +264,14 @@ pub fn show(
     crate::ui::set_link_layers(project.all_clips().filter(|(_, c)| !selection.contains(&c.id)).map(|(_, c)| (c.id, c.name.clone())).collect());
     let block = crate::ui::animator::block_section(ui, project, palette, undo);
     let edited = block | match first {
-        None if !sel_transitions.is_empty() => transition_section(ui, project, sel_transitions, undo),
-        None => project_section(ui, project, settings, undo),
-        Some(_) => clip_section(ui, project, selection, playhead, fonts, palette, settings, undo),
+        // per selection: a value typed for one clip never lands on the next one picked
+        None if !sel_transitions.is_empty() => {
+            ui.push_id(sel_transitions[0], |ui| transition_section(ui, project, sel_transitions, undo)).inner
+        }
+        None => project_section(ui, project, settings, Some(playhead), undo),
+        Some(id) => {
+            ui.push_id(id, |ui| clip_section(ui, project, selection, playhead, fonts, palette, settings, undo)).inner
+        }
     };
     // ws:keyframe-blocks: a keyframe menu's Animate ▸ - one undo, every selected clip at the playhead
     let mut edited = edited;
@@ -315,9 +321,9 @@ pub(crate) fn transition_section(ui: &mut egui::Ui, project: &mut Project, ids: 
         ui.end_row();
         ui.label("Duration");
         // clamp_existing_to_range(false): merely drawing an out-of-range value must not fake an edit
-        g.note(&ui.add(
-            DragValue::new(&mut e.duration).range(0.1..=5.0).clamp_existing_to_range(false).speed(0.02).suffix(" s"),
-        ));
+        g.note(&num(ui, &mut e.duration, |v| {
+            DragValue::new(v).range(0.1..=5.0).clamp_existing_to_range(false).speed(0.02).suffix(" s")
+        }));
         ui.end_row();
         if e.kind == TransitionKind::FadeToColor {
             ui.label("Color");
@@ -412,7 +418,7 @@ fn gradient_image_row(ui: &mut egui::Ui, shader: &mut String, g: &mut Gesture) {
         let name = if cur.is_empty() {
             "None".to_string()
         } else {
-            std::path::Path::new(&cur).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or(cur.clone())
+            crate::paths::name(&cur)
         };
         let r = ui.button(name).on_hover_text(if cur.is_empty() { "Pick an image" } else { cur.as_str() });
         if r.clicked() {
@@ -437,12 +443,13 @@ fn gradient_image_row(ui: &mut egui::Ui, shader: &mut String, g: &mut Gesture) {
 /// Project settings (nothing selected): a short form of labelled dropdowns - Name, Format (the platform
 /// presets and your saved formats, showing the current match or "Custom"), Resolution (quality tiers
 /// that keep the aspect; "Custom…" reveals W × H), Frame rate (the presets; "Custom…" reveals a
-/// number), Background. The "Project" title shows the duration; its right-click saves the current
+/// number), In and Out (a time, or Set at the `playhead`), Background. The "Project" title shows the duration; its right-click saves the current
 /// format as a template or deletes saved ones. Save / Export live in the File menu and the Export page.
 pub(crate) fn project_section(
     ui: &mut egui::Ui,
     project: &mut Project,
     settings: &mut Settings,
+    playhead: Option<f64>,
     undo: &mut dyn FnMut(&Project),
 ) -> bool {
     use crate::model::{clean_fps, STANDARD_FPS as FPS_PRESETS};
@@ -508,7 +515,7 @@ pub(crate) fn project_section(
         let current = preset.map(|p| p.name).or(saved.map(|t| t.name.as_str())).unwrap_or("Custom");
         let r = egui::ComboBox::from_id_salt("project_format")
             .selected_text(current)
-            .width(170.0)
+            .width(pick_w(ui)).truncate()
             .height(420.0)
             .show_ui(ui, |ui| {
                 ui.visuals_mut().button_frame = false; // menu-style rows, not a stack of buttons
@@ -543,7 +550,7 @@ pub(crate) fn project_section(
                 Some((name, _)) if !custom => format!("{name} · {}×{}", project.width, project.height),
                 _ => format!("Custom · {}×{}", project.width, project.height),
             };
-            let r = egui::ComboBox::from_id_salt("project_res").selected_text(text).width(170.0).show_ui(ui, |ui| {
+            let r = egui::ComboBox::from_id_salt("project_res").selected_text(text).width(pick_w(ui)).truncate().show_ui(ui, |ui| {
                 ui.visuals_mut().button_frame = false;
                 for &(name, t) in RES_TIERS {
                     let (w, h) = scale_to_tier(project.width, project.height, t);
@@ -570,7 +577,7 @@ pub(crate) fn project_section(
                         if name == "height" {
                             ui.label("×");
                         }
-                        let r = ui.add(DragValue::new(v).range(16.0..=8192.0).speed(1.0));
+                        let r = num(ui, v, |v| DragValue::new(v).range(16.0..=8192.0).speed(1.0));
                         mark(ui, &format!("project_{name}"), &r);
                         dg.note(&r);
                     }
@@ -595,7 +602,7 @@ pub(crate) fn project_section(
         {
             let r = egui::ComboBox::from_id_salt("project_fps")
                 .selected_text(fps_text(project.fps))
-                .width(170.0)
+                .width(pick_w(ui)).truncate()
                 .show_ui(ui, |ui| {
                     ui.visuals_mut().button_frame = false;
                     for &f in FPS_PRESETS {
@@ -613,7 +620,7 @@ pub(crate) fn project_section(
             if fps_custom {
                 ui.label("");
                 let mut f = project.fps;
-                let r = ui.add(DragValue::new(&mut f).range(1.0..=240.0).speed(0.1).max_decimals(3).suffix(" fps"));
+                let r = num(ui, &mut f, |v| DragValue::new(v).range(1.0..=240.0).speed(0.1).max_decimals(3).suffix(" fps"));
                 if edit_start(&r) {
                     undo(project);
                 }
@@ -637,7 +644,7 @@ pub(crate) fn project_section(
             };
             let r = egui::ComboBox::from_id_salt("project_color")
                 .selected_text(project.color.name())
-                .width(170.0)
+                .width(pick_w(ui)).truncate()
                 .show_ui(ui, |ui| {
                     ui.visuals_mut().button_frame = false;
                     for c in ColorSpace::ALL {
@@ -658,6 +665,8 @@ pub(crate) fn project_section(
         edited |= max_length_row(ui, project, undo);
         ui.end_row();
 
+        edited |= in_out_rows(ui, project, playhead, undo);
+
         // same setting as the preview's right-click Background submenu, editable from project settings
         // per the original ask ("this should save in project settings, and I should also be able to
         // edit it in the project settings tab")
@@ -665,7 +674,7 @@ pub(crate) fn project_section(
         ui.horizontal(|ui| {
             use crate::model::BackgroundMode;
             let current = project.preview_bg;
-            egui::ComboBox::from_id_salt("project_bg").selected_text(current.name()).width(170.0).show_ui(ui, |ui| {
+            egui::ComboBox::from_id_salt("project_bg").selected_text(current.name()).width(pick_w(ui)).truncate().show_ui(ui, |ui| {
                 for mode in BackgroundMode::ALL {
                     if ui.selectable_label(current == mode, mode.name()).clicked() && current != mode {
                         undo(project);
@@ -789,6 +798,54 @@ pub(crate) fn project_section(
     edited
 }
 
+/// A project setting's list: 170 pt, or what a narrow pane has.
+fn pick_w(ui: &egui::Ui) -> f32 {
+    ui.available_width().clamp(60.0, 170.0)
+}
+
+/// The project form's In and Out rows: the point as a typed time with an x that clears it, or a Set button (at the
+/// playhead; without one, on the Export page, at the timeline's own edge). In never passes Out, as when their marks are dragged. One undo step per change.
+fn in_out_rows(ui: &mut egui::Ui, project: &mut Project, playhead: Option<f64>, undo: &mut dyn FnMut(&Project)) -> bool {
+    let mut edited = false;
+    for (row, out) in [("In", false), ("Out", true)] {
+        let (was, other) = if out { (project.out_point, project.in_point) } else { (project.in_point, project.out_point) };
+        let range = if out { other.unwrap_or(0.0)..=1e6 } else { 0.0..=other.unwrap_or(1e6) };
+        ui.label(row);
+        let mut now = was;
+        ui.horizontal(|ui| match &mut now {
+            Some(t) => {
+                let r = time_field(ui, t, project.fps, range);
+                mark(ui, &format!("project_{row}"), &r);
+                if edit_start(&r) {
+                    undo(project);
+                }
+                let x = ui.small_button("×").on_hover_text(if out { "Clear Out" } else { "Clear In" });
+                mark(ui, &format!("project_{row}_clear"), &x);
+                if x.clicked() {
+                    undo(project);
+                    now = None;
+                }
+            }
+            None => {
+                let tip = if playhead.is_some() { "Set it at the playhead" } else { "Set it, then type its time" };
+                let r = ui.button(RichText::new("Set").weak()).on_hover_text(tip);
+                mark(ui, &format!("project_{row}_set"), &r);
+                if r.clicked() {
+                    undo(project);
+                    let t = playhead.unwrap_or(if out { project.duration() } else { 0.0 });
+                    now = Some(t.clamp(*range.start(), *range.end()));
+                }
+            }
+        });
+        ui.end_row();
+        if now != was {
+            *(if out { &mut project.out_point } else { &mut project.in_point }) = now;
+            edited = true;
+        }
+    }
+    edited
+}
+
 // ---- ws:project-color-fps ----
 /// "29.97" / "60" / "26.022": at most 3 decimals, trailing zeros dropped (never a long float).
 pub(crate) fn fps_label(f: f64) -> String {
@@ -813,7 +870,7 @@ pub(crate) const MAX_LENGTHS: &[(f64, &str)] = &[
 /// Seconds from "90", "1:30" (m:ss), "1:30:00" (h:mm:ss), "2d 1:00:00", or units: "90s", "45m", "9999h", "3d",
 /// "1h 30m". No upper limit.
 pub(crate) fn parse_length(s: &str) -> Option<f64> {
-    let mut s = s.trim().to_ascii_lowercase();
+    let mut s = crate::ui::decimal_point(s.trim()).to_ascii_lowercase();
     for u in ["d", "h", "m", "s"] {
         s = s.replace(&format!(" {u}"), u); // "45 s" / "2 h" = "45s" / "2h"
     }
@@ -846,7 +903,8 @@ pub(crate) fn parse_length(s: &str) -> Option<f64> {
 fn max_length_row(ui: &mut egui::Ui, project: &mut Project, undo: &mut dyn FnMut(&Project)) -> bool {
     let was = project.max_duration;
     let mut set: Option<Option<f64>> = None;
-    ui.horizontal(|ui| {
+    // (a narrow pane has Set to Out under the length)
+    ui.vertical(|ui| ui.horizontal_wrapped(|ui| {
         let mut on = was.is_some();
         let r = ui.checkbox(&mut on, "").on_hover_text("Limit how long this timeline may be. Nothing is cut: the part past it is shaded and exports stop there.");
         mark(ui, "project_max_on", &r);
@@ -854,14 +912,15 @@ fn max_length_row(ui: &mut egui::Ui, project: &mut Project, undo: &mut dyn FnMut
             set = Some(on.then_some(60.0));
         }
         let mut v = project.max_duration.unwrap_or(60.0);
-        let r = ui.add_enabled(
-            on,
-            DragValue::new(&mut v)
-                .range(1.0..=f64::MAX)
-                .speed(1.0)
-                .custom_formatter(|v, _| crate::ui::length_text(v))
-                .custom_parser(parse_length),
-        );
+        let r = ui.add_enabled(on, |ui: &mut egui::Ui| {
+            num(ui, &mut v, |v| {
+                DragValue::new(v)
+                    .range(1.0..=f64::MAX)
+                    .speed(1.0)
+                    .custom_formatter(|v, _| crate::ui::length_text(v))
+                    .custom_parser(parse_length)
+            })
+        });
         mark(ui, "project_max", &r);
         if edit_start(&r) {
             undo(project);
@@ -888,7 +947,7 @@ fn max_length_row(ui: &mut egui::Ui, project: &mut Project, undo: &mut dyn FnMut
         if r.clicked() {
             set = out.map(Some);
         }
-    });
+    }));
     if let Some(m) = set.filter(|m| *m != project.max_duration) {
         undo(project);
         project.max_duration = m;
@@ -944,6 +1003,7 @@ pub(crate) fn rescale_prompt(ui: &mut egui::Ui, project: &mut Project, undo: &mu
                 });
             },
         );
+        crate::ui::esc_closes(ui.ctx(), &mut rescale_open);
         if dismissed {
             rescale_open = false;
         }
@@ -1094,11 +1154,11 @@ fn clip_section(
         ui.add(egui::Label::new(RichText::new(text).weak()).wrap());
     } else {
         let mut tip =
-            format!("Track {track} · starts {} · {}", timecode(clip.start, fps), timecode(clip.duration, fps));
+            format!("Track {track} · starts {} · {:.1} s long", timecode(clip.start, fps), clip.duration);
         if clip.uses_asset() {
-            tip.push_str(&format!(" long · source in {}", timecode(clip.src_in, fps)));
+            tip.push_str(&format!(" · source in {}", timecode(clip.src_in, fps)));
         }
-        let line = format!("{track} · {} · {:.1} s", timecode(clip.start, fps), clip.duration);
+        let line = format!("{track} · {} · {}", timecode(clip.start, fps), timecode(clip.duration, fps));
         ui.add(egui::Label::new(RichText::new(line).weak()).truncate()).on_hover_text(tip);
         // ws:parity-editing: the clip's comment, under its name (one undo step per edit, like the name)
         let r = ui.add(
@@ -1237,6 +1297,15 @@ fn clip_section(
         });
     }
 
+    // Timing: where the clip sits, as typed values (inspector_timing.rs commits its own edits)
+    let mut timing_changed = false;
+    if !multi {
+        let gapless = settings.auto_close_gaps;
+        section(ui, "timing", "Timing", true, folds.map, None, |ui| {
+            timing_changed = crate::ui::inspector_timing::rows(ui, project, id, gapless, undo);
+        });
+    }
+
     // Transform + Blend and fades, or Audio - bulk-editable, committed by inspector_audio itself.
     let mut audio_changed =
         crate::ui::inspector_audio::section(ui, project, &clip_ids, playhead, palette, &mut folds, true, undo);
@@ -1369,10 +1438,14 @@ fn clip_section(
                     prop_field(ui, "Fill", |ui| g.note(&ui.color_edit_button_srgba_unmultiplied(&mut sh.fill)));
                     prop_field(ui, "Stroke", |ui| {
                         g.note(&ui.color_edit_button_srgba_unmultiplied(&mut sh.stroke));
-                        g.note(&ui.add(DragValue::new(&mut sh.stroke_width).range(0.0..=200.0).speed(0.2)));
+                        g.note(&num(ui, &mut sh.stroke_width, |v| DragValue::new(v).range(0.0..=200.0).speed(0.2)));
                     });
-                    g.note(&prop_field_val(ui, "Sides", DragValue::new(&mut sh.sides).range(3..=64)));
-                    g.note(&prop_field_val(ui, "Corner", DragValue::new(&mut sh.corner).range(0.0..=500.0).speed(0.5)));
+                    g.note(&prop_field_val(ui, "Sides", |ui: &mut egui::Ui| {
+                        num(ui, &mut sh.sides, |v| DragValue::new(v).range(3..=64))
+                    }));
+                    g.note(&prop_field_val(ui, "Corner", |ui: &mut egui::Ui| {
+                        num(ui, &mut sh.corner, |v| DragValue::new(v).range(0.0..=500.0).speed(0.5))
+                    }));
                     prop_row(ui, "Width", &mut sh.w, lt, palette, &mut g, &[], |v| {
                         DragValue::new(v).range(1.0..=20000.0).speed(1.0)
                     });
@@ -1381,7 +1454,7 @@ fn clip_section(
                     });
                     if sh.kind == ShapeKind::Draw {
                         prop_field(ui, "Draw rate", |ui| {
-                            g.note(&ui.add(DragValue::new(&mut sh.draw_rate).range(0.0..=8.0).speed(0.05)));
+                            g.note(&num(ui, &mut sh.draw_rate, |v| DragValue::new(v).range(0.0..=8.0).speed(0.05)));
                             ui.weak(format!("{} strokes · {:.1} s", sh.strokes.len(), sh.draw_duration()));
                         });
                         prop_field(ui, "Page", |ui| g.note(&ui.color_edit_button_srgba_unmultiplied(&mut sh.page)));
@@ -1515,6 +1588,9 @@ fn clip_section(
                     crate::media::proxy::ProxyStatus::Queued => {
                         ui.weak("Proxy: queued (builds run one at a time)");
                     }
+                    crate::media::proxy::ProxyStatus::Failed => {
+                        ui.weak("Proxy: failed (the original plays)");
+                    }
                     crate::media::proxy::ProxyStatus::NotNeeded => {}
                 }
                 let r = ui.button("Open in Library").on_hover_text("Edit description, tags, label and folder there");
@@ -1646,6 +1722,7 @@ fn clip_section(
         || path_op.is_some()
         || audio_changed
         || text_changed
+        || timing_changed
         || effects_changed
         || bg_changed // ws:addon-bg-removal
         || html_changed // ws:html-layer
@@ -1726,7 +1803,7 @@ fn text_presets(
                     delete = Some(i);
                     armed = None;
                 }
-            } else if x_button(ui).on_hover_text("Delete preset (Shift+click: no confirm)").clicked() {
+            } else if x_button(ui).on_hover_text(crate::hotkeys::words("Delete preset (Shift+click: no confirm)")).clicked() {
                 if ui.input(|inp| inp.modifiers.shift) {
                     delete = Some(i);
                 } else {
@@ -2557,6 +2634,37 @@ mod tests {
                 .filter(|c| matches!(&c.shape, egui::epaint::Shape::Text(t) if t.galley.text() == label))
                 .count()
         }
+        fn key(&mut self, key: egui::Key) -> bool {
+            let modifiers = egui::Modifiers::NONE;
+            self.frame(vec![egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers }])
+                | self.frame(vec![])
+        }
+        /// One frame per character, as they are typed.
+        fn text(&mut self, s: &str) -> bool {
+            s.chars().fold(false, |e, c| e | self.frame(vec![egui::Event::Text(c.to_string())]))
+        }
+        /// Click the marked box `name`, type `s` over what it holds, Enter.
+        fn type_into(&mut self, name: &str, s: &str) -> bool {
+            self.time += 1.0;
+            self.frame(vec![]);
+            self.click(self.rect(name).center()) | self.text(s) | self.key(egui::Key::Enter)
+        }
+        /// A 10 s video with sound at 2 s on V1 / A1, 30 fps, the picture selected: (harness, sound).
+        fn linked_pair() -> (Self, Id) {
+            let a: Asset = serde_json::from_str(
+                r#"{"id":0,"path":"C:/v.mp4","kind":"Video","duration":10.0,"width":64,"height":64,"fps":30.0,
+                    "audio_streams":[{"index":0,"channels":2,"sample_rate":48000,"language":"","title":"","codec":"aac"}]}"#,
+            )
+            .unwrap();
+            let mut project = Project::new();
+            project.fps = 30.0;
+            let a = project.add_asset(a);
+            let ids = project.insert_asset_clips(a, 2.0, None);
+            assert_eq!(ids.len(), 2);
+            let mut h = Self::with(project, ids[0]);
+            h.frame(vec![]);
+            (h, ids[1])
+        }
         /// Right-click `pos`, let the menu draw, then click its `row`. True if anything edited the project.
         fn menu_pick(&mut self, pos: egui::Pos2, row: &str) -> bool {
             let mut e = self.press(pos, egui::PointerButton::Secondary);
@@ -2565,6 +2673,223 @@ mod tests {
             self.time += 1.0;
             e | self.click(at)
         }
+    }
+
+    /// A typed number lands once: one undo step, nothing on the way (Position used to visit 1 and 15, Speed 2 %
+    /// and 20 %), Esc keeps the old one, and Tab goes from value to value.
+    #[test]
+    fn typed_properties_land_once() {
+        let (mut h, _) = H::linked_pair();
+        h.type_into("val_Position X", "150");
+        assert_eq!((h.project.clip(h.id).unwrap().x.value, h.undos), (150.0, 1));
+        h.click(h.rect("val_Position X").center());
+        h.text("999");
+        h.key(egui::Key::Escape);
+        assert_eq!((h.project.clip(h.id).unwrap().x.value, h.undos), (150.0, 1), "Esc keeps it");
+
+        h.time += 1.0;
+        h.click(h.rect("val_Position X").center());
+        h.key(egui::Key::Tab);
+        h.text("5");
+        h.key(egui::Key::Enter);
+        assert_eq!((h.project.clip(h.id).unwrap().y.value, h.undos), (5.0, 2), "Tab: Position Y is next");
+        assert!(!h.project.clip(h.id).unwrap().x.is_animated(), "and no key was set on the way");
+
+        h.time += 1.0;
+        h.click(h.rect("speed").center());
+        h.text("200");
+        assert_eq!(h.project.clip(h.id).unwrap().speed, 1.0, "nothing while typing");
+        h.key(egui::Key::Enter);
+        let c = h.project.clip(h.id).unwrap();
+        assert_eq!((c.speed, c.duration, h.undos), (2.0, 5.0, 3));
+    }
+
+    /// A Speed that does not fit says so under the row, changes nothing and leaves no undo step.
+    #[test]
+    fn a_refused_speed_says_why() {
+        let (mut h, _) = H::linked_pair();
+        h.project.tracks[0].clips.push(Clip::new(900, ClipKind::Text, "next", 12.0, 2.0));
+        assert!(!h.type_into("speed", "50"));
+        h.frame(vec![]);
+        assert_eq!((h.project.clip(h.id).unwrap().speed, h.undos), (1.0, 0));
+        assert!(h.maybe_rect("refused_Speed").is_some() && h.count_text(crate::ui::retime::NO_ROOM) == 1);
+        assert!(h.type_into("speed", "200"));
+        h.frame(vec![]);
+        assert_eq!((h.undos, h.count_text(crate::ui::retime::NO_ROOM)), (1, 0), "gone with the next that fits");
+    }
+
+    /// Timing: the numbers of the selected clip, typed. Its linked sound follows, each value is one undo step.
+    #[test]
+    fn timing_moves_and_trims_the_linked_pair() {
+        let (mut h, sound) = H::linked_pair();
+        let at = |h: &H, id| h.project.clip(id).map(|c| (c.start, c.duration, c.src_in)).unwrap();
+        assert_eq!(h.count_text("Timing"), 1);
+        assert!(h.type_into("timing_Start", "00:00:01:00"));
+        assert_eq!((at(&h, h.id), at(&h, sound), h.undos), ((1.0, 10.0, 0.0), (1.0, 10.0, 0.0), 1));
+        assert!(h.type_into("timing_Duration", "00:00:04:15"));
+        assert_eq!((at(&h, h.id), at(&h, sound), h.undos), ((1.0, 4.5, 0.0), (1.0, 4.5, 0.0), 2));
+        assert!(h.type_into("timing_End", "4"));
+        assert_eq!((at(&h, h.id), at(&h, sound), h.undos), ((1.0, 3.0, 0.0), (1.0, 3.0, 0.0), 3));
+        assert!(h.type_into("timing_Source In", "+1.5s"));
+        assert_eq!((at(&h, h.id), at(&h, sound), h.undos), ((1.0, 3.0, 1.5), (1.0, 3.0, 1.5), 4));
+        assert_eq!(h.count_text("00:00:03:00"), 1, "the Duration field reads what it did");
+        assert_eq!(h.count_text("V1 · 00:00:01:00 · 00:00:03:00"), 1, "and so does the line under the name");
+        // the same value, junk or Esc: no edit, no step
+        for (s, key) in [("00:00:01:00", egui::Key::Enter), ("junk", egui::Key::Enter), ("9", egui::Key::Escape)] {
+            h.time += 1.0;
+            h.click(h.rect("timing_Start").center());
+            h.text(s);
+            assert!(!h.key(key), "{s}");
+        }
+        assert_eq!((at(&h, h.id).0, h.undos), (1.0, 4));
+        // a drag is one step for all of it: 10 pt = 10 frames
+        assert!(h.drag(h.rect("timing_Start").center(), 30.0));
+        assert!(at(&h, h.id).0 > 1.5 && at(&h, h.id).0 == at(&h, sound).0, "{:?}", at(&h, h.id));
+        assert_eq!(h.undos, 5);
+        // the sound alone selected: the same pair
+        h.id = sound;
+        assert!(h.type_into("timing_Start", "0"));
+        assert_eq!((h.project.tracks[0].clips[0].start, h.undos), (0.0, 6));
+        for _ in 0..3 {
+            h.frame(vec![]);
+        }
+        assert!(!h.ctx.has_requested_repaint(), "idle");
+    }
+
+    /// What does not fit leaves everything alone, takes no undo step and says so under its row.
+    #[test]
+    fn a_refused_time_says_why_and_changes_nothing() {
+        let (mut h, sound) = H::linked_pair();
+        h.project.tracks[0].clips.push(Clip::new(900, ClipKind::Text, "next", 13.0, 2.0));
+        let same = |h: &mut H, row: &str, typed: &str, says: &str| {
+            let was = serde_json::to_string(&h.project.tracks).unwrap();
+            assert!(!h.type_into(&format!("timing_{row}"), typed), "{row} {typed}");
+            h.frame(vec![]);
+            assert_eq!(serde_json::to_string(&h.project.tracks).unwrap(), was, "{row} {typed}");
+            assert_eq!((h.undos, h.count_text(says)), (0, 1), "{row} {typed}: {says}");
+            let (note, row) = (h.rect(&format!("refused_{row}")), h.rect(&format!("timing_{row}")));
+            assert!(note.top() >= row.bottom() - 1.0 && note.top() < row.bottom() + 12.0, "under its row");
+        };
+        same(&mut h, "Start", "5", "No room");
+        same(&mut h, "Duration", "20", "No more media");
+        same(&mut h, "End", "1", "Too short");
+        same(&mut h, "Source In", "3", "No more media");
+        // the linked sound's track is locked: the pair stays
+        let ai = h.project.track_of(sound).unwrap();
+        h.project.tracks[ai].locked = true;
+        same(&mut h, "Start", "0", "Locked track");
+        same(&mut h, "Duration", "3", "Locked track");
+        h.project.tracks[ai].locked = false;
+        h.settings.auto_close_gaps = true;
+        same(&mut h, "Start", "0", "Auto Close Gaps is on");
+        h.settings.auto_close_gaps = false;
+        assert!(h.type_into("timing_Start", "1"));
+        assert_eq!((h.undos, h.count_text("Auto Close Gaps is on")), (1, 0), "gone once a value fits");
+    }
+
+    /// Track lists the tracks of the clip's kind; the pick moves the picture and leaves the sound.
+    #[test]
+    fn timing_picks_a_track() {
+        let (mut h, sound) = H::linked_pair();
+        let v2 = h.project.add_track(crate::model::TrackKind::Video);
+        let name = h.project.tracks[v2].name.clone();
+        let ai = h.project.track_of(sound);
+        h.frame(vec![]);
+        h.click(h.rect("timing_Track").center());
+        h.frame(vec![]);
+        assert!(h.text_at("A1").is_none(), "only tracks of its kind");
+        let row = h.text_at(&name).unwrap_or_else(|| panic!("{name} is listed"));
+        h.time += 1.0;
+        assert!(h.click(row));
+        assert_eq!((h.project.track_of(h.id), h.project.track_of(sound), h.undos), (Some(v2), ai, 1));
+        // a still or several clips: no Source In, no Timing
+        let img = h.project.new_id();
+        h.project.tracks[0].clips.push(Clip::new(img, ClipKind::Image, "i", 0.0, 5.0));
+        h.id = img;
+        h.frame(vec![]);
+        assert_eq!((h.count_text("Duration"), h.count_text("Source In")), (1, 0));
+        h.extra = vec![sound];
+        h.frame(vec![]);
+        assert_eq!(h.count_text("Timing"), 0);
+    }
+
+    /// The value typed for one clip never lands on the next one picked.
+    #[test]
+    fn a_typed_value_stays_with_its_clip() {
+        let (mut h, _) = H::linked_pair();
+        let other = h.project.new_id();
+        h.project.tracks[0].clips.push(Clip::new(other, ClipKind::Video, "b", 20.0, 2.0));
+        h.click(h.rect("val_Position X").center());
+        h.text("77");
+        h.id = other; // picked in the timeline, drawn before this pane
+        h.frame(vec![]);
+        h.key(egui::Key::Enter);
+        assert_eq!((h.project.clip(other).unwrap().x.value, h.undos), (0.0, 0));
+    }
+
+    /// Text just added: the Text box has the keyboard with the placeholder selected, so typing is the title and
+    /// not shortcuts. One undo step for it, none for merely landing in the box.
+    #[test]
+    fn typing_after_add_text_is_the_title() {
+        let mut project = Project::new();
+        let id = project.new_id();
+        let mut c = Clip::new(id, ClipKind::Text, "Text", 0.0, 3.0);
+        c.text = Some(crate::model::TextStyle { text: "Text".into(), ..Default::default() });
+        project.tracks[0].clips.push(c);
+        let mut h = H::with(project, id);
+        h.frame(vec![]);
+        let title = |h: &H| h.project.clip(h.id).unwrap().text.clone().unwrap().text;
+        let press_i = |h: &H| {
+            let mut got = Vec::new();
+            let key = egui::Key::I;
+            let modifiers = egui::Modifiers::NONE;
+            let ev = egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers };
+            // (the poll alone: this frame draws nothing, so it is the last one here)
+            let _ = h.ctx.run(egui::RawInput { events: vec![ev], ..Default::default() }, |ctx| {
+                got = crate::hotkeys::Hotkeys::defaults().poll(ctx);
+            });
+            got
+        };
+        crate::ui::focus_new_text();
+        h.frame(vec![]);
+        assert!(crate::ui::typing(&h.ctx), "the box has the keyboard");
+        assert_eq!(h.undos, 0);
+        h.text("Hello");
+        assert_eq!((title(&h), h.undos), ("Hello".into(), 1));
+        h.key(egui::Key::Escape);
+        assert!(!crate::ui::typing(&h.ctx), "Esc gives the keys back");
+        // once: the next text clip drawn keeps its hands off
+        h.frame(vec![]);
+        assert!(!crate::ui::typing(&h.ctx));
+        // a click is a visit as before: one step on entering
+        h.click(h.text_at("Hello").unwrap());
+        assert_eq!(h.undos, 2);
+        assert_eq!(press_i(&h), [], "I is a letter here");
+    }
+
+    /// The project form's In and Out: Set at the playhead, a typed time (In stops at Out), an x that clears it.
+    #[test]
+    fn in_and_out_are_typed_times() {
+        let mut h = H::project();
+        h.playhead = 4.0;
+        h.frame(vec![]);
+        assert!(h.click(h.rect("project_Out_set").center()));
+        assert_eq!((h.project.in_point, h.project.out_point, h.undos), (None, Some(4.0), 1));
+        h.playhead = 9.0;
+        h.time += 1.0;
+        h.frame(vec![]);
+        assert!(h.click(h.rect("project_In_set").center()));
+        assert_eq!(h.project.in_point, Some(4.0), "never past Out");
+        assert!(h.type_into("project_In", "00:00:01:15"));
+        let t = 1.0 + 15.0 / h.project.fps;
+        assert_eq!((h.project.in_point, h.undos), (Some(t), 3));
+        assert!(h.type_into("project_In", "7"));
+        assert_eq!((h.project.in_point, h.undos), (Some(4.0), 4), "clamped to Out");
+        assert!(!h.type_into("project_Out", "1"));
+        assert_eq!((h.project.out_point, h.undos), (Some(4.0), 4), "and Out to In");
+        h.time += 1.0;
+        assert!(h.click(h.rect("project_In_clear").center()));
+        assert_eq!((h.project.in_point, h.undos), (None, 5));
     }
 
     /// Selected transitions get their own inspector section, and "Remove" deletes them all in one undo.
@@ -2858,6 +3183,50 @@ mod tests {
         });
         let xs: Vec<(f32, f32)> = rects.iter().map(|(v, k)| (v.rect.left(), k.rect.left())).collect();
         assert!(xs.iter().all(|x| *x == xs[0]), "{xs:?}");
+    }
+
+    /// A narrow pane (the Audio page's in a small window) gives the name column's spare room to what is after it:
+    /// the names are whole and the row's key button ends inside the pane.
+    #[test]
+    fn a_narrow_pane_keeps_the_key_button() {
+        let pal = Palette::new(true, egui::Color32::WHITE);
+        for w in [198.0f32, 230.0, 400.0] {
+            let ctx = egui::Context::default();
+            ctx.set_fonts(crate::theme::test_fonts());
+            let mut key = egui::Rect::NOTHING;
+            let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(w, 400.0))), ..Default::default() };
+            let out = ctx.run(input, |ctx| {
+                egui::CentralPanel::default().frame(egui::Frame::NONE).show(ctx, |ui| {
+                    let (mut g, mut a) = (crate::ui::Gesture::default(), crate::model::Animated::new(1.0));
+                    key = crate::ui::prop_row(ui, "Crop Bottom", &mut a, 0.0, &pal, &mut g, &[], |v| DragValue::new(v)).1.rect;
+                });
+            });
+            assert!(key.center().x + 5.0 <= w, "{w} pt: the key button's ring is at {key:?}");
+            let whole = out.shapes.iter().any(|c| matches!(&c.shape, egui::Shape::Text(t) if t.galley.text() == "Crop Bottom" && !t.galley.elided));
+            assert!(whole, "{w} pt: Crop Bottom is cut");
+        }
+    }
+
+    /// Rows line up in a pane too narrow for them, where each one runs past the edge.
+    #[test]
+    fn rows_that_run_past_a_narrow_pane_still_align() {
+        let ctx = egui::Context::default();
+        ctx.set_fonts(crate::theme::test_fonts());
+        let pal = Palette::new(true, egui::Color32::WHITE);
+        for w in (140..260).step_by(5) {
+            let mut xs = Vec::new();
+            let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(w as f32, 400.0))), ..Default::default() };
+            let _ = ctx.run(input, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    let mut g = crate::ui::Gesture::default();
+                    for name in ["Position X", "Position Y", "Rotation"] {
+                        let mut a = crate::model::Animated::new(1.0);
+                        xs.push(crate::ui::prop_row(ui, name, &mut a, 0.0, &pal, &mut g, &[], |v| DragValue::new(v)).0.rect.left());
+                    }
+                });
+            });
+            assert!(xs.iter().all(|x| *x == xs[0]), "{w} pt: {xs:?}");
+        }
     }
 
     /// A visual clip's properties are two sections, Transform and Blend and fades (Opacity there), with no

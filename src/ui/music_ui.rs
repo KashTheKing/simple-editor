@@ -200,8 +200,13 @@ pub fn playlists_pane(
         let mut done = None;
         ui.horizontal(|ui| {
             let r = ui.add(egui::TextEdit::singleline(text).desired_width(200.0));
-            r.request_focus();
-            if ui.button("OK").clicked() || (r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter))) {
+            // read before asking for the focus back: asking makes `lost_focus` false (see `library::inline_edit`)
+            let enter = r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+            if ui.memory(|m| m.focused()).is_none() {
+                r.request_focus();
+                crate::ui::palette::select_text(ui.ctx(), r.id, 0..text.chars().count());
+            }
+            if ui.button("OK").clicked() || enter {
                 done = Some(true);
             }
             if ui.button("Cancel").clicked() || ui.input(|i| i.key_pressed(egui::Key::Escape)) {
@@ -590,7 +595,7 @@ pub fn burn_window(ctx: &egui::Context, st: &mut BurnState, lists: &[(Id, String
                         ui.end_row();
                         ui.label("Gap");
                         ui.add(egui::DragValue::new(&mut st.gap).range(0.0..=10.0).speed(0.1).suffix(" s"))
-                            .on_hover_text("Silence between tracks. A drive burn always leaves at least 2 s (track-at-once).");
+                            .on_hover_text(if cfg!(windows) { "Silence between tracks. A drive burn always leaves at least 2 s (track-at-once)." } else { "Silence between tracks" });
                         ui.end_row();
                     }
                     ui.label("Size");
@@ -641,6 +646,10 @@ pub fn burn_window(ctx: &egui::Context, st: &mut BurnState, lists: &[(Id, String
                             ui.spinner();
                         } else if ui.small_button("⟳").on_hover_text("Look for drives again").clicked() {
                             act = Some(BurnAct::RefreshDrives);
+                        }
+                        #[cfg(target_os = "macos")] // (no Mac has one built in any more)
+                        if st.drives.is_empty() && !st.drives_loading {
+                            ui.weak("No disc burner").on_hover_text("Connect a USB CD / DVD burner, then look again. A disc image needs none.");
                         }
                     });
                     ui.end_row();
@@ -741,6 +750,7 @@ pub fn burn_window(ctx: &egui::Context, st: &mut BurnState, lists: &[(Id, String
                 });
             }
         });
+    crate::ui::esc_closes(ctx, &mut open);
     if !open {
         act = Some(if st.running.is_some() { BurnAct::Close } else { BurnAct::Close });
     }
@@ -836,6 +846,26 @@ mod tests {
     }
 
     /// The playlist rows are a table: the controls of a short row and a long row are at the same x.
+    #[test]
+    fn a_playlist_rename_takes_enter() {
+        use crate::ui::menu::typed;
+        let ctx = egui::Context::default();
+        let mut st = MusicState { playlist: Some(7), rename: Some((7, "Old".into())), ..Default::default() };
+        let mut got = None;
+        let mut draw = |ctx: &egui::Context| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                let act = playlists_pane(ui, &mut st, &[(7, "Old".into())], &[], 0.0, (0.0, 0.0), &[], 0);
+                got = got.take().or(act);
+            });
+        };
+        typed::frame(&ctx, vec![], &mut draw);
+        typed::frame(&ctx, vec![], &mut draw);
+        typed::text(&ctx, "New", &mut draw);
+        typed::press(&ctx, egui::Key::Enter, &mut draw);
+        assert!(matches!(got, Some(PlAct::Rename(7, ref n)) if n == "New"), "the old name was selected, Enter is OK");
+        assert!(st.rename.is_none());
+    }
+
     #[test]
     fn playlist_row_controls_line_up() {
         let ctx = egui::Context::default();

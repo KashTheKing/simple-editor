@@ -83,6 +83,7 @@ pub fn show(ctx: &egui::Context, state: &mut ImportUi, palette: &Palette) -> boo
             crate::engine::import::relocate_report(report, &dir);
         }
     }
+    crate::ui::esc_closes(ctx, &mut open);
     state.open = open && !close;
     if !state.open && !accepted {
         state.report = None;

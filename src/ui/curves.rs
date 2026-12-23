@@ -24,7 +24,7 @@
 use crate::model::{Animated, Clip, Ease, Id, Keyframe, Project};
 use crate::settings::{CurvePreset, MotionPreset};
 use crate::theme::Palette;
-use crate::ui::menu;
+use crate::ui::{menu, num};
 use eframe::egui::{self, pos2, vec2, Align2, Color32, Pos2, Rect, Sense, Shape, Stroke};
 use std::cell::RefCell;
 
@@ -756,7 +756,7 @@ pub fn show(
             if menu::check(ui, state.auto_scale, "Auto scale", "").on_hover_text(tip).clicked() {
                 act = Some(HeaderAct::AutoScale);
             }
-            let tip = "Frame every keyframe (Ctrl+Scroll zooms time, Scroll zooms values)";
+            let tip = crate::hotkeys::words("Frame every keyframe (Ctrl+Scroll zooms time, Scroll zooms values)");
             if menu::row(ui, None, "Fit", "").on_hover_text(tip).clicked() {
                 act = Some(HeaderAct::Fit);
             }
@@ -1005,6 +1005,8 @@ pub fn show(
     // ---- scroll / zoom ----
     if ui.rect_contains_pointer(graph) {
         let (delta, zoom, mpos) = ui.input(|i| (i.smooth_scroll_delta, i.zoom_delta(), i.pointer.latest_pos()));
+        #[cfg(target_os = "macos")] // a swipe: one direction at a time, and no zoom from momentum
+        let delta = crate::mac::keys::one_axis(ui.ctx(), delta);
         if zoom != 1.0 {
             if let Some(m) = mpos {
                 let t_c = t_at(m.x, state.scroll_x);
@@ -1271,7 +1273,8 @@ pub fn show(
     // consuming (not just peeking) so the app's global Delete cannot also fire and remove the clip
     if !state.selected.is_empty()
         && ui.rect_contains_pointer(graph)
-        && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Delete))
+        && !crate::ui::typing(ui.ctx())
+        && ui.input_mut(|i| crate::hotkeys::take_delete(i))
     {
         undo(project);
         let mut sel = state.selected.clone();
@@ -1286,7 +1289,7 @@ pub fn show(
     }
 
     // ---- copy / paste the selected keys (consumed, and only over the graph: Ctrl+V elsewhere is not ours) ----
-    if ui.rect_contains_pointer(graph) {
+    if ui.rect_contains_pointer(graph) && crate::ui::keyboard(ui.ctx()) != crate::ui::Keyboard::Text {
         if ui.input_mut(|i| i.consume_key(egui::Modifiers::CTRL, egui::Key::C)) && !state.selected.is_empty() {
             let key_of = |&(p, k): &(usize, usize)| snap.get(p).and_then(|a| a.keys.get(k)).map(|x| (p, *x));
             let picked: Vec<(usize, Keyframe)> = state.selected.iter().filter_map(key_of).collect();
@@ -1427,7 +1430,7 @@ pub fn show(
         win.show(ui.ctx(), |ui| {
             ui.horizontal(|ui| {
                 ui.label(labels.get(p).cloned().unwrap_or_default());
-                let r = ui.add(egui::DragValue::new(&mut v).speed(0.1));
+                let r = num(ui, &mut v, |v| egui::DragValue::new(v).speed(0.1));
                 if r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
                     apply = true;
                 }
@@ -1441,6 +1444,7 @@ pub fn show(
                 }
             });
         });
+        crate::ui::esc_closes(ui.ctx(), &mut open);
         if apply {
             undo(project);
             if apply_value_edit(project, target, p, k, v) {
@@ -1852,6 +1856,25 @@ mod tests {
         assert_eq!(h.clip().scale.keys.len(), 1);
         assert_eq!(h.undos, 1);
         assert!(h.state.selected.is_empty());
+    }
+
+    /// Backspace in a number box edits the number, wherever the pointer rests: the picked key stays.
+    #[test]
+    fn typing_over_the_graph_leaves_the_keys() {
+        let mut h = Harness::new();
+        let p = h.scale_key_pos(1);
+        h.press(p);
+        h.release(p);
+        assert_eq!(h.state.selected, vec![(2, 1)]);
+        let field = egui::Id::new("a number box");
+        egui::TextEdit::store_state(&h.ctx, field, Default::default());
+        h.ctx.memory_mut(|m| m.request_focus(field));
+        for key in [egui::Key::Delete, egui::Key::Backspace] {
+            let r = h.frame(vec![Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::NONE }]);
+            assert!(!r.edited, "{key:?}");
+            h.ctx.memory_mut(|m| m.request_focus(field));
+        }
+        assert_eq!(h.clip().scale.keys.len(), 2);
     }
 
     #[test]

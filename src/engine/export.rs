@@ -450,7 +450,7 @@ fn output_filters(opts: &ExportOptions, project: (u32, u32), audio: bool, args: 
         vf = vf.replace(":color=black", ":color=black@0");
     }
     if (fw % 2 == 1 || fh % 2 == 1)
-        && args.iter().any(|a| matches!(a.as_str(), "yuv420p" | "nv12" | "yuv420p10le" | "p010le" | "yuva420p"))
+        && args.iter().any(|a| matches!(a.as_str(), "yuv420p" | "nv12" | "yuv420p10le" | "p010le" | "yuva420p" | "p210le" | "ayuv"))
     {
         if !vf.is_empty() {
             vf.push(',');
@@ -467,7 +467,7 @@ fn output_filters(opts: &ExportOptions, project: (u32, u32), audio: bool, args: 
 /// Anything else (gif, images, audio, NV12 input) passes through with no tags.
 fn rgba_bt709(mut vf: String, rgba_in: bool, args: &[String]) -> (String, Vec<String>) {
     // (ws:gap-alpha-export: the alpha-carrying 4:2:0 / 4:4:4 YUV too - swscale keeps the alpha plane)
-    let yuv = ["yuv420p", "nv12", "yuva420p", "yuva444p10le", "yuv420p10le", "p010le"]; // + ws:parity-color-pipeline 10-bit
+    let yuv = ["yuv420p", "nv12", "yuva420p", "yuva444p10le", "yuv420p10le", "p010le", "p210le", "ayuv", "ayuv64le"]; // + ws:parity-color-pipeline 10-bit, ProRes on a Mac
     let Some(pf) = args.iter().find(|a| yuv.contains(&a.as_str())).filter(|_| rgba_in) else {
         return (vf, Vec::new());
     };
@@ -571,7 +571,7 @@ const MAX_CLL: &str = "1000,400";
 /// `codec_args` made HDR: a 10-bit pixel format, Main10, the BT.2020 VUI, and (libx265, PQ) the HDR10
 /// SEI with mastering display and content light level.
 pub fn hdr_args(mut args: Vec<String>, encoder: &str, color: ColorSpace) -> Vec<String> {
-    let hw = ["nvenc", "qsv", "amf"].iter().any(|h| encoder.contains(h));
+    let hw = ["nvenc", "qsv", "amf", "videotoolbox"].iter().any(|h| encoder.contains(h));
     let pf = if hw { "p010le" } else { "yuv420p10le" };
     match args.iter().position(|a| a == "-pix_fmt") {
         Some(i) if i + 1 < args.len() => args[i + 1] = pf.into(),
@@ -737,6 +737,9 @@ pub(crate) fn spawn_job(
     let p = prog.clone();
     let background = matches!(name, "proxy" | "size-probe" | "transcribe" | "whisper-model" | "html-render" | "html-helper");
     let spawned = std::thread::Builder::new().name(name.into()).spawn(move || {
+        // (background work waits for playback anyway: it may wait for a sleeping Mac too)
+        #[cfg(target_os = "macos")]
+        let _awake = (!background).then(|| crate::mac::power::work("Finishing a job"));
         if background {
             crate::media::bg::lower_thread();
             crate::media::bg::pause_point(|| p.is_cancelled());
@@ -776,7 +779,7 @@ fn is_frame_of(file: &str, pattern: &str) -> bool {
 
 /// Do the codec args write an alpha channel? (Then pads and letterbox bars stay see-through.)
 fn writes_alpha(args: &[String]) -> bool {
-    args.iter().any(|a| matches!(a.as_str(), "rgba" | "argb" | "yuva420p" | "yuva444p10le"))
+    args.iter().any(|a| matches!(a.as_str(), "rgba" | "argb" | "yuva420p" | "yuva444p10le" | "ayuv" | "ayuv64le"))
 }
 
 /// Where a sequence called `name` goes inside `dir`: its own `<name>` folder, frames `<name>_%05d.<ext>`.
@@ -814,6 +817,12 @@ fn special_video_args(ext: &str, encoder: &str, crf: u32, alpha: bool, seq: bool
         ("mov", false) if alpha => match encoder {
             "png" => "-c:v png -pix_fmt rgba -movflags +faststart".into(),
             "qtrle" => "-c:v qtrle -pix_fmt argb -movflags +faststart".into(),
+            #[cfg(target_os = "macos")]
+            HEVC_ALPHA => hevc_alpha_args(crf),
+            #[cfg(target_os = "macos")] // the system's ProRes: the media engine where there is one
+            "" | "auto" if crate::engine::encoders::working().iter().any(|e| e == "prores_videotoolbox") => {
+                "-c:v prores_videotoolbox -profile:v 4444 -pix_fmt ayuv64le -movflags +faststart".into()
+            }
             _ => "-c:v prores_ks -profile:v 4444 -pix_fmt yuva444p10le -alpha_bits 16 -vendor apl0 -movflags +faststart".into(),
         },
         ("webm", false) if alpha => format!(
@@ -865,7 +874,7 @@ fn run_export_with(
     retry: Option<String>,
     hw_failed: &mut Option<String>,
 ) -> Result<(), String> {
-    let ffmpeg = ffpipe::ffmpeg_exe().ok_or("ffmpeg.exe not found")?;
+    let ffmpeg = ffpipe::ffmpeg_exe().ok_or(ffpipe::missing("ffmpeg.exe not found"))?;
     let ext = ext_of(&opts.out_path);
     // ---- ws:gap-alpha-export: a sequence renders into a hidden sibling folder, moved into place on success ----
     let seq = is_sequence(&opts.out_path);
@@ -893,6 +902,8 @@ fn run_export_with(
     if let Some(why) = color_refusal(project.color, &ext, &opts.encoder) {
         return Err(why);
     }
+    #[cfg(target_os = "macos")] // Homebrew's has no zscale: say so (or take the one that has it) before rendering
+    let ffmpeg = if hdr { crate::mac::programs::with("zscale", "HDR video")? } else { ffmpeg };
     // ws:gap-alpha-export: transparent = the canvas starts clear (no project background) and stays RGBA
     let mut alpha_note = String::new();
     let alpha = opts.alpha && !audio_only && {
@@ -953,10 +964,16 @@ fn run_export_with(
     let is_retry = retry.is_some();
     let (encoder, note) = match retry {
         _ if hdr => (hdr_encoder(&ext, &opts.encoder, &detect_encoders()), None),
-        Some(n) => ("auto".to_string(), Some(n)),
+        Some(n) => (software_prores(&ext, &opts.encoder).unwrap_or("auto").to_string(), Some(n)),
         None => resolve_encoder(&ext, &opts.encoder),
     };
+    #[cfg(windows)]
     let special = special_video_args(&ext, &opts.encoder, opts.crf.max(CRF_BEST as u32), alpha, seq);
+    #[cfg(target_os = "macos")] // a retry leaves VideoToolbox's ProRes / HEVC for ffmpeg's own ProRes
+    let special = {
+        let hw = matches!(opts.encoder.as_str(), "" | "auto" | HEVC_ALPHA);
+        special_video_args(&ext, if is_retry && hw { "prores_ks" } else { &opts.encoder }, opts.crf.max(CRF_BEST as u32), alpha, seq)
+    };
     let auto_hw = !is_retry
         && special.is_none()
         && !hdr
@@ -968,6 +985,11 @@ fn run_export_with(
         prog.set(0.0, enc_note.trim_start_matches(" · "));
     }
     let mut args = codec_args(&ext, &encoder, opts.crf.max(CRF_BEST as u32), &opts.preset, &detect_encoders());
+    #[cfg(target_os = "macos")]
+    {
+        let (w, h) = opts.out_size.unwrap_or((w, h));
+        args = videotoolbox_rate(args, w as f64 * h as f64 * fps);
+    }
     if let Some(v) = &special {
         // the codec's own video args; a file keeps codec_args' audio half, a sequence has none
         let audio = args.iter().position(|a| a == "-c:a").filter(|_| !seq).map(|i| args[i..].to_vec());
@@ -1516,7 +1538,7 @@ pub fn deep_args(mut args: Vec<String>, encoder: &str) -> Vec<String> {
     if !hevc && !av1 {
         return args;
     }
-    let hw = ["nvenc", "qsv", "amf"].iter().any(|h| encoder.contains(h));
+    let hw = ["nvenc", "qsv", "amf", "videotoolbox"].iter().any(|h| encoder.contains(h));
     let pf = if hw { "p010le" } else { "yuv420p10le" };
     match args.iter().position(|a| a == "-pix_fmt") {
         Some(i) if i + 1 < args.len() => args[i + 1] = pf.into(),
@@ -1715,7 +1737,9 @@ fn cpu_gaps(project: &Project) -> String {
 
 /// Terminates a child process from another thread while its `Child` is borrowed elsewhere (the raw
 /// handle stays valid as long as that `Child` lives - it outlives the scope that uses this).
+#[cfg(windows)]
 struct ChildKiller(isize);
+#[cfg(windows)]
 impl ChildKiller {
     fn of(child: &Child) -> Self {
         use std::os::windows::io::AsRawHandle;
@@ -1730,6 +1754,33 @@ impl ChildKiller {
         let h = HANDLE(self.0 as _);
         let _ = unsafe { TerminateProcess(h, 1) };
         let _ = unsafe { WaitForSingleObject(h, 1000) };
+    }
+}
+
+/// The same by process id, which stays the child's until its `Child` is waited for: the scope that uses
+/// this ends first.
+#[cfg(target_os = "macos")]
+struct ChildKiller(u32);
+#[cfg(target_os = "macos")]
+impl ChildKiller {
+    fn of(child: &Child) -> Self {
+        Self(child.id())
+    }
+    /// Kill it and wait (up to 1 s) until it is gone, so its files are closed. It is left to be reaped by
+    /// its `Child`.
+    fn kill(&self) {
+        // SAFETY: plain calls on a child of ours; `info` is a plain-data out struct.
+        unsafe {
+            libc::kill(self.0 as i32, libc::SIGKILL);
+            let mut info: libc::siginfo_t = std::mem::zeroed();
+            let ask = libc::WEXITED | libc::WNOWAIT | libc::WNOHANG;
+            for _ in 0..500 {
+                if libc::waitid(libc::P_PID, self.0, &mut info, ask) != 0 || info.si_pid != 0 {
+                    return;
+                }
+                std::thread::sleep(Duration::from_millis(2));
+            }
+        }
     }
 }
 
@@ -1915,7 +1966,7 @@ pub fn start_lossless_cut(project: Project, out_path: PathBuf) -> Arc<Progress> 
 }
 
 fn run_lossless(project: &Project, out: &Path, prog: &Progress) -> Result<(), String> {
-    let ffmpeg = ffpipe::ffmpeg_exe().ok_or("ffmpeg.exe not found")?;
+    let ffmpeg = ffpipe::ffmpeg_exe().ok_or(ffpipe::missing("ffmpeg.exe not found"))?;
     let segs = lossless_segments(project).ok_or("Project is not a plain cut of one video")?;
     let (_, first) = project.all_clips().next().ok_or("Project is empty")?;
     let src = project.asset(first.asset).ok_or("Missing asset")?.path.clone();
@@ -1963,7 +2014,7 @@ fn run_lossless(project: &Project, out: &Path, prog: &Progress) -> Result<(), St
         let list = TempFile(out.with_file_name(format!("{stem}.concat.txt")));
         let mut txt = String::new();
         for p in &parts {
-            let s = p.0.to_string_lossy().replace('\\', "/").replace('\'', "'\\''");
+            let s = crate::paths::slashes(&p.0.to_string_lossy()).replace('\'', "'\\''");
             txt.push_str(&format!("file '{s}'\n"));
         }
         std::fs::write(&list.0, txt).map_err(|e| format!("concat list: {e}"))?;
@@ -2046,12 +2097,21 @@ fn speed_tier(preset: &str) -> &'static str {
 /// for the export status when an explicit choice was dropped.
 pub fn resolve_encoder(ext: &str, encoder: &str) -> (String, Option<String>) {
     use crate::engine::encoders;
+    if let Some(e) = software_prores(ext, encoder).filter(|_| encoders::is_broken(encoder)) {
+        return (e.into(), Some(format!("{encoder} can't run on this machine - using {e}")));
+    }
     let note = encoders::is_broken(encoder)
         .then(|| format!("{encoder} can't run on this machine - using auto"));
     if note.is_some() || encoder.is_empty() || encoder == "auto" {
         return (encoders::best_for(ext).unwrap_or_else(|| "auto".into()), note);
     }
     (encoder.to_string(), None)
+}
+
+/// The CPU's ProRes in place of VideoToolbox's: whoever picks ProRes edits or grades the file, so a hardware
+/// failure never makes it H.264.
+fn software_prores(ext: &str, encoder: &str) -> Option<&'static str> {
+    (encoder == "prores_videotoolbox" && matches!(ext, "mov" | "mkv")).then_some("prores_ks")
 }
 
 /// ffmpeg output arguments (codec/quality) for an extension, given the user's encoder preference and the
@@ -2093,6 +2153,8 @@ pub fn codec_args(ext: &str, encoder: &str, crf: u32, preset: &str, available: &
             enc = "libvpx-vp9"; // webm muxer: only vp8/vp9/av1
         } else if ext == "mov" && vpx_av1 {
             enc = "libx264"; // mov muxer rejects vp9/av1
+        } else if enc.starts_with("prores") && !matches!(ext.as_str(), "mov" | "mkv") {
+            enc = "libx264"; // ProRes lives in QuickTime files
         }
         if !has(enc) {
             enc = "libx264";
@@ -2142,6 +2204,15 @@ pub fn codec_args(ext: &str, encoder: &str, crf: u32, preset: &str, available: &
                 format!("-c:v {enc} -preset {qsv} -global_quality {crf_qsv} -pix_fmt nv12")
             }
             "h264_amf" | "hevc_amf" => format!("-c:v {enc} -quality {amf} -rc cqp -qp_i {crf} -qp_p {crf}"),
+            // (no speed tiers: the media engine has one speed)
+            "h264_videotoolbox" | "hevc_videotoolbox" => {
+                let profile = if enc.starts_with("h264") { "-profile:v high " } else { "" };
+                format!("-c:v {enc} {} {profile}-pix_fmt yuv420p", videotoolbox_quality(enc, crf))
+            }
+            // one quality: ProRes 422 HQ is made to be edited again, not to be small
+            "prores_videotoolbox" => "-c:v prores_videotoolbox -profile:v hq -pix_fmt p210le".into(),
+            #[cfg(target_os = "macos")] // what `software_prores` puts in its place
+            "prores_ks" => "-c:v prores_ks -profile:v hq -pix_fmt yuv422p10le -vendor apl0".into(),
             // ponytail: av1_qsv / av1_amf get the speed preset only - their quality scales (0..255)
             // are not confirmed here, so they run at the encoder's default rate control.
             "av1_qsv" => format!("-c:v av1_qsv -preset {qsv} -pix_fmt nv12"),
@@ -2174,6 +2245,78 @@ fn nvenc_cq(crf: u32) -> u32 {
 /// Measured: NVENC CQ 26 matched x264 CRF 20 in VMAF on both the reference project (90.1 vs 89.1) and
 /// the synthetic clip (95.9 vs 95.8).
 const NVENC_CQ_OFFSET: u32 = 6;
+
+/// x264 CRF -> the VideoToolbox `-q:v` (1..=100, higher = better) that lands at about the same VMAF.
+/// Measured on an M-series Mac over three of the template clips (540p, 3 s): CRF 16 / 20 / 23 / 28 / 36 were
+/// matched within 2 points by 80 / 72 / 66 / 57 / 42.
+fn videotoolbox_q(crf: u32) -> u32 {
+    (80.0 - (crf as f64 - 16.0) * 1.9).round().clamp(1.0, 100.0) as u32
+}
+
+/// HEVC reads the same scale stingier: some 30 % smaller and 1.3 VMAF points lower at the same number (same
+/// clips). This many steps up is about level with H.264 in both.
+const HEVC_Q_OFFSET: u32 = 6;
+
+/// VideoToolbox's rate control for a CRF: a constant quality, or (an Intel Mac, `encoders::constant_quality`)
+/// a bitrate for 1080p30, which `videotoolbox_rate` fits to the real picture.
+fn videotoolbox_quality(enc: &str, crf: u32) -> String {
+    let hevc = enc.starts_with("hevc");
+    #[cfg(target_os = "macos")]
+    if !crate::engine::encoders::constant_quality() {
+        return format!("-b:v {}k", videotoolbox_kbps(hevc, crf));
+    }
+    format!("-q:v {}", (videotoolbox_q(crf) + if hevc { HEVC_Q_OFFSET } else { 0 }).min(100))
+}
+
+/// Pixels per second of 1080p30, the picture `videotoolbox_kbps` is for.
+#[cfg(target_os = "macos")]
+const HD30: f64 = 1920.0 * 1080.0 * 30.0;
+
+/// `estimate_export_bytes`' bitrate for 1080p30 at `crf`, with what VideoToolbox needs more than x264 (H.264) or
+/// less (HEVC) for the same picture.
+#[cfg(target_os = "macos")]
+fn videotoolbox_kbps(hevc: bool, crf: u32) -> u32 {
+    let x264 = HD30 * 0.075 * 2f64.powf((23.0 - crf as f64) / 6.0);
+    (x264 * if hevc { 0.9 } else { 1.3 } / 1000.0).round() as u32
+}
+
+/// The rate control of a recording at `crf` and `px_per_sec`: the exports' own. `constant`: `constant_quality()`.
+#[cfg(target_os = "macos")]
+pub fn videotoolbox_capture(enc: &str, crf: u32, px_per_sec: f64, constant: bool) -> Vec<String> {
+    let rate = if constant { videotoolbox_quality(enc, crf) } else { format!("-b:v {}k", videotoolbox_kbps(enc.starts_with("hevc"), crf)) };
+    let args = ["-c:v", enc].into_iter().chain(rate.split(' ')).map(String::from).collect();
+    videotoolbox_rate(args, px_per_sec).split_off(2)
+}
+
+/// Fit a VideoToolbox bitrate from `codec_args` to a picture of `px_per_sec` (width x height x fps). Constant
+/// quality, and every other encoder, comes back as it was.
+#[cfg(target_os = "macos")]
+pub fn videotoolbox_rate(mut args: Vec<String>, px_per_sec: f64) -> Vec<String> {
+    if !args.windows(2).any(|w| w[0] == "-c:v" && w[1].ends_with("_videotoolbox")) {
+        return args;
+    }
+    if let Some(v) = args.iter().position(|a| a == "-b:v").and_then(|i| args.get_mut(i + 1)) {
+        if let Some(k) = v.strip_suffix('k').and_then(|k| k.parse::<f64>().ok()) {
+            *v = format!("{}k", (k * px_per_sec / HD30).round().max(100.0));
+        }
+    }
+    args
+}
+
+/// The transparent MOV codec only Apple's encoder writes (`ExportUi::alpha_codec`): HEVC with alpha, a tenth of
+/// ProRes 4444's size; plays in Safari, QuickTime and Final Cut. Not `hevc_videotoolbox`, which is the normal
+/// encoder choice and must not change what a transparent export is.
+#[cfg(target_os = "macos")]
+pub const HEVC_ALPHA: &str = "hevc_alpha";
+
+#[cfg(target_os = "macos")]
+fn hevc_alpha_args(crf: u32) -> String {
+    // AYUV, not BGRA: from RGB frames VideoToolbox writes a file with no colour tags, which plays as BT.601
+    format!(
+        "-c:v hevc_videotoolbox {} -alpha_quality 0.9 -pix_fmt ayuv -tag:v hvc1 -movflags +faststart",
+        videotoolbox_quality("hevc", crf)
+    )
+}
 
 /// A keyframe every 2 seconds: what YouTube asks for, quick seeking, and no size cost worth measuring.
 /// Every video encoder takes `-g`; a gif / audio-only export gets nothing.
@@ -2209,7 +2352,7 @@ pub fn target_video_kbps(target_bytes: u64, dur: f64, ext: &str, streams: u32) -
 pub fn target_args(args: Vec<String>, kbps: u32) -> Vec<String> {
     let quality_flags = ["-crf", "-cq", "-global_quality", "-qp_i", "-qp_p", "-q:v", "-rc", "-b:v"];
     let enc = args.windows(2).find(|w| w[0] == "-c:v").map(|w| w[1].clone()).unwrap_or_default();
-    if matches!(enc.as_str(), "gif" | "") {
+    if matches!(enc.as_str(), "gif" | "") || enc.starts_with("prores") {
         return args;
     }
     let mut out = Vec::with_capacity(args.len() + 8);
@@ -2277,12 +2420,16 @@ pub fn estimate_export_bytes(width: u32, height: u32, fps: f64, duration_secs: f
 
 pub const AUDIO_EXTS: &[&str] = &["mp3", "wav", "m4a", "flac", "ogg", "aac", "opus"];
 
+#[cfg(all(test, target_os = "macos"))]
+#[path = "export_mac_tests.rs"]
+mod mac_tests;
+
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
     use crate::model::{Asset, AudioStreamInfo, TrackKind};
 
-    fn asset(path: &str, streams: usize) -> Asset {
+    pub(crate) fn asset(path: &str, streams: usize) -> Asset {
         Asset {
             id: 0,
             path: path.into(),
@@ -3118,7 +3265,7 @@ pub(crate) mod tests {
     }
 
     // ---- ws:project-color-fps ----
-    fn probe_streams(path: &Path) -> String {
+    pub(crate) fn probe_streams(path: &Path) -> String {
         let o = ffpipe::command(&ffpipe::ffprobe_exe().unwrap())
             .args(["-v", "error", "-select_streams", "v:0", "-show_entries"])
             .args(["stream=pix_fmt,profile,color_space,color_transfer,color_primaries,color_range", "-of", "default=nw=1"])
@@ -3228,6 +3375,10 @@ pub(crate) mod tests {
 
     #[test]
     fn hdr_export_is_10_bit_bt2020_and_sdr_stays_709() {
+        #[cfg(target_os = "macos")]
+        if let Err(e) = crate::mac::programs::with("zscale", "HDR video") {
+            return eprintln!("skipped: {e}");
+        }
         let dir = temp_dir("hdr");
         let Some(src) = gen_media(&dir) else {
             eprintln!("ffmpeg missing - skipped");
@@ -3275,6 +3426,10 @@ pub(crate) mod tests {
     /// scaled up).
     #[test]
     fn device_export_has_the_frame_size_and_the_duration() {
+        #[cfg(target_os = "macos")]
+        if let Err(e) = crate::mac::programs::with("zscale", "HDR video") {
+            return eprintln!("skipped: {e}");
+        }
         let dir = temp_dir("device");
         let Some(src) = gen_media(&dir) else {
             eprintln!("ffmpeg missing - skipped");
@@ -3319,7 +3474,7 @@ pub(crate) mod tests {
     }
 
     // ---- ws:export-deliver ----
-    fn opts_for(out: PathBuf) -> ExportOptions {
+    pub(crate) fn opts_for(out: PathBuf) -> ExportOptions {
         ExportOptions {
             out_path: out,
             encoder: "auto".into(),
@@ -3521,7 +3676,7 @@ pub(crate) mod tests {
         p.clip_mut(top).unwrap().scale.keys = vec![Keyframe { t: 0.0, v: 0.5, ease: Default::default() }];
         let mut encoders = vec!["libx264".to_string()];
         let available = detect_encoders();
-        if let Some(hw) = ["h264_nvenc", "h264_qsv", "h264_amf"].into_iter().find(|e| available.iter().any(|a| a == e)) {
+        if let Some(hw) = ["h264_nvenc", "h264_qsv", "h264_amf", "h264_videotoolbox"].into_iter().find(|e| available.iter().any(|a| a == e)) {
             encoders.push(hw.to_string());
         }
         let text = Arc::new(Mutex::new(TextRasterizer::new()));
@@ -3554,7 +3709,7 @@ pub(crate) mod tests {
     }
 
     /// The first frame of `file` as 160x90 RGBA, decoded by ffmpeg.
-    fn first_rgba(file: &Path) -> Vec<u8> {
+    pub(crate) fn first_rgba(file: &Path) -> Vec<u8> {
         let o = ffpipe::command(&ffpipe::ffmpeg_exe().unwrap())
             .args(["-v", "error", "-i"])
             .arg(file)
@@ -3580,7 +3735,7 @@ pub(crate) mod tests {
         }
     }
 
-    fn ffprobe_pix_fmt(file: &Path) -> String {
+    pub(crate) fn ffprobe_pix_fmt(file: &Path) -> String {
         let o = ffpipe::command(&ffpipe::ffprobe_exe().unwrap())
             .args(["-v", "error", "-select_streams", "v:0", "-show_entries", "stream=pix_fmt", "-of", "csv=p=0"])
             .arg(file)
@@ -3598,6 +3753,7 @@ pub(crate) mod tests {
         let why = alpha_refusal("mp4", false).expect("mp4 has no alpha");
         assert!(why.starts_with("MP4 has no transparency") && why.contains("MOV"), "{why}");
         assert!(alpha_refusal("jpg", true).unwrap().starts_with("JPG sequence has no transparency"));
+        #[cfg(windows)] // (a Mac's own ProRes when the probe has found it: `mac_tests`)
         assert!(special_video_args("mov", "auto", 16, true, false).unwrap().contains("prores_ks -profile:v 4444 -pix_fmt yuva444p10le"));
         assert!(special_video_args("mov", "qtrle", 16, true, false).unwrap().contains("-pix_fmt argb"));
         assert!(special_video_args("webm", "auto", 16, true, false).unwrap().contains("yuva420p"));

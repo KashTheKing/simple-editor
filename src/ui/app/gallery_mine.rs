@@ -351,7 +351,7 @@ fn sound_file(
     if whole && gallery::is_audio(src) {
         return Ok(src.to_path_buf());
     }
-    let ffmpeg = crate::media::ffpipe::ffmpeg_exe().ok_or("ffmpeg was not found")?;
+    let ffmpeg = crate::media::ffpipe::ffmpeg_exe().ok_or(crate::media::ffpipe::missing("ffmpeg was not found"))?;
     let _ = app;
     let out = std::env::temp_dir().join(format!("{}.wav", library::slug(name)));
     let mut c = std::process::Command::new(ffmpeg);
@@ -617,7 +617,10 @@ pub(crate) fn reveal(item: &Item) {
 pub(crate) fn open_folder(kind: Option<GKind>) {
     let dir = kind.map_or_else(root, |k| root().join(k.dir()));
     let _ = std::fs::create_dir_all(&dir);
+    #[cfg(windows)]
     let _ = std::process::Command::new("explorer").arg(&dir).spawn();
+    #[cfg(target_os = "macos")]
+    crate::contextmenu::reveal(&dir);
 }
 
 /// "Import to Gallery...": files, folders and .zips. Names that are taken are numbered.
@@ -731,7 +734,51 @@ pub(crate) mod preview {
     }
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "macos")]
+pub(crate) mod preview {
+    //! Sound preview: NSSound plays whatever Core Audio reads (WAV, AIFF, MP3, M4A, FLAC); the rest (Ogg,
+    //! Opus, WMA) is first cut to a short WAV in the temp folder.
+    use objc2::{rc::Retained, AnyThread};
+    use objc2_app_kit::NSSound;
+    use objc2_foundation::{NSString, NSURL};
+    use std::path::Path;
+
+    thread_local! {
+        /// The one playing (UI thread): a sound stops when it is let go.
+        static NOW: std::cell::RefCell<Option<Retained<NSSound>>> = const { std::cell::RefCell::new(None) };
+    }
+
+    fn load(p: &Path) -> Option<Retained<NSSound>> {
+        let url = NSURL::fileURLWithPath(&NSString::from_str(&p.to_string_lossy()));
+        NSSound::initWithContentsOfURL_byReference(NSSound::alloc(), &url, true)
+    }
+
+    fn converted(src: &Path) -> Option<Retained<NSSound>> {
+        let out = std::env::temp_dir().join(format!("simple-editor-sfx-preview-{}.wav", crate::engine::tags::cover_key(src)));
+        if !out.is_file() {
+            let mut c = std::process::Command::new(crate::media::ffpipe::ffmpeg_exe()?);
+            c.args(["-y", "-v", "error", "-t", "20", "-i"]).arg(src).args(["-vn", "-c:a", "pcm_s16le"]).arg(&out);
+            c.output().ok().filter(|o| o.status.success())?;
+        }
+        load(&out)
+    }
+
+    pub fn play(src: &Path) {
+        stop();
+        if let Some(s) = load(src).or_else(|| converted(src)) {
+            s.play();
+            NOW.set(Some(s));
+        }
+    }
+
+    pub fn stop() {
+        if let Some(s) = NOW.take() {
+            s.stop();
+        }
+    }
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
 pub(crate) mod preview {
     pub fn play(_: &std::path::Path) {}
     pub fn stop() {}

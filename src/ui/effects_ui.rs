@@ -19,7 +19,7 @@
 
 use crate::model::{Effect, EffectKind, Id, Mask, Project};
 use crate::theme::Palette;
-use crate::ui::{mask_grid, menu, Gesture};
+use crate::ui::{mask_grid, menu, num, time_field, Gesture};
 use eframe::egui::{self, DragValue};
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -122,8 +122,10 @@ pub(crate) fn plain_param_rows(
             vals.push(s.default);
         }
         ui.label(s.name);
-        let dv = DragValue::new(&mut vals[j]).range(s.min..=s.max).clamp_existing_to_range(false);
-        g.note(&ui.add(dv.speed((s.max - s.min) / 200.0)));
+        g.note(&num(ui, &mut vals[j], |v| {
+            let dv = DragValue::new(v).range(s.min..=s.max).clamp_existing_to_range(false);
+            dv.speed((s.max - s.min) / 200.0)
+        }));
         ui.end_row();
     }
 }
@@ -267,7 +269,7 @@ pub fn stack(
         ui.disable();
     }
     let n = clip.effects.len();
-    let dur = clip.duration;
+    let (dur, fps) = (clip.duration, project.fps);
     // a mask shapes pixels - an audio clip's filters get no mask controls at all
     let maskable = clip.is_visual();
     let mut cmd: Option<(usize, RowCmd)> = None;
@@ -321,26 +323,12 @@ pub fn stack(
             // that predates this row already says
             ui.horizontal(|ui| {
                 ui.label("From");
-                let r = ui.add(
-                    DragValue::new(&mut fx.start)
-                        .range(0.0..=dur)
-                        .clamp_existing_to_range(false)
-                        .speed(dur / 200.0)
-                        .suffix(" s"),
-                );
+                let r = time_field(ui, &mut fx.start, fps, 0.0..=dur);
                 #[cfg(test)]
                 test_rects::push(format!("fxstart{i}"), r.rect);
                 g.note(&r);
                 ui.label("for");
-                let r = ui
-                    .add(
-                        DragValue::new(&mut fx.len)
-                            .range(0.0..=dur)
-                            .clamp_existing_to_range(false)
-                            .speed(dur / 200.0)
-                            .suffix(" s"),
-                    )
-                    .on_hover_text("0 = to the end of the clip");
+                let r = time_field(ui, &mut fx.len, fps, 0.0..=dur).on_hover_text("0 = to the end of the clip");
                 #[cfg(test)]
                 test_rects::push(format!("fxlen{i}"), r.rect);
                 g.note(&r);
@@ -408,14 +396,15 @@ pub fn stack(
                             } else {
                                 // clamp_existing_to_range(false): clamping an out-of-range stored value
                                 // reports `changed()`, which would fake an edit just by drawing the panel.
-                                let mut dv = DragValue::new(&mut v)
-                                    .range(spec.min..=spec.max)
-                                    .clamp_existing_to_range(false)
-                                    .speed((spec.max - spec.min) / 200.0);
-                                if kind == EffectKind::Wobble {
-                                    dv = dv.suffix(wobble_suffix(spec.name));
-                                }
-                                crate::ui::fill(ui, dv)
+                                crate::ui::fill(ui, |ui: &mut egui::Ui| {
+                                    num(ui, &mut v, |v| {
+                                        let dv = DragValue::new(v)
+                                            .range(spec.min..=spec.max)
+                                            .clamp_existing_to_range(false)
+                                            .speed((spec.max - spec.min) / 200.0);
+                                        dv.suffix(if kind == EffectKind::Wobble { wobble_suffix(spec.name) } else { "" })
+                                    })
+                                })
                             };
                             if r.changed() {
                                 a.set_at(lt, v);
@@ -986,5 +975,26 @@ mod tests {
             h.frame(vec![Event::PointerMoved(over)]);
         }
         assert_eq!(h.last.hover, Some(0));
+    }
+
+    /// An effect's From and for take a timecode, one undo step each; 0 still means to the end.
+    #[test]
+    fn effect_times_are_typed_timecodes() {
+        let mut h = Harness::new();
+        h.project.fps = 30.0;
+        h.project.tracks[0].clips[0].effects = vec![Effect::new(EffectKind::Blur)];
+        h.frame(vec![]);
+        for (i, (name, typed)) in [("fxstart0", "00:00:01:15"), ("fxlen0", "2"), ("fxlen0", "0")].into_iter().enumerate() {
+            h.time += 1.0;
+            h.click(h.rect(name).center());
+            for c in typed.chars() {
+                h.frame(vec![Event::Text(c.to_string())]);
+            }
+            let modifiers = Modifiers::NONE;
+            h.frame(vec![Event::Key { key: egui::Key::Enter, physical_key: None, pressed: true, repeat: false, modifiers }]);
+            assert_eq!(h.undos, i + 1, "{name} {typed}");
+            let fx = &h.clip().effects[0];
+            assert_eq!((fx.start, fx.len), (1.5, if i == 1 { 2.0 } else { 0.0 }));
+        }
     }
 }

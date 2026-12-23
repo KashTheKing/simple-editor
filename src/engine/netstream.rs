@@ -109,7 +109,7 @@ pub struct Preview {
 impl Preview {
     /// `wake` runs on the reader thread after each frame (request a repaint).
     pub fn start(url: &str, wake: impl Fn() + Send + 'static) -> Result<Preview, String> {
-        let exe = ffpipe::ffmpeg_exe().ok_or("ffmpeg.exe not found")?;
+        let exe = ffpipe::ffmpeg_exe().ok_or(ffpipe::missing("ffmpeg.exe not found"))?;
         let h = PREVIEW_W * 9 / 16;
         let vf = format!("fps=12,scale={PREVIEW_W}:{h}:force_original_aspect_ratio=decrease,pad={PREVIEW_W}:{h}:-1:-1");
         let mut args: Vec<String> =
@@ -189,7 +189,7 @@ pub struct Recording {
 
 impl Recording {
     pub fn start(url: &str, out: PathBuf, limit: Option<f64>) -> Result<Recording, String> {
-        let exe = ffpipe::ffmpeg_exe().ok_or("ffmpeg.exe not found")?;
+        let exe = ffpipe::ffmpeg_exe().ok_or(ffpipe::missing("ffmpeg.exe not found"))?;
         if let Some(d) = out.parent() {
             std::fs::create_dir_all(d).map_err(|e| format!("{}: {e}", d.display()))?;
         }

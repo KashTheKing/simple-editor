@@ -318,7 +318,7 @@ pub const TOOLS: &[ToolDef] = &[
         kind: ToolKind::Read,
         run: |app, args| {
             if media::ffpipe::ffmpeg_exe().is_none() {
-                return Err("ffmpeg.exe not found".into());
+                return Err(crate::media::ffpipe::missing("ffmpeg.exe not found").into());
             }
             let ids = req(arg_ids(args, "ids"), "ids")?;
             let ext = req(arg_str(args, "ext"), "ext")?.trim_start_matches('.').to_string();

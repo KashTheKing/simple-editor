@@ -124,6 +124,9 @@ pub(super) fn styles_out(app: &mut App, o: styles_ui::Out) {
         O::OpenFolder => {
             let d = styles::user_dir();
             let _ = std::fs::create_dir_all(&d);
+            #[cfg(target_os = "macos")]
+            crate::mac::workspace::open(&d.to_string_lossy());
+            #[cfg(windows)]
             let _ = std::process::Command::new("explorer").arg(d).spawn();
             return;
         }
@@ -132,7 +135,11 @@ pub(super) fn styles_out(app: &mut App, o: styles_ui::Out) {
                 let mut l = Learn::new(vlm::available());
                 l.speech = false;
                 app.assistant.styles.learn = Some(l);
-                app.styles_ctx_can_transcribe = crate::engine::transcribe::exe().is_some();
+                #[cfg(windows)]
+                let can = crate::engine::transcribe::exe().is_some();
+                #[cfg(target_os = "macos")]
+                let can = crate::engine::transcribe::can_hear(crate::engine::transcribe::MODELS[crate::engine::transcribe::default_model()].1);
+                app.styles_ctx_can_transcribe = can;
             }
             return;
         }

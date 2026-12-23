@@ -33,7 +33,7 @@ pub(super) fn performance(ui: &mut egui::Ui, s: &mut Settings, gpu_name: &str, c
                 for c in opts {
                     let tip = match adapters().iter().find(|a| Choice::Named(a.name.clone()) == c) {
                         Some(a) => format!("{} MB video memory", a.vram_mb),
-                        None => "Windows picks the GPU for this choice".to_string(),
+                        None => crate::paths::per_os!("Windows picks the GPU for this choice", "macOS picks the GPU for this choice").to_string(),
                     };
                     if ui.selectable_label(c == cur, c.label()).on_hover_text(tip).clicked() {
                         s.gpu_adapter = c.setting();
@@ -87,9 +87,13 @@ pub(super) fn performance(ui: &mut egui::Ui, s: &mut Settings, gpu_name: &str, c
         changed |= ui
             .checkbox(&mut s.compat_graphics, "")
             .on_hover_text(
-                "For old or troublesome graphics drivers: the preview renders on the CPU, vsync is off, and a \
-                 software OpenGL (Mesa's opengl32.dll in a compat-gl folder) is used when present. Takes effect \
-                 on the next start.",
+                crate::paths::per_os!(
+                    "For old or troublesome graphics drivers: the preview renders on the CPU, vsync is off, and a \
+                     software OpenGL (Mesa's opengl32.dll in a compat-gl folder) is used when present. Takes effect \
+                     on the next start.",
+                    "When the graphics misbehave: the preview renders on the CPU and vsync is off. Takes effect on the \
+                     next start."
+                ),
             )
             .changed();
         ui.end_row();

@@ -96,7 +96,7 @@ pub fn prune_html(root: &Path, cap: u64, protect: &Protect, now: SystemTime) -> 
     let mut done = Pruned::default();
     files.retain(|e| {
         let legacy = e.path.extension().is_some_and(|x| x.eq_ignore_ascii_case("mov"));
-        if !legacy || protect.hard.contains(&e.stem) || fresh(e) || std::fs::remove_file(&e.path).is_err() {
+        if !legacy || protect.hard.contains(&e.stem) || fresh(e) || !remove(&e.path) {
             return true;
         }
         done.files += 1;
@@ -105,6 +105,36 @@ pub fn prune_html(root: &Path, cap: u64, protect: &Protect, now: SystemTime) -> 
     });
     let more = evict(files, cap, protect, now);
     Pruned { files: done.files + more.files, bytes: done.bytes + more.bytes }
+}
+
+/// Delete one cache file; false when something still uses it.
+#[cfg(windows)]
+fn remove(p: &Path) -> bool {
+    std::fs::remove_file(p).is_ok()
+}
+
+/// (A Mac deletes a file that is being written without a word, and the render into it is lost: asked first.)
+#[cfg(target_os = "macos")]
+fn remove(p: &Path) -> bool {
+    !crate::mac::sys::open_for_writing(p) && std::fs::remove_file(p).is_ok()
+}
+
+/// Delete everything under `dir` but what is still in use.
+#[cfg(windows)]
+pub fn remove_tree(dir: &Path) {
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[cfg(target_os = "macos")]
+pub fn remove_tree(dir: &Path) {
+    for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        if e.file_type().is_ok_and(|t| t.is_dir()) {
+            remove_tree(&e.path());
+        } else {
+            remove(&e.path());
+        }
+    }
+    let _ = std::fs::remove_dir(dir); // only succeeds when empty
 }
 
 /// `prune` over `files`.
@@ -123,7 +153,7 @@ fn evict(mut files: Vec<Entry>, budget: u64, protect: &Protect, now: SystemTime)
         if total <= budget {
             break;
         }
-        if std::fs::remove_file(&e.path).is_ok() {
+        if remove(&e.path) {
             total = total.saturating_sub(e.len);
             done.files += 1;
             done.bytes += e.len;
@@ -145,6 +175,7 @@ pub fn touch_if_stale(p: &Path) {
 }
 
 /// Free bytes on the drive holding `dir` (None when it cannot be read).
+#[cfg(windows)]
 pub fn free_bytes(dir: &Path) -> Option<u64> {
     use std::os::windows::ffi::OsStrExt;
     let mut dir = dir;
@@ -163,6 +194,23 @@ pub fn free_bytes(dir: &Path) -> Option<u64> {
         return None;
     }
     Some(free)
+}
+
+/// Free bytes on the volume holding `dir` (None when it cannot be read). What macOS could still purge
+/// (snapshots, iCloud copies) is not counted: Finder shows a little more.
+#[cfg(target_os = "macos")]
+pub fn free_bytes(dir: &Path) -> Option<u64> {
+    use std::os::unix::ffi::OsStrExt;
+    let mut dir = dir;
+    while !dir.exists() {
+        dir = dir.parent()?;
+    }
+    let c = std::ffi::CString::new(dir.as_os_str().as_bytes()).ok()?;
+    // SAFETY: `c` is NUL-terminated and outlives the call; `s` is a plain-data out struct.
+    unsafe {
+        let mut s: libc::statfs = std::mem::zeroed();
+        (libc::statfs(c.as_ptr(), &mut s) == 0).then(|| s.f_bavail * s.f_bsize as u64)
+    }
 }
 
 #[cfg(test)]
@@ -214,6 +262,27 @@ mod tests {
         assert!(left(&d, "proxies/c.mp4") && left(&d, "e.peaks") && left(&d, "models/big.bin"));
         assert_eq!(prune(&d, 1000, &Protect::default(), SystemTime::now()), Pruned::default(), "under budget: nothing");
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// What a child is writing stays, however old its date (Windows: the open file cannot be deleted).
+    #[test]
+    fn a_file_being_written_is_left_alone() {
+        let d = temp("busy");
+        put(&d, "proxies/busy.mp4", 100, 9000);
+        put(&d, "html/old.mp4", 100, 8000);
+        let w = std::fs::OpenOptions::new().append(true).open(d.join("proxies/busy.mp4")).unwrap();
+        #[cfg(windows)] // std shares deletion on Windows; ffmpeg does not
+        drop(w);
+        #[cfg(target_os = "macos")]
+        {
+            prune(&d, 0, &Protect::default(), SystemTime::now());
+            assert!(left(&d, "proxies/busy.mp4") && !left(&d, "html/old.mp4"));
+            remove_tree(&d);
+            assert!(left(&d, "proxies/busy.mp4") && !left(&d, "html"));
+            drop(w);
+        }
+        remove_tree(&d);
+        assert!(!d.exists());
     }
 
     #[test]

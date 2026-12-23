@@ -24,6 +24,18 @@ pub fn set_dir(dir: &str) {
     *CACHE.lock().unwrap_or_else(|e| e.into_inner()) = None;
 }
 
+/// Look for yt-dlp again (one was just installed or removed).
+#[cfg(target_os = "macos")]
+pub fn forget() {
+    *CACHE.lock().unwrap_or_else(|e| e.into_inner()) = None;
+}
+
+/// What the last look found, without looking (None = none, or not looked yet).
+#[cfg(target_os = "macos")]
+pub fn known() -> Option<PathBuf> {
+    CACHE.lock().unwrap_or_else(|e| e.into_inner()).clone().flatten()
+}
+
 /// The best working `yt-dlp.exe`, or None when none is installed (the URL import is hidden then).
 ///
 /// Each candidate is verified with `--version`, because a PATH entry can hold a broken pip shim (one
@@ -39,11 +51,22 @@ pub fn exe() -> Option<PathBuf> {
     let dir = DIR.lock().unwrap_or_else(|e| e.into_inner()).clone();
     let found = ffpipe::find_all_exe("yt-dlp.exe", &dir)
         .into_iter()
+        .chain(mac_download(&dir))
         .filter_map(|p| version(&p).map(|v| (p, v)))
         .max_by(|a, b| a.1.cmp(&b.1))
         .map(|(p, _)| p);
     *CACHE.lock().unwrap_or_else(|e| e.into_inner()) = Some(found.clone());
     found
+}
+
+/// A hand download of yt-dlp for macOS keeps its release name; it counts in the folder set in Settings.
+#[cfg(target_os = "macos")]
+fn mac_download(dir: &str) -> Option<PathBuf> {
+    Some(PathBuf::from(dir).join("yt-dlp_macos")).filter(|p| !dir.is_empty() && p.is_file())
+}
+#[cfg(windows)]
+fn mac_download(_: &str) -> Option<PathBuf> {
+    None
 }
 
 /// This exe's version string ("2026.08.19"), or None if it does not actually run (a broken shim exits
@@ -56,7 +79,10 @@ fn version(exe: &std::path::Path) -> Option<String> {
 
 /// Where downloads go by default: the user's Videos folder, else the temp dir.
 pub fn default_dir() -> PathBuf {
+    #[cfg(windows)]
     let videos = std::env::var_os("USERPROFILE").map(|p| PathBuf::from(p).join("Videos"));
+    #[cfg(target_os = "macos")]
+    let videos = std::env::var_os("HOME").map(|p| PathBuf::from(p).join("Movies"));
     match videos {
         Some(v) if v.is_dir() => v,
         _ => std::env::temp_dir(),
@@ -126,6 +152,8 @@ fn annotate_if_outdated(err: &str) -> String {
     if SIGNS.iter().any(|s| lower.contains(s)) {
         let hint = "your yt-dlp looks outdated - update it and try again: \
             yt-dlp -U (or `pip install -U yt-dlp` if it came from pip)";
+        #[cfg(target_os = "macos")]
+        let hint = format!("{hint}. The app's own copy: Settings ▸ Add-ons ▸ yt-dlp ▸ Update");
         format!("{err}\n\n{hint}")
     } else {
         err.to_string()
@@ -148,7 +176,7 @@ fn run(
     out: &Mutex<Option<PathBuf>>,
     meta: &Mutex<Option<(String, String)>>,
 ) -> Result<(), String> {
-    let exe = exe().ok_or("yt-dlp.exe not found")?;
+    let exe = exe().ok_or(ffpipe::missing("yt-dlp.exe not found"))?;
     if opts.url.trim().is_empty() {
         return Err("No URL".into());
     }
@@ -156,6 +184,8 @@ fn run(
     prog.set(0.0, "Starting…");
 
     let mut cmd = ffpipe::command(&exe);
+    #[cfg(target_os = "macos")]
+    cmd.env("PATH", crate::mac::shellpath::path(true)); // it runs deno / node for YouTube
     #[rustfmt::skip]
     cmd.args([
         "--no-playlist",          // a link inside a playlist must not pull the whole playlist

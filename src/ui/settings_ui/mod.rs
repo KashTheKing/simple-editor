@@ -106,6 +106,12 @@ pub(super) struct Status {
 }
 
 impl SettingsUi {
+    /// FFmpeg or yt-dlp was installed or removed: what the General tab says about them is out of date.
+    #[cfg(target_os = "macos")]
+    pub fn recheck_programs(&mut self) {
+        self.status = None;
+    }
+
     /// ws:neutral-web: a refused cache-folder change shows its choice again (with the reason).
     pub fn reopen_cache_pick(&mut self, c: general::CachePick) {
         self.cache_pick = Some(c);
@@ -128,6 +134,9 @@ impl Status {
             ),
             ytdlp: match crate::media::ytdlp::exe() {
                 Some(p) => format!("yt-dlp: {}", p.display()),
+                #[cfg(target_os = "macos")]
+                None => "yt-dlp: not found".into(),
+                #[cfg(windows)]
                 None => "yt-dlp: not found - Library right-click ▸ \"Import from URL…\" is hidden".into(),
             },
             ctxmenu: if crate::contextmenu::is_installed() { "(installed)" } else { "(not installed)" },
@@ -209,6 +218,7 @@ pub fn show(
             })
             .inner;
     });
+    crate::ui::esc_closes(ctx, &mut open);
     state.open = open;
     if !open {
         state.rebinding = None;
@@ -301,7 +311,7 @@ mod tests {
         ctx.begin_pass(input);
         // Ctrl+Shift+B is free: binds Split, swallows the events, stops rebinding.
         assert!(hotkeys::capture_key(&ctx, &mut st, Action::Split, &mut hk));
-        assert_eq!(hk.text(Action::Split), "Ctrl+Shift+B");
+        assert_eq!(hk.chord(Action::Split), "Ctrl+Shift+B");
         assert!(st.rebinding.is_none());
         assert!(ctx.input(|i| i.events.is_empty()));
         let _ = ctx.end_pass();
@@ -321,16 +331,16 @@ mod tests {
         ctx.begin_pass(input);
         st.rebinding = Some(Action::Split);
         assert!(!hotkeys::capture_key(&ctx, &mut st, Action::Split, &mut hk), "a conflict must not apply yet");
-        assert_eq!(hk.text(Action::Split), "Ctrl+Shift+B", "unchanged pending the Reassign/Keep decision");
-        assert_eq!(hk.text(Action::Undo), "Ctrl+Z", "unchanged pending the Reassign/Keep decision");
+        assert_eq!(hk.chord(Action::Split), "Ctrl+Shift+B", "unchanged pending the Reassign/Keep decision");
+        assert_eq!(hk.chord(Action::Undo), "Ctrl+Z", "unchanged pending the Reassign/Keep decision");
         let (a, ks, other) = st.pending_conflict.clone().expect("a conflict must open the Reassign/Keep row");
         assert_eq!((a, other), (Action::Split, Action::Undo));
         let _ = ctx.end_pass();
         // "Reassign" (hotkeys_tab's button does exactly this): apply it, clearing the prompt
         hk.set(a, Some(ks));
         st.pending_conflict = None;
-        assert_eq!(hk.text(Action::Split), "Ctrl+Z");
-        assert_eq!(hk.text(Action::Undo), "");
+        assert_eq!(hk.chord(Action::Split), "Ctrl+Z");
+        assert_eq!(hk.chord(Action::Undo), "");
 
         // a chord RESERVED hard-codes ahead of the Action table (Shift+S) is rejected outright, with a
         // note, not silently accepted
@@ -346,7 +356,7 @@ mod tests {
         st.rebinding = Some(Action::Split);
         st.note.clear();
         assert!(!hotkeys::capture_key(&ctx, &mut st, Action::Split, &mut hk));
-        assert_eq!(hk.text(Action::Split), "Ctrl+Z", "a reserved chord must not be bound");
+        assert_eq!(hk.chord(Action::Split), "Ctrl+Z", "a reserved chord must not be bound");
         assert!(st.note.contains("reserved"), "{}", st.note);
         let _ = ctx.end_pass();
 
@@ -363,9 +373,37 @@ mod tests {
             ctx.begin_pass(input);
             st.rebinding = Some(Action::Split);
             assert_eq!(hotkeys::capture_key(&ctx, &mut st, Action::Split, &mut hk), expect_changed);
-            assert_eq!(hk.text(Action::Split), expect_text);
+            assert_eq!(hk.chord(Action::Split), expect_text);
             assert!(st.rebinding.is_none());
             let _ = ctx.end_pass();
+        }
+    }
+
+    /// While the tab waits for keys every chord is the capture's: Ctrl+S must not save, Ctrl+Z not undo.
+    #[test]
+    fn a_shortcut_pressed_to_rebind_does_not_run() {
+        const CTRL: Modifiers = Modifiers { ctrl: true, command: true, ..Modifiers::NONE }; // as both systems hand it over
+        for key in [Key::S, Key::N, Key::Z, Key::D] {
+            let ctx = egui::Context::default();
+            let (mut hk, mut settings) = (Hotkeys::defaults(), Settings::default());
+            let mut st = SettingsUi { rebinding: Some(Action::Split), ..Default::default() };
+            let mut frame = |st: &mut SettingsUi, events: Vec<Event>| {
+                let mut ran = Vec::new();
+                let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(900.0, 900.0));
+                let modifiers = if events.is_empty() { Modifiers::NONE } else { CTRL };
+                let _ = ctx.run(egui::RawInput { events, modifiers, screen_rect: Some(screen), ..Default::default() }, |ctx| {
+                    ran.extend(hk.poll(ctx)); // the shortcuts are asked before anything draws
+                    egui::CentralPanel::default().show(ctx, |ui| hotkeys::hotkeys_tab(ui, st, &mut hk, &mut settings));
+                });
+                ran
+            };
+            for _ in 0..3 {
+                frame(&mut st, vec![]);
+            }
+            let press = Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers: CTRL };
+            let ran = frame(&mut st, vec![press]);
+            assert!(ran.is_empty(), "{key:?} ran {ran:?}");
+            assert!(st.rebinding.is_none() && st.pending_conflict.is_some(), "{key:?}: the capture asks about it");
         }
     }
 

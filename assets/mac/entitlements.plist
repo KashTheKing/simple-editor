@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- What the app may do under the hardened runtime (a build signed with SIGN_ID). Kept to what is used:
+     - camera and audio-input: without them macOS refuses the camera bubble, voiceover and recordings with no
+       question asked, whatever Info.plist says.
+     - no JIT or unsigned memory: scripts run in Luau's interpreter (mlua "luau", not "luau-jit").
+     - no disable-library-validation: the app loads Apple's libraries only. The add-ons that load ONNX Runtime are
+       programs of their own, signed on their own (assets/mac/helper-entitlements.plist).
+     - child processes (ffmpeg, Python, the add-ons) run under their own signatures and need nothing here.
+     - no sandbox: projects refer to media anywhere on the disk. Screen recording has no entitlement. -->
+<plist version="1.0">
+<dict>
+	<key>com.apple.security.device.camera</key><true/>
+	<key>com.apple.security.device.audio-input</key><true/>
+</dict>
+</plist>

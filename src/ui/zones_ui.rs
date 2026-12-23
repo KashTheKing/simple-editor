@@ -5,8 +5,8 @@
 
 use crate::model::{Clip, ClipKind, Effect, EffectKind, Id, Project, TrackKind};
 use crate::theme::Palette;
-use crate::ui::{menu, timecode};
-use eframe::egui::{self, DragValue, RichText};
+use crate::ui::{menu, time_field};
+use eframe::egui::{self, RichText};
 use std::cell::Cell;
 
 thread_local! {
@@ -77,19 +77,11 @@ pub fn card(ui: &mut egui::Ui, project: &mut Project, playhead: f64, palette: &P
         ui.end_row();
 
         ui.label("From");
-        let r = ui.add(DragValue::new(&mut e.t).range(0.0..=1e6).speed(0.05).custom_formatter(|v, _| timecode(v, fps)).custom_parser(move |s| crate::ui::parse_timecode(s, fps, 0.0)));
-        g.note(&r);
+        g.note(&time_field(ui, &mut e.t, fps, 0.0..=1e6));
         ui.end_row();
 
         ui.label("Length");
-        let r = ui.add(
-            DragValue::new(&mut e.dur)
-                .range(crate::model::ops::zones::MIN_ZONE..=1e6)
-                .speed(0.05)
-                .custom_formatter(|v, _| timecode(v, fps))
-                .custom_parser(move |s| crate::ui::parse_timecode(s, fps, 0.0)),
-        );
-        g.note(&r);
+        g.note(&time_field(ui, &mut e.dur, fps, crate::model::ops::zones::MIN_ZONE..=1e6));
         ui.end_row();
 
         ui.label("On");
@@ -157,4 +149,29 @@ pub fn card(ui: &mut egui::Ui, project: &mut Project, playhead: f64, palette: &P
         return true;
     }
     false
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// From and Length take a timecode, relative forms from what they hold; one undo step each.
+    #[test]
+    fn zone_times_are_typed_timecodes() {
+        let mut p = Project::new();
+        p.fps = 30.0;
+        let id = p.add_zone(1.0, 2.0, None, Vec::new());
+        select(Some(id));
+        let mut b = crate::ui::tests::Bench::new((p, 0), |s, ui| {
+            let pal = Palette::new(true, egui::Color32::WHITE);
+            card(ui, &mut s.0, 0.0, &pal, &mut |_| s.1 += 1);
+        });
+        for (shown, typed) in [("00:00:01:00", "+15"), ("00:00:02:00", "00:00:03:15")] {
+            let at = b.text_at(shown);
+            b.type_into(at, typed);
+        }
+        let z = b.st.0.zone(id).unwrap();
+        assert_eq!((z.t, z.dur, b.st.1), (1.5, 3.5, 2));
+        select(None);
+    }
 }

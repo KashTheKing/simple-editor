@@ -297,6 +297,7 @@ mod tests {
 
 /// Time since this process was created (the OS's own creation time, so it includes loading the exe
 /// and everything before `main`) - the player's and the editor's launch-to-first-frame figure.
+#[cfg(windows)]
 pub fn since_process_start() -> std::time::Duration {
     use windows::Win32::Foundation::FILETIME;
     use windows::Win32::System::SystemInformation::GetSystemTimePreciseAsFileTime;
@@ -310,6 +311,23 @@ pub fn since_process_start() -> std::time::Duration {
         let now = ft(GetSystemTimePreciseAsFileTime());
         std::time::Duration::from_nanos(now.saturating_sub(ft(created)) * 100)
     }
+}
+
+/// Time since the kernel started this process (dyld and everything before `main` included).
+#[cfg(target_os = "macos")]
+pub fn since_process_start() -> std::time::Duration {
+    use std::time::Duration;
+    let size = std::mem::size_of::<libc::proc_bsdinfo>() as i32;
+    // SAFETY: a plain-data struct the call fills; `size` is its true size, checked against what was written.
+    let started = unsafe {
+        let mut i: libc::proc_bsdinfo = std::mem::zeroed();
+        let me = std::process::id() as i32;
+        if libc::proc_pidinfo(me, libc::PROC_PIDTBSDINFO, 0, (&mut i as *mut libc::proc_bsdinfo).cast(), size) != size {
+            return Duration::ZERO;
+        }
+        std::time::UNIX_EPOCH + Duration::from_secs(i.pbi_start_tvsec) + Duration::from_micros(i.pbi_start_tvusec)
+    };
+    started.elapsed().unwrap_or_default()
 }
 
 /// `SE_STARTUP_TRACE=1`: print `<label> <ms since process start>` at each startup milestone (stderr).

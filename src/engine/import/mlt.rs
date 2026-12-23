@@ -89,7 +89,7 @@ fn asset_for(
         return None;
     }
     // Shotcut writes paths relative to `<mlt root="...">` when the media sits under the project folder
-    let raw = if Path::new(&src.resource).is_relative() && !root.is_empty() {
+    let raw = if Path::new(&src.resource).is_relative() && (cfg!(windows) || !crate::paths::is_windows(&src.resource)) && !root.is_empty() {
         Path::new(root).join(&src.resource).to_string_lossy().into_owned()
     } else {
         src.resource.clone()
@@ -234,7 +234,7 @@ pub(super) fn read_mlt(text: &str, b: &mut Build) -> Result<(), String> {
                     let src = source_of(pel);
                     let cap = prop(pel, "shotcut:caption");
                     let name = if cap.is_empty() {
-                        Path::new(&src.resource).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()
+                        crate::paths::of(&src.resource).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()
                     } else {
                         cap.to_string()
                     };

@@ -23,6 +23,7 @@
 //! the record start time (plus `Capture::lead_in` when playback rolled under it).
 
 use crate::engine::audio_tap::{AudioTap, TapSource, TapState};
+#[cfg_attr(target_os = "macos", allow(unused_imports))]
 use crate::engine::export::{self, Progress};
 use crate::engine::screen_grab::FrameSlot;
 use crate::media::ffpipe;
@@ -219,6 +220,7 @@ impl ScreenCaptureOptions {
 pub struct VoiceoverOptions {
     pub out: PathBuf,
     pub device: String,
+    #[cfg_attr(target_os = "macos", allow(dead_code))] // a Mac take keeps the microphone's own rate
     pub sample_rate: u32,
     pub channels: u32,
 }
@@ -255,6 +257,22 @@ pub struct RecParts {
     /// The audio streams to write, in order (empty: one "All audio" stream, as before tracks existed).
     #[serde(default)]
     pub tracks: Vec<TrackSpec>,
+    /// Stretches it was paused, µs since the Unix epoch (`rec_pause`).
+    #[cfg(target_os = "macos")]
+    #[serde(default)]
+    pub pauses: Vec<(u64, u64)>,
+    /// The video is HEVC: the mp4 says so in the way Apple's players accept.
+    #[cfg(target_os = "macos")]
+    #[serde(default)]
+    pub hevc: bool,
+}
+
+#[cfg(target_os = "macos")]
+impl RecParts {
+    /// The pauses as holes in the recorded video, in seconds (`rec_pause::holes`).
+    fn holes(&self, length: f64) -> Vec<(f64, f64)> {
+        crate::engine::rec_pause::holes(&self.pauses, self.video_t0_us, length)
+    }
 }
 
 /// The pieces' paths for an output `dir/name.mp4`.
@@ -287,9 +305,30 @@ pub struct Capture {
     app: Option<crate::engine::wgc::AppCapture>,
     /// The live preview frames of a screen recording.
     preview: Option<Arc<FrameSlot>>,
+    /// A voiceover take (`mac::voiceover`) runs until this hangs up.
+    #[cfg(target_os = "macos")]
+    #[allow(dead_code)] // held, never read
+    take: Option<std::sync::mpsc::Sender<()>>,
 }
 
 impl Capture {
+    /// A running capture of nothing.
+    #[cfg(test)]
+    pub fn for_test(progress: Arc<Progress>) -> Capture {
+        Capture {
+            progress,
+            child: Arc::default(),
+            stdin: None,
+            start: Instant::now(),
+            lead_us: Arc::new(AtomicU64::new(u64::MAX)),
+            graceful: Arc::default(),
+            taps: Vec::new(),
+            app: None,
+            preview: None,
+            #[cfg(target_os = "macos")]
+            take: None,
+        }
+    }
     pub fn progress(&self) -> Arc<Progress> {
         self.progress.clone()
     }
@@ -327,8 +366,19 @@ impl Capture {
         });
     }
     /// Seconds recorded so far.
+    #[cfg(windows)]
     pub fn elapsed(&self) -> f64 {
         self.start.elapsed().as_secs_f64()
+    }
+    /// Seconds recorded so far, without its pauses.
+    #[cfg(target_os = "macos")]
+    pub fn elapsed(&self) -> f64 {
+        self.start.elapsed().saturating_sub(self.pauses().map(|p| p.total()).unwrap_or_default()).as_secs_f64()
+    }
+    /// Pause and resume a screen recording with this (None: a voiceover take).
+    #[cfg(target_os = "macos")]
+    pub fn pauses(&self) -> Option<Arc<crate::engine::rec_pause::Pauses>> {
+        self.app.as_ref().map(|a| a.pauses.clone())
     }
     /// Seconds from the process start to the first captured sample: opening a dshow device takes a
     /// while (~0.8 s measured for a USB mic), so a take recorded under rolling playback lands this
@@ -369,6 +419,7 @@ impl Drop for Capture {
     }
 }
 
+#[cfg(windows)]
 pub fn start_voiceover(opts: VoiceoverOptions) -> Result<Capture, String> {
     if opts.device.trim().is_empty() {
         return Err("No input device selected.".into());
@@ -376,7 +427,41 @@ pub fn start_voiceover(opts: VoiceoverOptions) -> Result<Capture, String> {
     spawn(&opts.out, voice_args(&opts), "Recording")
 }
 
+/// Record a voiceover take on its own thread (`mac::voiceover`).
+#[cfg(target_os = "macos")]
+pub fn start_voiceover(opts: VoiceoverOptions) -> Result<Capture, String> {
+    if opts.device.trim().is_empty() {
+        return Err("No input device selected.".into());
+    }
+    if opts.out.as_os_str().is_empty() {
+        return Err("No output file.".into());
+    }
+    if let Some(dir) = opts.out.parent().filter(|d| !d.as_os_str().is_empty()) {
+        std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    }
+    let (take, stop) = std::sync::mpsc::channel();
+    let (progress, start, lead_us) = (Progress::new(), Instant::now(), Arc::new(AtomicU64::new(u64::MAX)));
+    let (p, l) = (progress.clone(), lead_us.clone());
+    std::thread::Builder::new()
+        .name("voiceover".into())
+        .spawn(move || p.finish(crate::mac::voiceover::run(&opts, start, &l, &stop, &p).err()))
+        .map_err(|e| format!("could not start the capture thread: {e}"))?;
+    Ok(Capture {
+        progress,
+        child: Arc::default(),
+        stdin: None,
+        start,
+        lead_us,
+        graceful: Arc::default(),
+        taps: Vec::new(),
+        app: None,
+        preview: None,
+        take: Some(take),
+    })
+}
+
 /// Launch ffmpeg with `args` and watch it on a background thread.
+#[cfg(windows)]
 fn spawn(out: &std::path::Path, args: Vec<String>, label: &'static str) -> Result<Capture, String> {
     if out.as_os_str().is_empty() {
         return Err("No output file.".into());
@@ -384,7 +469,7 @@ fn spawn(out: &std::path::Path, args: Vec<String>, label: &'static str) -> Resul
     if let Some(dir) = out.parent().filter(|d| !d.as_os_str().is_empty()) {
         std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     }
-    let exe = ffpipe::ffmpeg_exe().ok_or("ffmpeg.exe not found")?;
+    let exe = ffpipe::ffmpeg_exe().ok_or(ffpipe::missing("ffmpeg.exe not found"))?;
     let mut cmd = ffpipe::command(&exe);
     cmd.args(&args);
     cmd.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
@@ -449,7 +534,7 @@ pub fn start_screen(opts: ScreenCaptureOptions) -> Result<Capture, String> {
     if let Some(dir) = opts.out.parent().filter(|d| !d.as_os_str().is_empty()) {
         std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     }
-    let exe = ffpipe::ffmpeg_exe().ok_or("ffmpeg.exe not found")?;
+    let exe = ffpipe::ffmpeg_exe().ok_or(ffpipe::missing("ffmpeg.exe not found"))?;
     let (json, video, sys_path, mic_path) = part_paths(&opts.out);
     let mut parts = RecParts {
         out: opts.out.clone(),
@@ -463,7 +548,12 @@ pub fn start_screen(opts: ScreenCaptureOptions) -> Result<Capture, String> {
     // on the GPU and fed to ffmpeg's stdin (its size decides ffmpeg's input); the preview rides on the
     // same capture. gdigrab stays for the whole desktop, a window by title, a region across screens,
     // and whenever WGC or the GPU conversion fails on this machine.
-    use crate::engine::wgc::{AppCapture, Target};
+    use crate::engine::wgc::AppCapture;
+    #[cfg(windows)]
+    use crate::engine::wgc::Target;
+    #[cfg(target_os = "macos")]
+    let target = capture_target(&opts.source);
+    #[cfg(windows)]
     let target = match &opts.source {
         CaptureSource::App { hwnd, .. } => Some((Target::Window(*hwnd), None)),
         CaptureSource::Region(x, y, w, h) => {
@@ -471,6 +561,14 @@ pub fn start_screen(opts: ScreenCaptureOptions) -> Result<Capture, String> {
         }
         _ => None,
     };
+    #[cfg(target_os = "macos")]
+    let app = {
+        let (t, crop) = target.ok_or("Nothing to record.")?;
+        let slot = preview.clone().unwrap_or_else(|| FrameSlot::new(false));
+        let bubble = opts.bubble.clone().filter(|b| !matches!(opts.source, CaptureSource::Webcam(_)) && !b.cam.device.trim().is_empty());
+        Some(AppCapture::record(t, crop, Some(opts.scale), bubble, opts.cursor, opts.fps, slot)?)
+    };
+    #[cfg(windows)]
     let app = match target {
         Some((t, crop)) => {
             let slot = preview.clone().unwrap_or_else(|| FrameSlot::new(false));
@@ -516,7 +614,15 @@ pub fn start_screen(opts: ScreenCaptureOptions) -> Result<Capture, String> {
 
     let mut cmd = ffpipe::command(&exe);
     let tap = ScreenCaptureOptions { preview: opts.preview && app.is_none(), ..opts.clone() };
-    cmd.args(video_args(&tap, &video, app.as_ref().map(|a| a.size)));
+    #[cfg(target_os = "macos")]
+    let tap = ScreenCaptureOptions { bubble: None, ..tap }; // it is in the frames already
+    let args = video_args(&tap, &video, app.as_ref().map(|a| a.size));
+    #[cfg(target_os = "macos")]
+    if args.iter().any(|a| a == "hevc_videotoolbox") {
+        parts.hevc = true;
+        write_parts(&json, &parts)?;
+    }
+    cmd.args(args);
     // gdigrab: stdin carries `q`; the GPU path: stdin carries the frames (EOF stops it)
     let mut frames_in = None;
     match &app {
@@ -561,12 +667,18 @@ pub fn start_screen(opts: ScreenCaptureOptions) -> Result<Capture, String> {
     let start = Instant::now();
     let video_t0 = Arc::new(AtomicU64::new(0));
     // stderr carries ffmpeg's log (the `start:` line) and its progress (`-progress pipe:2`)
+    #[cfg(target_os = "macos")]
+    let pauses = app.as_ref().map(|a| a.pauses.clone()).unwrap_or_default();
+    #[cfg(target_os = "macos")]
+    let paused = pauses.clone();
     let stderr = child.stderr.take().map(|e| {
         let (t0, p, l) = (video_t0.clone(), progress.clone(), lead_us.clone());
         std::thread::spawn(move || {
             let mut tail: Vec<String> = Vec::new();
             for line in std::io::BufReader::new(e).lines().map_while(Result::ok) {
                 if let Some(us) = line.strip_prefix("out_time_us=").and_then(|v| v.trim().parse::<f64>().ok()) {
+                    #[cfg(target_os = "macos")]
+                    let us = if us > 0.0 { (us - paused.total().as_micros() as f64).max(1.0) } else { us };
                     p.set(0.0, format!("Recording {:.1} s", (us / 1e6).max(0.0)));
                     if let Some(lead) = lead_estimate(start.elapsed(), us) {
                         l.fetch_min(lead, Ordering::Relaxed);
@@ -597,6 +709,8 @@ pub fn start_screen(opts: ScreenCaptureOptions) -> Result<Capture, String> {
     let watcher = std::thread::Builder::new().name("screen-capture".into()).spawn(move || {
         p.set(0.0, "Recording…");
         let mut noted = false;
+        #[cfg(target_os = "macos")]
+        let mut pauses_seen = 0;
         let status = loop {
             let st = c.lock().ok().and_then(|mut g| g.as_mut().map(|ch| ch.try_wait()));
             match st {
@@ -604,6 +718,12 @@ pub fn start_screen(opts: ScreenCaptureOptions) -> Result<Capture, String> {
                 Some(Ok(Some(s))) => break Some(Ok(s)),
                 Some(Err(e)) => break Some(Err(e)),
                 None => break None,
+            }
+            #[cfg(target_os = "macos")]
+            if pauses_seen != pauses.changes() {
+                pauses_seen = pauses.changes();
+                parts.pauses = pauses.spans();
+                noted = false;
             }
             // once every start time is known, the sidecar is complete for crash recovery
             if !noted && fill_times(&mut parts, video_t0.load(Ordering::SeqCst), &states) {
@@ -617,6 +737,10 @@ pub fn start_screen(opts: ScreenCaptureOptions) -> Result<Capture, String> {
             t.stop();
         }
         fill_times(&mut parts, video_t0.load(Ordering::SeqCst), &states);
+        #[cfg(target_os = "macos")]
+        {
+            parts.pauses = pauses.spans();
+        }
         let _ = write_parts(&json, &parts);
         let stopped = g.load(Ordering::SeqCst) || p.is_cancelled();
         if !stopped {
@@ -640,7 +764,19 @@ pub fn start_screen(opts: ScreenCaptureOptions) -> Result<Capture, String> {
         }
         return Err(format!("could not start the capture thread: {e}"));
     }
-    Ok(Capture { progress, child: shared, stdin, start, lead_us, graceful, taps: tap_states, app, preview })
+    Ok(Capture {
+        progress,
+        child: shared,
+        stdin,
+        start,
+        lead_us,
+        graceful,
+        taps: tap_states,
+        app,
+        preview,
+        #[cfg(target_os = "macos")]
+        take: None,
+    })
 }
 
 /// Copy the taps' formats and start times into `parts`; true once every start time is known.
@@ -713,11 +849,13 @@ pub fn finalize(json: &Path) -> Result<PathBuf, String> {
         .filter_map(|(k, a)| a.map(|a| (k, a)))
         .collect();
     let pieces: Vec<(&str, &AudioPart)> = pieces.iter().map(|(k, a)| (*k, a)).collect();
-    let exe = ffpipe::ffmpeg_exe().ok_or("ffmpeg.exe not found")?;
+    let exe = ffpipe::ffmpeg_exe().ok_or(ffpipe::missing("ffmpeg.exe not found"))?;
     let Some(recorded) = video_length(&parts.video) else {
         return Err(format!("{name}'s video can't be read. Its pieces are kept next to it."));
     };
     let args = mux_args(&parts, &pieces, recorded);
+    #[cfg(target_os = "macos")]
+    let recorded = recorded - parts.holes(recorded).iter().map(|(a, b)| b - a).sum::<f64>();
     let kept = format!(
         "Its pieces are kept next to it ({}); Simple Editor tries again the next time it starts.",
         parts.video.file_name().unwrap_or_default().to_string_lossy()
@@ -808,9 +946,75 @@ fn s(v: impl Into<String>) -> String {
     v.into()
 }
 
+/// What `engine::sck` records for a source. A window that is nowhere becomes id 0, a region on no screen stays what
+/// it is: the capture refuses both with its own message.
+#[cfg(target_os = "macos")]
+pub(crate) fn capture_target(src: &CaptureSource) -> Option<(crate::engine::wgc::Target, Option<[u32; 4]>)> {
+    use crate::engine::wgc::Target;
+    let target = match src {
+        #[cfg(test)]
+        CaptureSource::Window(t) | CaptureSource::App { title: t, .. } if t.starts_with("test pattern ") => {
+            let mut f = t.split(' ').skip(2);
+            let num = |v: Option<&str>| v.and_then(|v| v.parse().ok()).unwrap_or(320);
+            let what = f.next().unwrap_or("moving").to_string();
+            Target::Pattern(what, num(f.next()), num(f.next()))
+        }
+        CaptureSource::App { hwnd, .. } => Target::Window(*hwnd),
+        CaptureSource::Window(title) => Target::Window(window_titled(title)),
+        CaptureSource::Region(x, y, w, h) => Target::Area([*x, *y, *w as i32, *h as i32]),
+        CaptureSource::Desktop => Target::Area(desktop_rect()?),
+        CaptureSource::Webcam(cam) => Target::Camera(cam.clone()),
+    };
+    Some((target, None))
+}
+
+/// The rectangle around every display, in desktop points.
+#[cfg(target_os = "macos")]
+fn desktop_rect() -> Option<[i32; 4]> {
+    crate::mac::screen::displays().into_iter().map(|d| d.rect).reduce(|a, b| {
+        let (l, t) = (a[0].min(b[0]), a[1].min(b[1]));
+        [l, t, (a[0] + a[2]).max(b[0] + b[2]) - l, (a[1] + a[3]).max(b[1] + b[3]) - t]
+    })
+}
+
+/// The frontmost window called `title` (0 = none).
+#[cfg(target_os = "macos")]
+fn window_titled(title: &str) -> isize {
+    let mut id = 0;
+    crate::engine::screen_grab::for_each_window(|h, t| {
+        if t == title {
+            id = h.0;
+        }
+        id != 0
+    });
+    id
+}
+
+/// `screencapture` arguments for a Screen Snapshot of anything but a camera: silent, a PNG in real pixels.
+#[cfg(target_os = "macos")]
+fn screencapture_args(src: &CaptureSource, cursor: bool, out: &Path) -> Vec<String> {
+    let mut a = vec![s("-x"), s("-t"), s("png")];
+    if cursor {
+        a.push(s("-C"));
+    }
+    let rect = |[x, y, w, h]: [i32; 4]| format!("-R{x},{y},{w},{h}");
+    match src {
+        // -o: without the window's shadow
+        CaptureSource::App { hwnd, .. } => a.extend([s("-o"), format!("-l{hwnd}")]),
+        CaptureSource::Window(t) => a.extend([s("-o"), format!("-l{}", window_titled(t))]),
+        CaptureSource::Region(x, y, w, h) => a.push(rect([*x, *y, *w as i32, *h as i32])),
+        CaptureSource::Desktop | CaptureSource::Webcam(_) => {
+            a.extend(desktop_rect().map(rect));
+        }
+    }
+    a.push(out.to_string_lossy().into_owned());
+    a
+}
+
 /// ffmpeg input args for a source: gdigrab for a desktop / region / window, dshow for a webcam (an
 /// application source has none: it comes from `engine::wgc` on stdin).
 pub(crate) fn source_input(src: &CaptureSource, fps: u32, cursor: bool) -> Vec<String> {
+    #[cfg(windows)]
     if let CaptureSource::Webcam(cam) = src {
         return crate::engine::webcam::input_args(cam, fps);
     }
@@ -836,6 +1040,24 @@ fn gpu_encoder(choice: &str) -> Option<String> {
 
 /// ffmpeg arguments for the video half of a screen recording into a crash-safe MKV. `app` is the
 /// GPU path's frame size (raw NV12 on stdin from `engine::wgc`), None for gdigrab.
+#[cfg(target_os = "macos")]
+pub(crate) fn video_args(o: &ScreenCaptureOptions, video: &Path, app: Option<(u32, u32)>) -> Vec<String> {
+    video_args_with(o, video, app, encoder_for(gpu_encoder(&o.encoder), app.unwrap_or_default(), &crate::engine::encoders::working()))
+}
+
+/// VideoToolbox's H.264 ends at 4096 pixels a side: a 5K or 6K screen is recorded as HEVC, which doesn't, and on
+/// the CPU when this Mac can't.
+#[cfg(target_os = "macos")]
+fn encoder_for(hw: Option<String>, (w, h): (u32, u32), working: &[String]) -> Option<String> {
+    if w.max(h) <= 4096 {
+        return hw;
+    }
+    hw.and_then(|_| working.iter().find(|e| *e == "hevc_videotoolbox").cloned())
+}
+
+/// ffmpeg arguments for the video half of a screen recording into a crash-safe MKV. `app` is the
+/// GPU path's frame size (raw NV12 on stdin from `engine::wgc`), None for gdigrab.
+#[cfg(windows)]
 pub(crate) fn video_args(o: &ScreenCaptureOptions, video: &Path, app: Option<(u32, u32)>) -> Vec<String> {
     video_args_with(o, video, app, gpu_encoder(&o.encoder))
 }
@@ -894,6 +1116,7 @@ pub(crate) fn video_args_with(o: &ScreenCaptureOptions, video: &Path, app: Optio
         Some(b) => {
             // the camera is input 1; both inputs keep their wall-clock times so the overlay pairs frames
             // taken at the same moment (see `webcam::bubble_graph`)
+            #[cfg(windows)]
             a.extend(crate::engine::webcam::input_args(&b.cam, o.fps));
             a.insert(0, s("-copyts"));
             let pv = preview.then(crate::engine::screen_grab::preview_filter);
@@ -915,6 +1138,7 @@ pub(crate) fn video_args_with(o: &ScreenCaptureOptions, video: &Path, app: Optio
         // (x264's default delay on a many-core CPU held every frame of a 3.5 s test recording in memory)
         Some(e) if e.ends_with("_nvenc") => a.extend([s("-c:v"), s(e), s("-preset"), s("p4"), s("-tune"), s("ll"), s("-zerolatency"), s("1"), s("-pix_fmt"), s(yuv)]),
         Some(e) if e.ends_with("_qsv") => a.extend([s("-c:v"), s(e), s("-preset"), s("veryfast"), s("-look_ahead"), s("0"), s("-pix_fmt"), s("nv12")]),
+        Some(e) if e.ends_with("_videotoolbox") => a.extend([s("-c:v"), s(e), s("-realtime"), s("1"), s("-pix_fmt"), s(yuv)]),
         Some(e) => a.extend([s("-c:v"), s(e), s("-usage"), s("lowlatency"), s("-pix_fmt"), s(yuv)]),
         None => a.extend([s("-c:v"), s("libx264"), s("-preset"), s("veryfast"), s("-tune"), s("zerolatency"), s("-pix_fmt"), s(yuv)]),
     }
@@ -922,6 +1146,14 @@ pub(crate) fn video_args_with(o: &ScreenCaptureOptions, video: &Path, app: Optio
         a.extend([s("-b:v"), format!("{}k", o.bitrate_kbps)]);
     } else if hw.as_deref().is_some_and(|e| e.ends_with("_nvenc")) {
         a.extend([s("-cq"), o.crf.clamp(0, 51).to_string()]);
+    } else if hw.as_deref().is_some_and(|e| e.ends_with("_videotoolbox")) {
+        #[cfg(target_os = "macos")]
+        {
+            let (w, h) = app.unwrap_or((1920, 1080));
+            let px = w as f64 * h as f64 * o.fps.max(1) as f64;
+            let constant = crate::engine::encoders::constant_quality();
+            a.extend(export::videotoolbox_capture(hw.as_deref().unwrap_or_default(), o.crf.clamp(0, 51) as u32, px, constant));
+        }
     } else {
         a.extend([s("-crf"), o.crf.clamp(0, 51).to_string()]);
     }
@@ -983,7 +1215,28 @@ pub fn snapshot(src: CaptureSource, cursor: bool, out: PathBuf, delay: f64, hide
         let wait = if hide.is_empty() { delay } else { delay.max(0.4) };
         std::thread::sleep(Duration::from_secs_f64(wait.clamp(0.0, 60.0)));
         let res = (|| {
-            let exe = ffpipe::ffmpeg_exe().ok_or("ffmpeg.exe not found")?;
+            #[cfg(target_os = "macos")]
+            if let CaptureSource::Webcam(cam) = &src {
+                return crate::mac::camera::photo(cam, &out);
+            }
+            #[cfg(target_os = "macos")]
+            if crate::mac::access::of(crate::mac::access::Kind::Screen) != crate::mac::access::Access::Allowed {
+                return Err(crate::mac::access::SCREEN_OFF.into());
+            }
+            #[cfg(target_os = "macos")]
+            if !matches!(src, CaptureSource::Webcam(_)) {
+                let o = std::process::Command::new("/usr/sbin/screencapture")
+                    .args(screencapture_args(&src, cursor, &out))
+                    .stdin(Stdio::null())
+                    .output()
+                    .map_err(|e| format!("screencapture: {e}"))?;
+                if !o.status.success() || !std::fs::metadata(&out).is_ok_and(|m| m.len() > 0) {
+                    let why = String::from_utf8_lossy(&o.stderr);
+                    return Err(format!("Snapshot failed ({}).", why.trim()));
+                }
+                return Ok(());
+            }
+            let exe = ffpipe::ffmpeg_exe().ok_or(ffpipe::missing("ffmpeg.exe not found"))?;
             let o = ffpipe::command(&exe)
                 .args(snapshot_args(&src, cursor, &out))
                 .stdin(Stdio::null())
@@ -1039,6 +1292,14 @@ pub(crate) fn mux_args(p: &RecParts, have: &[(&str, &AudioPart)], length: f64) -
     };
     // each piece is one input, split for as many tracks as use it
     let mut inputs: Vec<(&str, usize)> = Vec::new(); // (key, users)
+    #[cfg(target_os = "macos")]
+    let (holes, cut, length) = {
+        use crate::engine::rec_pause::close_audio;
+        let h = p.holes(length);
+        let cut = if h.is_empty() { String::new() } else { format!(",{}", close_audio(&h)) };
+        let left = length - h.iter().map(|(a, b)| b - a).sum::<f64>();
+        (h, cut, left)
+    };
     for t in &tracks {
         for k in uses(t) {
             match inputs.iter_mut().find(|(x, _)| *x == k) {
@@ -1061,6 +1322,8 @@ pub(crate) fn mux_args(p: &RecParts, have: &[(&str, &AudioPart)], length: f64) -
         };
         let outs: String = (0..*users).map(|u| format!("[{key}{u}]")).collect();
         let split = if *users > 1 { format!(",asplit={users}") } else { String::new() };
+        #[cfg(target_os = "macos")]
+        let split = format!("{cut}{split}");
         graph.push(format!("[{}:a]{shift}aresample=48000,aformat=channel_layouts=stereo{split}{outs}", i + 1));
     }
     let mut next = vec![0usize; inputs.len()];
@@ -1085,6 +1348,11 @@ pub(crate) fn mux_args(p: &RecParts, have: &[(&str, &AudioPart)], length: f64) -
     let _ = silent;
     a.extend([s("-map"), s("0:v")]);
     if !tracks.is_empty() {
+        // `-t` counts the video's own times, from before its holes are closed: the sound ends itself then
+        #[cfg(target_os = "macos")]
+        if !holes.is_empty() {
+            graph.iter_mut().for_each(|g| *g = g.replace("apad[t", &format!("apad,atrim=end={length:.3}[t")));
+        }
         a.extend([s("-filter_complex"), graph.join(";")]);
         for ti in 0..tracks.len() {
             a.extend([s("-map"), format!("[t{ti}]")]);
@@ -1094,13 +1362,27 @@ pub(crate) fn mux_args(p: &RecParts, have: &[(&str, &AudioPart)], length: f64) -
             a.extend([format!("-metadata:s:a:{ti}"), format!("title={}", t.name)]);
         }
         // apad makes the audio endless; the video's end is the recording's end
+        #[cfg(target_os = "macos")]
+        if holes.is_empty() {
+            a.extend([s("-t"), format!("{length:.3}")]);
+        }
+        #[cfg(windows)]
         a.extend([s("-t"), format!("{length:.3}")]);
+    }
+    #[cfg(target_os = "macos")]
+    if p.hevc {
+        a.extend([s("-tag:v"), s("hvc1")]);
+    }
+    #[cfg(target_os = "macos")]
+    if !holes.is_empty() {
+        a.extend([s("-bsf:v"), crate::engine::rec_pause::close_video(&holes)]);
     }
     a.extend([s("-c:v"), s("copy"), s("-movflags"), s("+faststart"), p.out.to_string_lossy().into_owned()]);
     a
 }
 
 /// ffmpeg arguments for a voiceover take (WAV, so a cut-off take is still readable).
+#[cfg(windows)]
 pub(crate) fn voice_args(o: &VoiceoverOptions) -> Vec<String> {
     let mut a: Vec<String> =
         ["-y", "-hide_banner", "-loglevel", "error", "-progress", "pipe:1"].iter().map(|x| s(*x)).collect();
@@ -1127,11 +1409,27 @@ const LOOPBACK_HINTS: [&str; 10] = [
     "speakers",
 ];
 
+/// Audio inputs from CoreAudio (the names avfoundation takes), like the dshow list below.
+#[cfg(target_os = "macos")]
+pub fn audio_devices() -> Vec<(String, bool)> {
+    // the usual virtual devices people route system sound through on a Mac
+    let virt = |n: &str| ["blackhole", "soundflower", "aggregate"].iter().any(|h| n.contains(h));
+    crate::engine::audio_tap::input_names()
+        .into_iter()
+        .map(|n| {
+            let l = n.to_ascii_lowercase();
+            let loopback = virt(&l) || LOOPBACK_HINTS.iter().any(|h| l.contains(h));
+            (n, loopback)
+        })
+        .collect()
+}
+
 /// dshow audio input devices (`ffmpeg -list_devices true -f dshow -i dummy`), cached.
 /// The bool marks devices that look like desktop/loopback capture.
 ///
 /// Blocking (it spawns ffmpeg: 0.3-16 s): the UI reads it through `audio_devices_nonblocking`, probed once
 /// per process, so a device plugged in mid-session needs a restart.
+#[cfg(windows)]
 pub fn audio_devices() -> Vec<(String, bool)> {
     let Some(exe) = ffpipe::ffmpeg_exe() else { return Vec::new() };
     // listing devices always "fails" (dummy is not a real device); the list is on stderr
@@ -1154,12 +1452,14 @@ pub fn audio_devices_nonblocking(wake: fn()) -> Option<Vec<(String, bool)>> {
 
 /// Audio device names out of ffmpeg's `-list_devices` output (both the modern `"name" (audio)` layout
 /// and the older `DirectShow audio devices` section headers).
+#[cfg(any(windows, test))]
 pub(crate) fn parse_devices(stderr: &str) -> Vec<(String, bool)> {
     parse_dshow(stderr, false)
 }
 
 /// parity-webcam: dshow device names of one kind (audio, or `video` cameras) out of `-list_devices`,
 /// each with whether its name looks like a loopback input (meaningful for audio only).
+#[cfg(any(windows, test))]
 pub(crate) fn parse_dshow(stderr: &str, video: bool) -> Vec<(String, bool)> {
     let mut out: Vec<(String, bool)> = Vec::new();
     // the older layout's section: Some(true) video, Some(false) audio
@@ -1266,6 +1566,7 @@ Error opening input file dummy.
     }
 
     #[test]
+    #[cfg(windows)]
     fn voice_args_wav() {
         let o = VoiceoverOptions { out: PathBuf::from(r"C:\rec\vo.wav"), device: " Mic ".into(), ..Default::default() };
         let j = joined(&voice_args(&o));
@@ -1273,6 +1574,26 @@ Error opening input file dummy.
         assert!(j.contains("-ac 1 -ar 48000") && j.ends_with(r"C:\rec\vo.wav"), "{j}");
         let clamped = voice_args(&VoiceoverOptions { channels: 7, sample_rate: 0, ..o });
         assert!(joined(&clamped).contains("-ac 2 -ar 48000"), "channels are clamped to stereo");
+    }
+
+    #[test]
+    #[cfg(target_os = "macos")]
+    fn macos_input_args() {
+        // a camera comes through the same pipe as a screen, already flipped
+        let o = ScreenCaptureOptions { source: CaptureSource::Webcam(cam(true)), ..opts() };
+        let j = joined(&video_args_with(&o, Path::new("v.mkv"), Some((1280, 720)), Some("h264_videotoolbox".into())));
+        assert!(j.contains("-pix_fmt nv12 -video_size 1280x720") && j.contains("-i pipe:0 -map 0:v -c:v") && !j.contains("hflip"), "{j}");
+        assert!(j.contains("-c:v h264_videotoolbox -realtime 1 -pix_fmt nv12 -b:v 8000k"), "{j}");
+        // snapshots are screencapture's
+        let j = joined(&screencapture_args(&CaptureSource::Region(-10, 20, 641, 480), true, Path::new("s.png")));
+        assert_eq!(j, "-x -t png -C -R-10,20,641,480 s.png");
+        let app = CaptureSource::App { hwnd: 42, title: "Notes".into(), pid: 2 };
+        assert_eq!(joined(&screencapture_args(&app, false, Path::new("s.png"))), "-x -t png -o -l42 s.png");
+        // a source that is nowhere is refused by the capture, never swapped for the whole screen
+        use crate::engine::wgc::Target;
+        assert_eq!(capture_target(&CaptureSource::Region(-90_000, 0, 10, 10)), Some((Target::Area([-90_000, 0, 10, 10]), None)));
+        assert_eq!(capture_target(&CaptureSource::Window("no window is called this".into())), Some((Target::Window(0), None)));
+        assert_eq!(capture_target(&o.source), Some((Target::Camera(cam(true)), None)));
     }
 
     #[test]
@@ -1378,6 +1699,7 @@ Error opening input file dummy.
     /// A webcam records through dshow into the same crash-safe MKV, with the wall clock on its frames
     /// (the mux lines the microphone up with the `start:` line) and no gdigrab options.
     #[test]
+    #[cfg(windows)]
     fn webcam_source_args() {
         let o = ScreenCaptureOptions { source: CaptureSource::Webcam(cam(true)), preview: true, ..opts() };
         let j = joined(&video_args_with(&o, Path::new("v.mkv"), None, None));
@@ -1400,6 +1722,7 @@ Error opening input file dummy.
     /// The bubble: the camera is input 1 of the screen recording, composited by one filter graph;
     /// -copyts keeps both on the wall clock; the preview taps the composite.
     #[test]
+    #[cfg(windows)]
     fn bubble_args_composite_the_camera() {
         let b = crate::engine::webcam::Bubble { cam: cam(false), size: 300, corner: Default::default() };
         let o = ScreenCaptureOptions { source: CaptureSource::Desktop, preview: true, scale: 50, bubble: Some(b.clone()), ..opts() };
@@ -1424,6 +1747,7 @@ Error opening input file dummy.
     }
 
     #[test]
+    #[cfg(windows)]
     fn snapshot_args_take_one_frame() {
         let j = joined(&snapshot_args(&CaptureSource::Region(10, 20, 641, 480), true, Path::new("s.png")));
         assert!(j.contains("-f gdigrab") && j.contains("-offset_x 10 -offset_y 20 -video_size 640x480 -i desktop"), "{j}");
@@ -1544,12 +1868,24 @@ Error opening input file dummy.
         }
     }
 
+    /// The corner of the screen; on a Mac that doesn't let us record it, synthetic frames through the same code.
+    #[cfg(target_os = "macos")]
+    fn corner(w: u32, h: u32) -> CaptureSource {
+        match crate::engine::wgc::tests::allowed() {
+            true => CaptureSource::Region(0, 0, w, h),
+            false => CaptureSource::Window(format!("test pattern moving {} {}", w * 2, h * 2)),
+        }
+    }
+
     fn record(dir: &Path, audio: AudioMode) -> (Capture, PathBuf) {
         let out = dir.join("rec.mp4");
         let cap = start_screen(ScreenCaptureOptions {
             out: out.clone(),
             fps: 15,
+            #[cfg(windows)]
             source: CaptureSource::Region(0, 0, 320, 240),
+            #[cfg(target_os = "macos")]
+            source: corner(320, 240),
             audio,
             ..Default::default()
         })
@@ -1579,7 +1915,10 @@ Error opening input file dummy.
         let cap = start_screen(ScreenCaptureOptions {
             out: out.clone(),
             fps: 30,
+            #[cfg(windows)]
             source: CaptureSource::Region(0, 0, 640, 360),
+            #[cfg(target_os = "macos")]
+            source: corner(640, 360),
             audio: AudioMode::None,
             preview: true,
             ..Default::default()
@@ -1616,6 +1955,10 @@ Error opening input file dummy.
     #[test]
     fn multi_track_recording_has_the_streams() {
         let Some(dir) = test_dir("tracks") else { return };
+        #[cfg(target_os = "macos")]
+        if crate::mac::access::of(crate::mac::access::Kind::Mic) == crate::mac::access::Access::NotAsked {
+            return; // it would ask
+        }
         let out = dir.join("rec.mp4");
         let tracks = vec![
             TrackSpec { name: "Game".into(), kind: TrackKind::System, on: true },
@@ -1625,7 +1968,10 @@ Error opening input file dummy.
         let cap = start_screen(ScreenCaptureOptions {
             out: out.clone(),
             fps: 15,
+            #[cfg(windows)]
             source: CaptureSource::Region(0, 0, 320, 240),
+            #[cfg(target_os = "macos")]
+            source: corner(320, 240),
             audio: AudioMode::Both,
             tracks,
             ..Default::default()
@@ -1727,6 +2073,7 @@ Error opening input file dummy.
     /// through WGC, with All audio + App audio (this process) tracks; the mp4 has the picture and two
     /// named streams (the App audio stream once corrupted the heap: `app_audio`'s PROPVARIANT).
     #[test]
+    #[cfg(windows)]
     fn app_recording_end_to_end() {
         let Some(dir) = test_dir("app") else { return };
         use windows::Win32::UI::WindowsAndMessaging::*;
@@ -1812,6 +2159,7 @@ Error opening input file dummy.
     /// `cargo test --lib record_bench -- --ignored --nocapture`
     #[test]
     #[ignore]
+    #[cfg(windows)]
     fn record_bench() {
         use windows::Win32::UI::WindowsAndMessaging::{GetSystemMetrics, SM_CXSCREEN, SM_CYSCREEN};
         let Some(dir) = test_dir("bench") else { return };
@@ -1868,3 +2216,7 @@ Error opening input file dummy.
         }
     }
 }
+
+#[cfg(all(test, target_os = "macos"))]
+#[path = "capture_mac_tests.rs"]
+mod mac_tests;

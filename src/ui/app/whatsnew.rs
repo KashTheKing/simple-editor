@@ -15,12 +15,33 @@ use crate::ui::markdown;
 pub(super) fn tick(app: &mut App, ctx: &egui::Context) {
     let current = env!("CARGO_PKG_VERSION");
     if app.settings.last_seen_version != current && !crate::winpos::quiet() {
+        app.whatsnew_open = should_show(&app.settings.last_seen_version, current);
         app.settings.last_seen_version = current.to_string();
         app.settings.save();
-        app.whatsnew_open = true;
     }
     if let Some(at) = crate::winpos::tick(ctx, &mut app.settings, &mut app.winpos_pending) {
         app.animate_until(ctx, at);
+    }
+}
+
+/// Is `current` news against what was there `last`? Not on a first launch (nothing yet): the welcome and an
+/// empty project are enough to look at. Also for the graphics card's name (`gpu.rs`).
+pub(super) fn should_show(last: &str, current: &str) -> bool {
+    !last.is_empty() && last != current
+}
+
+/// CHANGELOG.md, with a Mac's keys on a Mac. (A line that has ⌘ in it already speaks of both.)
+fn changelog() -> &'static str {
+    const TEXT: &str = include_str!("../../../CHANGELOG.md");
+    #[cfg(windows)]
+    return TEXT;
+    #[cfg(target_os = "macos")]
+    {
+        static MADE: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+        MADE.get_or_init(|| {
+            let line = |l: &str| if l.contains('⌘') { l.to_string() } else { crate::mac::keys::words(l) };
+            TEXT.lines().map(line).collect::<Vec<_>>().join("\n")
+        })
     }
 }
 
@@ -33,9 +54,10 @@ pub(super) fn window(app: &mut App, ctx: &egui::Context) {
     let mut open = true;
     egui::Window::new("What's New").open(&mut open).default_width(480.0).default_height(420.0).show(ctx, |ui| {
         egui::ScrollArea::vertical().show(ui, |ui| {
-            markdown::show(ui, include_str!("../../../CHANGELOG.md"), &app.palette);
+            markdown::show(ui, changelog(), &app.palette);
         });
     });
+    crate::ui::esc_closes(ctx, &mut open);
     app.whatsnew_open = open;
 }
 
@@ -58,7 +80,7 @@ pub const TOOLS: &[ToolDef] = &[
         run: |_app, _args| {
             Ok(ToolOutcome::Done(json!({
                 "version": env!("CARGO_PKG_VERSION"),
-                "changelog": include_str!("../../../CHANGELOG.md"),
+                "changelog": changelog(),
             })))
         },
     },
@@ -76,3 +98,15 @@ pub const TOOLS: &[ToolDef] = &[
         },
     },
 ];
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_first_launch_shows_no_whats_new() {
+        assert!(!should_show("", "1.4.0"), "nothing was there before");
+        assert!(!should_show("1.4.0", "1.4.0"));
+        assert!(should_show("1.3.0", "1.4.0"));
+    }
+}

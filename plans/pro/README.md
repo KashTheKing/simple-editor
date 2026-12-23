@@ -359,7 +359,7 @@ Smart render is coded but ships switched off.
   changed, re-read and retry; never overwrite a whole shared file with Write.
 - Since nothing compiles, be strict about not inventing APIs: before calling a function, method,
   field or crate API, find its definition or an existing call site (crate sources are under
-  `C:\Users\Kash\.cargo\registry\src\`). Copy the shape of neighbouring code.
+  `%USERPROFILE%\.cargo\registry\src\`). Copy the shape of neighbouring code.
 - Keep the repo's rules: no new crates; menus through `ui::menu::*`; every new
   `pub fn ...(&mut self)` on `Project`, `Action`, or `Pane` gets its `ToolDef` row; every new
   pane/window gets an `assert_no_idle_repaint_<context>` test; non-trivial logic leaves one

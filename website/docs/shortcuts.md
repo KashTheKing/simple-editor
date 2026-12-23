@@ -11,6 +11,8 @@ These are the default keys. Every one can be changed in **Settings ▸ Hotkeys**
 
 Keys are written the way the app writes them: `OpenBracket` is `[`, `Semicolon` is `;`, `Quote` is `'`, `Slash` is `/`, `Comma` is `,` and `Backtick` is the key left of 1.
 
+On a Mac, read Ctrl as ⌘ and Alt as ⌥. The few commands with another key there are in [Shortcuts on a Mac](macos.mdx#shortcuts).
+
 ## File
 
 | Command | Keys |
@@ -18,7 +20,7 @@ Keys are written the way the app writes them: `OpenBracket` is `[`, `Semicolon` 
 | New Project | <kbd>Ctrl+N</kbd> |
 | Open Video / Media… | <kbd>Ctrl+O</kbd> |
 | Open Project… | <kbd>Ctrl+Shift+O</kbd> |
-| Save (project, or overwrite opened video) | <kbd>Ctrl+S</kbd> |
+| Save | <kbd>Ctrl+S</kbd> |
 | Save Project As… | <kbd>Ctrl+Shift+S</kbd> |
 | Export Video As… | <kbd>Ctrl+E</kbd> |
 | Fast Lossless Cut… | <kbd>Ctrl+Alt+E</kbd> |
@@ -33,12 +35,17 @@ Keys are written the way the app writes them: `OpenBracket` is `[`, `Semicolon` 
 | Play Last Export | - |
 | Import Folder as Bin… | - |
 | Screen Recording… | - |
+| Screen Snapshot | - |
 | Import Timeline (Premiere / Resolve XML, EDL)… | - |
 | Restore Autosave… | - |
 | Export Markers… | - |
+| Quit to Project List | - |
 | Export Avid EDL… | - |
 | Burn to Disc… | - |
 | Quick Export… | - |
+| Export Each Section… | - |
+| Open Network Stream… | - |
+| Media Properties… | - |
 
 ## Edit
 
@@ -86,7 +93,7 @@ Keys are written the way the app writes them: `OpenBracket` is `[`, `Semicolon` 
 | Step Forward 10 Frames | <kbd>Shift+Right</kbd> |
 | Previous Keyframe | <kbd>Alt+Left</kbd> |
 | Next Keyframe | <kbd>Alt+Right</kbd> |
-| Movie Mode (pre-render) | - |
+| Movie Mode | - |
 | Audio Only | - |
 | Fast Review | - |
 | Use Proxies | - |
@@ -104,6 +111,8 @@ Keys are written the way the app writes them: `OpenBracket` is `[`, `Semicolon` 
 | Mark Clip (In/Out from clip under playhead) | <kbd>X</kbd> |
 | Go to In | <kbd>Shift+I</kbd> |
 | Go to Out | <kbd>Shift+O</kbd> |
+| Next Marker | <kbd>Shift+Down</kbd> |
+| Previous Marker | <kbd>Shift+Up</kbd> |
 | Add Comment | - |
 
 ## Trimming
@@ -139,7 +148,10 @@ Keys are written the way the app writes them: `OpenBracket` is `[`, `Semicolon` 
 | Overwrite at Playhead | <kbd>B</kbd> |
 | Lift In->Out | <kbd>Semicolon</kbd> |
 | Extract In->Out | <kbd>Quote</kbd> |
+| Next Timeline Tab | <kbd>Ctrl+Tab</kbd> |
+| Previous Timeline Tab | <kbd>Ctrl+Shift+Tab</kbd> |
 | Toggle Auto Close Gaps | - |
+| Toggle Linked Selection | - |
 | Show Video Tracks | - |
 | Show Audio Tracks | - |
 | Add Video Track | - |
@@ -148,13 +160,15 @@ Keys are written the way the app writes them: `OpenBracket` is `[`, `Semicolon` 
 | Lock / Unlock Track under Cursor | - |
 | Toggle Ripple (Sync) on Track | - |
 | Toggle Magnetic Track | - |
-| Render Selection (pre-render) | - |
-| Render in Place (bake to new asset) | - |
+| Render Selection | - |
+| Render in Place | - |
 | Convert to HTML Layer | - |
 | Toggle Overview Strip | - |
 | Waveforms: Simple | - |
 | Waveforms: Detailed | - |
 | Rename Track | - |
+| New Timeline Tab | - |
+| Close Timeline Tab | - |
 
 ## Clip
 
@@ -162,8 +176,6 @@ Keys are written the way the app writes them: `OpenBracket` is `[`, `Semicolon` 
 |---|---|
 | Split at Playhead | <kbd>Ctrl+B</kbd> |
 | Link / Unlink | <kbd>Ctrl+L</kbd> |
-| Group | <kbd>Ctrl+G</kbd> |
-| Ungroup | <kbd>Ctrl+Shift+G</kbd> |
 | Enable / Disable Clip | <kbd>Shift+D</kbd> |
 | Nudge Left 1 Frame | <kbd>Comma</kbd> |
 | Nudge Right 1 Frame | <kbd>Period</kbd> |
@@ -175,6 +187,10 @@ Keys are written the way the app writes them: `OpenBracket` is `[`, `Semicolon` 
 | Duplicate Clips | <kbd>Ctrl+D</kbd> |
 | Match Frame | <kbd>F</kbd> |
 | Reveal in Library | <kbd>Ctrl+Shift+R</kbd> |
+| Group | <kbd>Ctrl+G</kbd> |
+| Ungroup | <kbd>Ctrl+Shift+G</kbd> |
+| Nudge Left 10 Frames | <kbd>Shift+Comma</kbd> |
+| Nudge Right 10 Frames | <kbd>Shift+Period</kbd> |
 | Add Transition at Clip End | - |
 | Save as Template… | - |
 | Flow Motion Between Selected Clips | - |
@@ -200,8 +216,21 @@ Keys are written the way the app writes them: `OpenBracket` is `[`, `Semicolon` 
 | AI Upscale ×2 (Real-World) | - |
 | AI Upscale ×4 (Game / Animation) | - |
 | AI Upscale ×4 (Real-World) | - |
+| Separate Stems | - |
+| Separate Stems to Tracks | - |
+| Remove Vocals | - |
+| Keep Only Vocals | - |
+| Object Mask | - |
+| Object Mask: Track | - |
+| Remove Background (Fast) | - |
+| Remove Background (Best) | - |
+| Turn Off Background Removal | - |
 | Browser: Sharpen Zooms | - |
 | Browser: Make the Page Editable | - |
+| Sync by Audio | - |
+| Save Clip as File… | - |
+| Move Earlier | - |
+| Move Later | - |
 
 ## Add
 
@@ -226,6 +255,7 @@ Keys are written the way the app writes them: `OpenBracket` is `[`, `Semicolon` 
 | Import Web Page… | - |
 | Make Visualizer Video | - |
 | New Playlist | - |
+| Add Effect Zone | - |
 
 ## Audio
 
@@ -238,6 +268,8 @@ Keys are written the way the app writes them: `OpenBracket` is `[`, `Semicolon` 
 | Normalize Selection | - |
 | Match Loudness across Selection | - |
 | Add Audio Visualizer | - |
+| Keep Pitch | - |
+| Tone Generator… | - |
 
 ## Color
 
@@ -307,6 +339,7 @@ Keys are written the way the app writes them: `OpenBracket` is `[`, `Semicolon` 
 | Push to Talk | - |
 | Reset Page Layout | - |
 | Screens… | - |
+| Show / Hide Script Editor | - |
 
 ## Media
 
@@ -315,6 +348,7 @@ Keys are written the way the app writes them: `OpenBracket` is `[`, `Semicolon` 
 | Relink Media… | - |
 | Consolidate Media… | - |
 | New Subclip from Marks | - |
+| Add to Timeline | - |
 
 ## Tools
 
@@ -343,7 +377,7 @@ Keys are written the way the app writes them: `OpenBracket` is `[`, `Semicolon` 
 | Command | Keys |
 |---|---|
 | Command Palette | <kbd>Ctrl+P</kbd> |
-| Keyboard Shortcuts overlay | <kbd>F1</kbd> |
+| Keyboard Shortcuts | <kbd>F1</kbd> |
 | What's New | - |
 | Show Welcome Again | - |
 | Clear Caches | - |

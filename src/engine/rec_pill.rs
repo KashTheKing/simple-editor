@@ -7,9 +7,18 @@
 //! the hidden windows itself (Win32, no egui frame needed), sets the flag and wakes the app, which
 //! then stops the recording as usual. Without Hide on Record the thread keeps only the hotkey.
 
+#[cfg(windows)]
 use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
+#[cfg(windows)]
 use std::sync::Arc;
+#[cfg(windows)]
 use std::time::Instant;
+
+#[cfg(target_os = "macos")]
+#[path = "rec_pill/panel.rs"]
+pub mod panel;
+#[cfg(target_os = "macos")]
+pub use panel::Pill;
 
 /// A parsed hotkey: Win32 MOD_* flags and a virtual-key code.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -29,6 +38,10 @@ pub fn parse_hotkey(s: &str) -> Option<Hotkey> {
             "shift" => mods |= 0x4,
             "alt" => mods |= 0x1,
             "win" => mods |= 0x8,
+            #[cfg(target_os = "macos")]
+            "cmd" | "command" | "⌘" => mods |= 0x8,
+            #[cfg(target_os = "macos")]
+            "option" | "opt" | "⌥" => mods |= 0x1,
             k => {
                 if vk.is_some() {
                     return None;
@@ -51,6 +64,7 @@ pub fn parse_hotkey(s: &str) -> Option<Hotkey> {
 }
 
 /// The running pill / hotkey thread. Dropping it restores whatever it hid and ends the thread.
+#[cfg(windows)]
 pub struct Pill {
     stop: Arc<AtomicBool>,
     hwnd: Arc<AtomicIsize>,
@@ -60,6 +74,7 @@ pub struct Pill {
     pub hotkey_error: Option<String>,
 }
 
+#[cfg(windows)]
 impl Pill {
     /// `hide`: our windows to minimise and keep out of the capture (empty = only the hotkey, no pill).
     pub fn start(wake: impl Fn() + Send + 'static, hotkey: Option<Hotkey>, hide: Vec<isize>) -> Pill {
@@ -88,6 +103,7 @@ impl Pill {
     }
 }
 
+#[cfg(windows)]
 impl Drop for Pill {
     fn drop(&mut self) {
         use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
@@ -119,6 +135,19 @@ pub fn our_windows() -> Vec<isize> {
 }
 
 /// Keep `hwnds` out of every screen capture and minimise them.
+#[cfg(target_os = "macos")]
+pub fn hide_windows(hwnds: &[isize]) {
+    crate::mac::screen::hide_own(hwnds.to_vec());
+}
+
+/// Undo `hide_windows`.
+#[cfg(target_os = "macos")]
+pub fn restore_windows(hwnds: &[isize]) {
+    crate::mac::screen::restore_own(hwnds.to_vec());
+}
+
+/// Keep `hwnds` out of every screen capture and minimise them.
+#[cfg(windows)]
 pub fn hide_windows(hwnds: &[isize]) {
     use windows::Win32::Foundation::HWND;
     use windows::Win32::UI::WindowsAndMessaging::*;
@@ -133,6 +162,7 @@ pub fn hide_windows(hwnds: &[isize]) {
 }
 
 /// Undo `hide_windows`.
+#[cfg(windows)]
 pub fn restore_windows(hwnds: &[isize]) {
     use windows::Win32::Foundation::HWND;
     use windows::Win32::UI::WindowsAndMessaging::*;
@@ -155,6 +185,7 @@ pub fn restore_windows(hwnds: &[isize]) {
     }
 }
 
+#[cfg(windows)]
 struct State {
     stop: Arc<AtomicBool>,
     wake: Box<dyn Fn() + Send>,
@@ -163,10 +194,14 @@ struct State {
     label: isize,
 }
 
+#[cfg(windows)]
 const ID_STOP: usize = 1;
+#[cfg(windows)]
 const TIMER: usize = 7;
+#[cfg(windows)]
 const HOTKEY_ID: i32 = 0x5E01;
 
+#[cfg(windows)]
 fn press(st: &State) {
     if !st.stop.swap(true, Ordering::SeqCst) {
         restore_windows(&st.hidden);
@@ -174,6 +209,7 @@ fn press(st: &State) {
     }
 }
 
+#[cfg(windows)]
 unsafe extern "system" fn wndproc(
     h: windows::Win32::Foundation::HWND,
     msg: u32,
@@ -215,6 +251,7 @@ unsafe extern "system" fn wndproc(
     }
 }
 
+#[cfg(windows)]
 fn run(
     stop: Arc<AtomicBool>,
     hwnd_out: Arc<AtomicIsize>,
@@ -304,7 +341,9 @@ fn run(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(windows)]
     use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
+    #[cfg(windows)]
     use windows::Win32::UI::WindowsAndMessaging::*;
 
     #[test]
@@ -319,6 +358,7 @@ mod tests {
     }
 
     /// Let this thread's windows handle what was posted to them (the async show / hide).
+    #[cfg(windows)]
     fn pump() {
         unsafe {
             let mut m = MSG::default();
@@ -333,6 +373,7 @@ mod tests {
     }
 
     /// A stand-in for an editor window: a plain visible top-level window of this process.
+    #[cfg(windows)]
     fn test_window() -> HWND {
         unsafe {
             CreateWindowExW(
@@ -356,6 +397,7 @@ mod tests {
     /// Hide on Record: the windows are minimised and kept out of the capture while the pill runs; the
     /// hotkey (simulated: WM_HOTKEY to the pill) asks to stop, wakes the app and brings them back.
     #[test]
+    #[cfg(windows)]
     fn hide_then_hotkey_stops_and_restores() {
         let win = test_window();
         let woke = Arc::new(AtomicBool::new(false));

@@ -156,6 +156,8 @@ pub(super) struct AssistantRt {
     running_task: bool,
     /// The project's chats are loaded into `App::assistant` (false after a project change, until idle).
     loaded: bool,
+    /// What the project's chats held when `sync_store` last looked (`chats_hash`).
+    seen_chats: u64,
     /// The new project's chats, waiting for the running request (if any) to finish.
     pending: Vec<aui::Conversation>,
     /// "Handle my comments": markers up to this id are not new; the candidate settling.
@@ -835,11 +837,18 @@ fn shots_tick(app: &mut App, ctx: &egui::Context) {
 fn paste_tick(app: &mut App, ctx: &egui::Context) {
     let focused = ctx.memory(|m| m.has_focus(aui::prompt_id()));
     // SAFETY: GetAsyncKeyState has no preconditions; the high bit is "down now".
+    #[cfg(windows)]
     let v = focused
         && ctx.input(|i| i.modifiers.command)
         && unsafe { windows::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState(i32::from(b'V')) } < 0;
+    #[cfg(target_os = "macos")]
+    let v = focused && ctx.input(|i| i.modifiers.command) && crate::mac::keys::paste_down();
     let pressed = v && !app.assistant_rt.paste_down;
     app.assistant_rt.paste_down = v;
+    #[cfg(target_os = "macos")]
+    if pressed && drop_file_names(ctx) {
+        return attach_paths(app, &copied_files());
+    }
     if !pressed || ctx.input(|i| i.events.iter().any(|e| matches!(e, egui::Event::Paste(_)))) {
         return;
     }
@@ -859,6 +868,24 @@ fn paste_tick(app: &mut App, ctx: &egui::Context) {
             Err(e) => app.toast(format!("Couldn't paste the picture: {e}")),
         }
     }
+}
+
+/// The files on the clipboard (copied in Finder).
+#[cfg(target_os = "macos")]
+fn copied_files() -> Vec<std::path::PathBuf> {
+    arboard::Clipboard::new().and_then(|mut c| c.get().file_list()).unwrap_or_default()
+}
+
+/// Finder puts the names of copied files on the clipboard as text too, so a paste of files also arrives as
+/// one of text. Takes that text out of this frame's input (the composer is not drawn yet); true when it did.
+#[cfg(target_os = "macos")]
+fn drop_file_names(ctx: &egui::Context) -> bool {
+    let is_text = |e: &egui::Event| matches!(e, egui::Event::Paste(_));
+    if !ctx.input(|i| i.events.iter().any(is_text)) || copied_files().is_empty() {
+        return false;
+    }
+    ctx.input_mut(|i| i.events.retain(|e| !is_text(e)));
+    true
 }
 
 /// Retry: send the user message at line `i` of the shown chat again (its text and attachments); the
@@ -920,6 +947,14 @@ pub(super) fn project_changed(app: &mut App, path: Option<&Path>) {
     app.assistant_rt.loaded = false;
 }
 
+/// Of what a save would write of the chats: an empty "New chat", which opening the pane makes, is not in it.
+fn chats_hash(app: &App) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::hash::DefaultHasher::new();
+    aui::snapshot(&app.assistant.convs).0.hash(&mut h);
+    h.finish()
+}
+
 /// Swap the chats in once nothing is running, and count a chat change as an unsaved project change.
 fn sync_store(app: &mut App) {
     if !app.assistant_rt.loaded && !busy(app) {
@@ -927,9 +962,14 @@ fn sync_store(app: &mut App) {
         app.assistant.load(convs);
         app.assistant.dirty = false;
         app.assistant_rt.loaded = true;
+        app.assistant_rt.seen_chats = chats_hash(app);
         return;
     }
-    if std::mem::take(&mut app.assistant.dirty) {
+    if !std::mem::take(&mut app.assistant.dirty) {
+        return;
+    }
+    let now = chats_hash(app);
+    if std::mem::replace(&mut app.assistant_rt.seen_chats, now) != now {
         app.dirty = true;
         app.saved = None; // chats live outside `Project::to_json`, so only a save makes this clean again
     }
@@ -1754,6 +1794,30 @@ mod tests {
         assert!(p.contains("\"pinned\"") && p.contains("2 items") && p.contains("assistant.attachment{index}"), "{p}");
         assert!(p.contains("0: image \"Frame\" 4x2") && p.contains("1: file C:\\brief.txt"), "{p}");
         assert!(!preamble(&c, &[]).contains("assistant.attachment"));
+    }
+
+    /// The review's UI-13: opening the pane starts an empty chat, which is no change to the project; a message is.
+    #[test]
+    fn an_empty_chat_is_no_unsaved_change() {
+        let mut app = crate::ui::app::tests::test_app("empty-chat");
+        app.saved = Some(app.project.to_json());
+        sync_store(&mut app); // loads the project's (no) chats
+        app.assistant.new_chat();
+        assert!(app.assistant.dirty);
+        sync_store(&mut app);
+        assert!(!app.dirty && app.saved.is_some());
+        app.assistant.push(Line::User("hello".into()));
+        app.assistant.dirty = true;
+        sync_store(&mut app);
+        assert!(app.dirty && app.saved.is_none());
+        app.dirty = false; // saved
+        app.assistant.new_chat();
+        sync_store(&mut app);
+        assert!(!app.dirty, "another empty one beside it");
+        let id = app.assistant.convs[0].id;
+        app.assistant.delete(id);
+        sync_store(&mut app);
+        assert!(app.dirty, "deleting a chat with messages is a change");
     }
 
     // ---- ws:mcp-permissions ----

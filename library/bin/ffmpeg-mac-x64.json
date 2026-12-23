@@ -1,0 +1,19 @@
+{
+  "name": "FFmpeg 9.1 (Martin Riedl's macOS build)",
+  "version": "9.1",
+  "files": [
+    {
+      "url": "https://ffmpeg.martin-riedl.de/download/macos/amd64/1795212433_9.1/ffmpeg.zip",
+      "sha256": "35b3d82cccc2c1d644d49d15f5e57eb913a08ef68f798042c90eecec62c51f1e",
+      "size": 34064287,
+      "exe": "ffmpeg"
+    },
+    {
+      "url": "https://ffmpeg.martin-riedl.de/download/macos/amd64/1795212433_9.1/ffprobe.zip",
+      "sha256": "41ca7b7cba7992e33f1da3f1bf54db8ec103a4d387b1bfac3162062e8b1074ad",
+      "size": 33959464,
+      "exe": "ffprobe"
+    }
+  ],
+  "license": "GPL-3.0 build of FFmpeg, run as a separate program (https://ffmpeg.martin-riedl.de; source and build scripts: https://git.martin-riedl.de/ffmpeg/build-script)"
+}

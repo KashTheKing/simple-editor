@@ -133,7 +133,7 @@ fn asset_name(p: &Project, id: super::Id) -> String {
         return n.clone();
     }
     p.asset(id)
-        .map(|a| std::path::Path::new(&a.path).file_name().map_or_else(|| a.path.clone(), |f| f.to_string_lossy().to_string()))
+        .map(|a| crate::paths::of(&a.path).file_name().map_or_else(|| a.path.clone(), |f| f.to_string_lossy().to_string()))
         .unwrap_or_else(|| format!("asset {id}"))
 }
 

@@ -38,16 +38,17 @@ body:
   - type: input
     id: system
     attributes:
-      label: Your PC (optional)
-      description: Windows version and graphics card, if you know them.
-      placeholder: "Windows 11, NVIDIA RTX 3060"
+      label: Your computer (optional)
+      description: Windows version and graphics card, or macOS version and which Mac (Apple menu ▸ About This Mac), if you know them.
+      placeholder: "Windows 11, NVIDIA RTX 3060 / macOS 15.2, MacBook Air M2"
   - type: textarea
     id: files
     attributes:
       label: Screenshots, recordings and logs (optional)
       description: |
         Drag files here. A screenshot or short screen recording helps a lot.
-        If the app crashed, attach `crash.log` from `%APPDATA%\SimpleEditor` (paste that into Explorer's address bar).
+        If the app crashed, attach `crash.log`. On Windows it is in `%APPDATA%\SimpleEditor` (paste that into Explorer's
+        address bar), on a Mac in `~/Library/Application Support/SimpleEditor` (in Finder: Go ▸ Go to Folder…, paste that).
         It contains a copy of your project's timeline (clip names and file paths), so look at it first.
   - type: dropdown
     id: area

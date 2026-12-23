@@ -58,6 +58,14 @@ impl VoiceState {
 
 fn start(app: &mut App) {
     app.assistant.mic_status.clear();
+    #[cfg(target_os = "macos")]
+    let err = if transcribe::can_hear(transcribe::MODELS[transcribe::default_model()].1) {
+        None
+    } else {
+        super::transcript_ctl::offer_faster_whisper(app);
+        Some("Dictation needs faster-whisper (Settings ▸ Add-ons ▸ Transcription)")
+    };
+    #[cfg(windows)]
     let err = if transcribe::exe().is_none() {
         Some("Whisper is not installed — run Install in the Subtitles pane")
     } else if !transcribe::have_model(transcribe::MODELS[transcribe::default_model()].1) {

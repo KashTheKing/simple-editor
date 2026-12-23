@@ -109,6 +109,19 @@ pub fn row(ui: &mut egui::Ui, glyph: Option<Glyph>, label: &str, shortcut: &str)
     r
 }
 
+/// `row` for a file: its name is whole (up to 300 pt) and the folder gets what is left, cut short when it must be.
+/// (`row` does it the other way round: a shortcut is never cut.)
+pub fn file_row(ui: &mut egui::Ui, name: &str, folder: &str) -> egui::Response {
+    use egui::AtomExt;
+    let gutter = egui::Atom::custom(ui.id().with(("menu-icon", name)), egui::vec2(18.0, 16.0));
+    let label = name.atom_max_width(300.0);
+    let r = ui.add(egui::Button::new((gutter, label)).shortcut_text(folder.atom_shrink(true)).wrap_mode(egui::TextWrapMode::Truncate));
+    if r.clicked() {
+        ui.close();
+    }
+    r
+}
+
 /// `row` with a tick in the gutter while `on` - a checkable entry (Snapping, Unlock panels, ...).
 pub fn check(ui: &mut egui::Ui, on: bool, label: &str, shortcut: &str) -> egui::Response {
     row(ui, on.then_some(Glyph::Letter('✓')), label, shortcut)
@@ -200,7 +213,7 @@ pub fn button<'a, R>(
 
 /// The current shortcut text of `a` ("" when unbound), for a row that runs it some other way.
 pub fn shortcut(a: Action) -> String {
-    SNAPSHOT.with(|s| s.borrow().shortcuts.get(&a).map(Hotkeys::format)).unwrap_or_default()
+    SNAPSHOT.with(|s| s.borrow().shortcuts.get(&a).map(Hotkeys::show)).unwrap_or_default()
 }
 
 /// One row: icon gutter, label, shortcut; greyed (with the reason on hover) while `App::enabled` says
@@ -212,12 +225,17 @@ pub fn item(ui: &mut egui::Ui, a: Action, enabled: bool) -> bool {
 
 /// `item` under another `label` (a toggle Action that reads "Hide …" while its thing is shown).
 pub fn item_as(ui: &mut egui::Ui, a: Action, label: &str, enabled: bool) -> bool {
+    item_why(ui, a, label, enabled, None)
+}
+
+/// `item_as` with why `enabled` is false: the greyed row's tooltip, unless `App::enabled` has its own reason.
+fn item_why(ui: &mut egui::Ui, a: Action, label: &str, enabled: bool, why: Option<&'static str>) -> bool {
     let (glyph, shortcut, reason) = SNAPSHOT.with(|s| {
         let s = s.borrow();
-        (glyph_for(&s.icons, a), s.shortcuts.get(&a).map(Hotkeys::format), s.disabled.get(&a).copied())
+        (glyph_for(&s.icons, a), s.shortcuts.get(&a).map(Hotkeys::show), s.disabled.get(&a).copied())
     });
     let r = row_ui(ui, glyph, label, &shortcut.unwrap_or_default(), enabled && reason.is_none());
-    let r = match reason {
+    let r = match reason.or(why) {
         Some(why) => r.on_disabled_hover_text(why),
         None => r,
     };
@@ -239,9 +257,19 @@ pub fn action_item(ui: &mut egui::Ui, a: Action) -> bool {
     action_item_as(ui, a, a.label())
 }
 
+/// `action_item`, greyed unless `on` with `why` as its tooltip (a guard only that menu knows).
+pub fn action_item_if(ui: &mut egui::Ui, a: Action, on: bool, why: &'static str) -> bool {
+    let clicked = item_why(ui, a, a.label(), on, Some(why));
+    queue_if(ui, a, clicked)
+}
+
 /// `action_item` under another `label`.
 pub fn action_item_as(ui: &mut egui::Ui, a: Action, label: &str) -> bool {
     let clicked = item_as(ui, a, label, true);
+    queue_if(ui, a, clicked)
+}
+
+fn queue_if(ui: &egui::Ui, a: Action, clicked: bool) -> bool {
     if clicked {
         QUEUE.with(|q| q.borrow_mut().push(a));
         ui.ctx().request_repaint(); // the queue drains at the top of the next frame
@@ -286,6 +314,28 @@ pub fn scroll<R>(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
 fn scroll_dyn(ui: &mut egui::Ui, add: &mut dyn FnMut(&mut egui::Ui)) {
     let max = ui.ctx().content_rect().height() * 0.8;
     egui::ScrollArea::vertical().max_height(max).min_scrolled_height(max).show(ui, add);
+}
+
+/// Key presses for the headless tests of windows and menus: `draw` runs in each frame.
+#[cfg(test)]
+pub(crate) mod typed {
+    use eframe::egui::{self, Event, Key, Modifiers};
+
+    pub fn frame(ctx: &egui::Context, events: Vec<Event>, draw: &mut dyn FnMut(&egui::Context)) {
+        let _ = ctx.run(egui::RawInput { events, ..Default::default() }, |ctx| draw(ctx));
+    }
+
+    /// `key` down, up, and a frame to settle.
+    pub fn press(ctx: &egui::Context, key: Key, draw: &mut dyn FnMut(&egui::Context)) {
+        let ev = |pressed| Event::Key { key, physical_key: None, pressed, repeat: false, modifiers: Modifiers::NONE };
+        for events in [vec![ev(true)], vec![ev(false)], vec![]] {
+            frame(ctx, events, draw);
+        }
+    }
+
+    pub fn text(ctx: &egui::Context, s: &str, draw: &mut dyn FnMut(&egui::Context)) {
+        frame(ctx, vec![Event::Text(s.into())], draw);
+    }
 }
 
 #[cfg(test)]

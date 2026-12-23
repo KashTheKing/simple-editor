@@ -665,6 +665,7 @@ dependencies = [
  "hashbrown",
  "log",
  "peniko",
+ "png",
  "skrifa",
  "smallvec",
  "vello_common",
@@ -1563,6 +1564,7 @@ dependencies = [
  "peniko",
  "png",
  "serde_json",
+ "vello_cpu",
 ]
 
 [[package]]
@@ -2259,6 +2261,7 @@ dependencies = [
  "bytemuck",
  "glifo",
  "hashbrown",
+ "png",
  "vello_common",
 ]
 

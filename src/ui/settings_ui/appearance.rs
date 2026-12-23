@@ -25,6 +25,15 @@ pub(super) fn appearance(ui: &mut egui::Ui, s: &mut Settings) -> bool {
         .checkbox(&mut s.start_maximized, "Open maximised")
         .on_hover_text("Fill the screen when the app starts. Off: reopen where and how big the window was left.")
         .changed();
+    // ---- usability ----
+    if ui
+        .checkbox(&mut s.keep_controls, "Keep controls visible")
+        .on_hover_text("Icon buttons show their names, and the player and full-screen bars stay up")
+        .changed()
+    {
+        crate::ui::set_always_show(s.keep_controls);
+        changed = true;
+    }
     // ---- ws:forum-ui ----
     changed |= ui
         .checkbox(&mut s.clear_borders, "Clear borders")
@@ -336,4 +345,37 @@ pub(super) fn color_row(ui: &mut egui::Ui, label: &str, ov: &mut Option<[u8; 3]>
     ui.end_row();
     *ov = on.then_some(rgb);
     changed
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The tick takes effect in the same frame (`ui::always_show`), and is saved with the settings.
+    #[test]
+    fn keep_controls_visible_is_a_tick_here() {
+        let ctx = egui::Context::default();
+        ctx.set_fonts(crate::theme::test_fonts());
+        let mut s = Settings::default();
+        let mut run = |events: Vec<egui::Event>| {
+            let mut changed = false;
+            let out = ctx.run(egui::RawInput { events, ..Default::default() }, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| changed = appearance(ui, &mut s));
+            });
+            let at = out.shapes.iter().find_map(|c| match &c.shape {
+                egui::Shape::Text(t) if t.galley.text() == "Keep controls visible" => Some(t.visual_bounding_rect().center()),
+                _ => None,
+            });
+            (changed, at)
+        };
+        let pos = run(vec![]).1.expect("the tick is on the Appearance tab");
+        let press = |pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+        for on in [true, false] {
+            run(vec![egui::Event::PointerMoved(pos)]);
+            run(vec![press(true)]);
+            assert!(run(vec![press(false)]).0);
+            assert_eq!(crate::ui::always_show(), on);
+        }
+        assert!(!s.keep_controls);
+    }
 }

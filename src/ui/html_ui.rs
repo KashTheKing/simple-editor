@@ -242,10 +242,14 @@ impl LivePreview {
         if resp.clicked() {
             resp.request_focus();
         }
+        crate::ui::owns_keys(&resp);
         if resp.double_clicked() {
             self.toggle(d);
         }
         if resp.has_focus() {
+            // (Left and Right step frames; egui would also move the focus on)
+            let arrows = egui::EventFilter { horizontal_arrows: true, ..Default::default() };
+            ui.memory_mut(|m| m.set_focus_lock_filter(resp.id, arrows));
             let (space, left, right, home, end) = ui.input_mut(|i| {
                 let k = |i: &mut egui::InputState, key| i.consume_key(egui::Modifiers::NONE, key);
                 (k(i, egui::Key::Space), k(i, egui::Key::ArrowLeft), k(i, egui::Key::ArrowRight), k(i, egui::Key::Home), k(i, egui::Key::End))
@@ -467,10 +471,10 @@ fn body(ui: &mut egui::Ui, st: &mut HtmlUi, resp: &mut EditorResponse) {
         let ctx = ui.ctx().clone();
         let full = ctx.input(|i| i.viewport().fullscreen).unwrap_or(false);
         let key = ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::F11));
-        if ui.button(if full { "Exit full screen" } else { "Full screen" }).on_hover_text("F11").clicked() || key {
+        if ui.button(if full { "Exit full screen" } else { "Full screen" }).on_hover_text(crate::hotkeys::words("F11")).clicked() || key {
             crate::ui::titlebar::set_fullscreen(&ctx, !full);
         }
-        ui.weak("Ctrl+Space: suggestions · Tab: accept · the window can be maximised or dragged to another monitor");
+        ui.weak(crate::hotkeys::words("Ctrl+Space: suggestions · Tab: accept · the window can be maximised or dragged to another monitor"));
     });
     ui.columns(2, |cols| {
         let ui = &mut cols[0];
@@ -664,7 +668,7 @@ pub fn show_web(ctx: &egui::Context, st: &mut WebUi) -> WebResponse {
                 Some(b) => b.extension_steps(),
                 None => vec![
                     "In your browser open its extensions page, turn on Developer mode, click Load unpacked and pick that folder.".into(),
-                    "On any page click the extension's button (or press Alt+Shift+S). The page appears here.".into(),
+                    crate::hotkeys::words("On any page click the extension's button (or press Alt+Shift+S). The page appears here.").into(),
                 ],
             };
             let who = st.browser.as_ref().map_or("your browser".to_string(), |b| b.name.clone());
@@ -682,7 +686,7 @@ pub fn show_web(ctx: &egui::Context, st: &mut WebUi) -> WebResponse {
             }
             ui.weak(format!("Using {who}. Another browser: Settings ▸ General ▸ Web browser."));
             ui.separator();
-            ui.label("Or save a page yourself (Ctrl+S: Webpage, Single File or Complete) and import the file:");
+            ui.label(crate::hotkeys::words("Or save a page yourself (Ctrl+S: Webpage, Single File or Complete) and import the file:"));
             if ui.button("Import a saved page…").clicked() {
                 resp.import_file = true;
             }
@@ -692,6 +696,7 @@ pub fn show_web(ctx: &egui::Context, st: &mut WebUi) -> WebResponse {
             ui.label(&st.status);
         }
     });
+    crate::ui::esc_closes(ctx, &mut open);
     st.open = open;
     resp
 }
@@ -710,7 +715,7 @@ pub fn source_section(ui: &mut egui::Ui, project: &mut Project, clip: Id, undo: 
     ui.horizontal(|ui| {
         ui.label(egui::RichText::new(" </> ").monospace().strong().color(egui::Color32::WHITE).background_color(MARK));
         if linked {
-            let name = std::path::Path::new(&h.file).file_name().map(|n| n.to_string_lossy().into_owned());
+            let name = crate::paths::of(&h.file).file_name().map(|n| n.to_string_lossy().into_owned());
             ui.add(egui::Label::new(format!("synced with {}", name.unwrap_or_default())).truncate())
                 .on_hover_text(format!("{}
 Save in your code editor and the clip updates; edit here and the file follows.", h.file));
@@ -721,7 +726,7 @@ Save in your code editor and the clip updates; edit here and the file follows.",
     ui.horizontal_wrapped(|ui| {
         if ui
             .button("Open in code editor")
-            .on_hover_text("Write the source to a .html file and open it in your code editor (VS Code, else Notepad); it stays linked")
+            .on_hover_text(crate::paths::per_os!("Write the source to a .html file and open it in your code editor (VS Code, else Notepad); it stays linked", "Write the source to a .html file and open it in your code editor (VS Code, else TextEdit); it stays linked"))
             .clicked()
         {
             push_op(ui.ctx(), Op::OpenExternal(clip));
@@ -883,15 +888,18 @@ fn renderer_row(ui: &mut egui::Ui, clip: Id, current: crate::model::HtmlRenderer
             }
         })
         .response
-        .on_hover_text("Auto: the fast built-in renderer when it can draw this layer, else Edge. The fast one uses ~25 MB instead of ~700 MB and starts instantly.");
+        .on_hover_text(crate::paths::per_os!(
+            "Auto: the fast built-in renderer when it can draw this layer, else Edge. The fast one uses ~25 MB instead of ~700 MB and starts instantly.",
+            "Auto: the fast built-in renderer when it can draw this layer, else a browser (Chrome, Edge, Brave). The fast one uses ~25 MB instead of ~700 MB and starts instantly."
+        ));
         if r != current {
             picked = Some(r);
         }
         ui.weak(match (c.engine, current) {
             (blitz::Engine::Blitz, R::Auto) => "drawn by the fast renderer: nothing in it needs a browser",
             (blitz::Engine::Blitz, _) => "drawn by the fast renderer",
-            (blitz::Engine::Edge, R::Edge) => "drawn by Edge, as set",
-            (blitz::Engine::Edge, _) => "drawn by Edge",
+            (blitz::Engine::Edge, R::Edge) => crate::paths::per_os!("drawn by Edge, as set", "drawn by the browser, as set"),
+            (blitz::Engine::Edge, _) => crate::paths::per_os!("drawn by Edge", "drawn by the browser"),
         });
     });
     if let Some(why) = &c.reason {
@@ -909,7 +917,10 @@ fn renderer_row(ui: &mut egui::Ui, clip: Id, current: crate::model::HtmlRenderer
                         egui::Button::new(egui::RichText::new("Install").strong().color(crate::ui::tools::on_accent_over(ui.visuals().selection.bg_fill, ui.visuals().panel_fill)))
                             .fill(ui.visuals().selection.bg_fill),
                     )
-                    .on_hover_text("Downloads it from the library once; until then layers are drawn with Edge, which starts slower and uses ~700 MB")
+                    .on_hover_text(crate::paths::per_os!(
+                        "Downloads it from the library once; until then layers are drawn with Edge, which starts slower and uses ~700 MB",
+                        "Downloads it from the library once; until then layers are drawn with a browser, which starts slower and uses ~700 MB"
+                    ))
                     .clicked()
                 {
                     blitz::start_install();
@@ -1105,7 +1116,7 @@ pub fn live_section(ui: &mut egui::Ui, project: &Project, clip: Id, at: Option<f
     let Some(a) = project.clip(clip).and_then(|c| project.asset(c.asset)) else { return };
     let Some(h) = a.html.as_ref() else { return };
     let tpl = template_of(a.id, &h.src);
-    let base = std::path::Path::new(&h.file).parent().map(|d| d.to_string_lossy().into_owned()).unwrap_or_default();
+    let base = crate::paths::of(&h.file).parent().map(|d| d.to_string_lossy().into_owned()).unwrap_or_default();
     let (mut fields, params) = (h.field_list(), html::params_of(&h.src, &h.params));
     if let Some((_, f, fam)) = HOVER_FONT.with(HoverFont::get).filter(|(c, _, _)| *c == clip) {
         fields.retain(|(k, _)| *k != f);
@@ -1276,7 +1287,7 @@ pub fn fields_section(
                 }
                 html::FieldType::Image => {
                     ui.horizontal(|ui| {
-                        let file = std::path::Path::new(&cur).file_name().map(|n| n.to_string_lossy().into_owned());
+                        let file = crate::paths::of(&cur).file_name().map(|n| n.to_string_lossy().into_owned());
                         ui.weak(file.as_deref().unwrap_or("(none)")).on_hover_text(&cur);
                         if ui.small_button("Pick…").clicked() {
                             let pick = rfd::FileDialog::new()
@@ -1370,6 +1381,47 @@ mod tests {
             egui::CentralPanel::default().show(ctx, |ui| lp.show(ui, 120.0, &inp));
         });
         assert!(ctx.has_requested_repaint(), "playing, the clock moves");
+    }
+
+    /// The review's WIN-2: `Hotkeys::poll` runs before the pane is drawn, and the picture that has the keyboard keeps
+    /// its keys: Home and End go to its first and last frame, Delete leaves the clip alone.
+    #[test]
+    fn the_focused_preview_keeps_its_keys() {
+        use crate::hotkeys::{Action, Hotkeys};
+        use egui::{Event, Key, Modifiers};
+        let src = "<p>hi</p>";
+        let inp = LiveInput { src, fields: &[], base: "", width: 0, params: &[], duration: 4.0, fps: 50.0, playhead: None, renderer: crate::model::HtmlRenderer::Edge, mouse: None };
+        let (ctx, hotkeys, mut lp) = (egui::Context::default(), Hotkeys::defaults(), LivePreview::default());
+        let mut frame = |events: Vec<Event>, modifiers| {
+            let mut acts = vec![];
+            let _ = ctx.run(egui::RawInput { events, modifiers, ..Default::default() }, |ctx| {
+                acts = hotkeys.poll(ctx);
+                egui::SidePanel::left("other").show(ctx, |ui| ui.button("left"));
+                egui::CentralPanel::default().show(ctx, |ui| lp.show(ui, 200.0, &inp));
+                egui::TopBottomPanel::bottom("below").show(ctx, |ui| ui.button("below"));
+                acts.extend(hotkeys.poll_late(ctx));
+            });
+            (acts, lp.t)
+        };
+        let at = egui::pos2(300.0, 100.0);
+        frame(vec![Event::PointerMoved(at)], Modifiers::NONE);
+        for pressed in [true, false] {
+            frame(vec![Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: Modifiers::NONE }], Modifiers::NONE);
+        }
+        let ctrl = Modifiers { ctrl: true, command: true, ..Modifiers::NONE };
+        for (key, m, acts, t) in [
+            (Key::End, Modifiers::NONE, vec![], 3.98),
+            (Key::ArrowLeft, Modifiers::NONE, vec![], 3.96),
+            (Key::ArrowLeft, Modifiers::NONE, vec![], 3.94), // (the first one did not walk the focus away)
+            (Key::Home, Modifiers::NONE, vec![], 0.0),
+            (Key::Delete, Modifiers::NONE, vec![], 0.0),
+            (Key::Backspace, Modifiers::NONE, vec![], 0.0),
+            (Key::S, ctrl, vec![Action::Save], 0.0),
+        ] {
+            let got = frame(vec![Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers: m }], m);
+            assert_eq!(got.0, acts, "{key:?}");
+            assert!((got.1 - t).abs() < 1e-6, "{key:?}: the preview is at {}, not {t}", got.1);
+        }
     }
 
     #[test]

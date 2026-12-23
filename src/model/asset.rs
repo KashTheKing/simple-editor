@@ -154,7 +154,7 @@ impl HtmlRenderer {
         match self {
             HtmlRenderer::Auto => "Auto",
             HtmlRenderer::Blitz => "Fast (built-in)",
-            HtmlRenderer::Edge => "Edge",
+            HtmlRenderer::Edge => crate::paths::per_os!("Edge", "Browser"),
         }
     }
 }
@@ -210,7 +210,7 @@ impl Asset {
         if let Some(h) = self.html.as_ref().filter(|h| !h.name.is_empty()) {
             return h.name.clone(); // ws:html-layer: the path is a cache hash
         }
-        Path::new(&self.path).file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| self.path.clone())
+        crate::paths::name(&self.path)
     }
     pub fn has_video(&self) -> bool {
         matches!(self.kind, ClipKind::Video | ClipKind::Image)

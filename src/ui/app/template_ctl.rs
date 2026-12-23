@@ -702,7 +702,7 @@ pub const TOOLS: &[ToolDef] = &[
     },
     ToolDef {
         name: "templates.export",
-        desc: "Write a template to one .setemplate file to share. footage (default true): the files its clips use ride along; false (or a file that is gone) makes those clips empty slots. No folder of this PC is written into the file.",
+        desc: concat!("Write a template to one .setemplate file to share. footage (default true): the files its clips use ride along; false (or a file that is gone) makes those clips empty slots. No folder of ", crate::paths::per_os!("this PC", "this Mac"), " is written into the file."),
         args: &["name:string:true:template name", "path:string:true:the .setemplate file to write", "footage:boolean:false:default true"],
         kind: ToolKind::Ui,
         run: |app, args| {

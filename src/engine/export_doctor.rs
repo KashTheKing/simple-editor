@@ -85,6 +85,14 @@ pub fn classify(err: &str) -> Diagnosis {
             Fix::ChooseAnotherFile,
         );
     }
+    #[cfg(target_os = "macos")] // (an encoder that will not open may give the same reason)
+    if has(&["operation not permitted", "eperm"]) && !has(&["while opening encoder"]) {
+        return d(
+            Problem::FileLocked,
+            "macOS keeps Simple Editor out of this folder. Allow it in System Settings, Privacy & Security, Files and Folders, or save somewhere else.",
+            Fix::ChooseAnotherFile,
+        );
+    }
     if has(&[
         "permission denied",
         "access is denied",
@@ -115,6 +123,8 @@ pub fn classify(err: &str) -> Diagnosis {
         "amf ",
         "_qsv",
         "mfx",
+        "videotoolbox",
+        "compression session",
         "error while opening encoder",
         "unknown encoder",
         "encoder not found",
@@ -169,6 +179,10 @@ pub fn retry_in_software(project: &Project, opts: &ExportOptions, err: &str) -> 
     let ext = export::ext_of(&opts.out_path);
     if project.color.is_hdr() || export::AUDIO_EXTS.contains(&ext.as_str()) {
         return false;
+    }
+    #[cfg(target_os = "macos")] // a transparent export runs on VideoToolbox's ProRes / HEVC, whatever Encoder says
+    if opts.alpha && ext == "mov" {
+        return should_retry_software(err, "prores_videotoolbox");
     }
     should_retry_software(err, &export::resolve_encoder(&ext, &opts.encoder).0)
 }
@@ -462,6 +476,20 @@ pub fn clock(t: f64) -> String {
 mod tests {
     use super::*;
     use crate::model::{Clip, ClipKind, TrackKind};
+
+    /// macOS keeps a program out of a folder the user didn't allow with EPERM: that is the folder, not the timeline.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_folder_macos_protects_is_named() {
+        for e in ["/Users/x/Desktop/out.part.mp4: Operation not permitted", "Operation not permitted (os error 1)"] {
+            let d = classify(e);
+            assert_eq!((d.problem, d.fix), (Problem::FileLocked, Fix::ChooseAnotherFile), "{e}");
+            assert!(d.sentence.contains("Files and Folders"), "{}", d.sentence);
+            assert!(!should_retry_software(e, "h264_videotoolbox"), "another encoder can't write there either");
+        }
+        let enc = "[h264_videotoolbox] Error while opening encoder: Operation not permitted";
+        assert_eq!(classify(enc).problem, Problem::Encoder);
+    }
 
     #[test]
     fn injected_failures_read_as_one_sentence_with_a_fix() {

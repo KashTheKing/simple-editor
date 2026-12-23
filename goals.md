@@ -101,6 +101,22 @@ Pulled forward from CHANGELOG.md — mark new completions here as they land.
 
 ## In progress / open
 
+- [ ] **macOS port, and a UI that reads and types well from a screenshot** (asked 2026-12-22, on `feat/mac-port`, not
+  released): one source tree, the Windows build unchanged, every Windows feature on a Mac
+  ([plans/mac-port/README.md](plans/mac-port/README.md); what each area did, checked and could not check is in its
+  `reports/`). The second half serves "Skydive", an agent with only screenshots, mouse and keyboard, and with it
+  anybody who prefers typing a value to dragging.
+  - Done: the native backends, the bundle, the scripts' `.sh` twins, CI for both systems (written, never run on GitHub);
+    `cargo test` 3071 passed on an M1 Pro, `--selftest` OK, `scripts/skydive-walk.sh` 16 of 16 cases.
+  - Open: Skydive's own run on a real desktop (`plans/mac-port/skydive-tests.md`); a run of the Windows build, which is only
+    type-checked here (`scripts/check-windows.sh`); signing and notarising with the owner's identity; publishing the Mac
+    files of se-html, se-matte, se-sam2 and demucs and committing their manifests; re-hosting the pinned FFmpeg
+    (one person's site); an Intel Mac and macOS 13 to 26.
+  - Open, quality: background removal "Best" is unusably slow on a Mac (BiRefNet runs on the CPU, 8 to 20 s a frame;
+    a smaller general model is the fix); the frame cache on 8 GB Macs; `.fcpxml`; an "a new version is out" notice.
+  - **Size (arm64 / x64, before the last merges): 19,952,496 / 22,120,448 B.** Mac rows in `size_log.csv` start with
+    `macos-` and are only compared with each other. No new third-party library in the Windows exe.
+
 - [ ] **Creator Kit** (shipped in 1.2.0, 2026-11-12; the web-snapshot / fake-mouse follow-up too) - HTML + CSS layers, assistant skills, shader effects / transitions from files, the
   online library with its first content set; planned and built 2026-11-11 on `feat/pro`
   ([plans/creator-kit/README.md](plans/creator-kit/README.md), formats in `library/README.md`). Built,
@@ -222,7 +238,7 @@ To be confirmed against the first measured baseline (perf-baseline, #141; how to
 ## UX principles
 
 Source: user-collected design research on video-editor UX, condensed here (full transcript in
-`C:\Users\Kash\Downloads\simple-editor-plans\UX Design Tips for Video Editors.md`). The
+`%USERPROFILE%\Downloads\simple-editor-plans\UX Design Tips for Video Editors.md`). The
 one-line takeaway: **Progressive Fluidity** — a clean, automated surface for a beginner, with
 professional depth exactly one gesture or keystroke away. Never force a choice between "simple"
 and "powerful."

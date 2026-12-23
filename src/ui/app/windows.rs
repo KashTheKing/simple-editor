@@ -15,6 +15,7 @@ impl App {
                 r.request_focus();
             }
             let enter = r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+            cancel = r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Escape));
             ui.horizontal(|ui| {
                 if (ui.button("Save").clicked() || enter) && !name.trim().is_empty() {
                     done = Some(name.trim().to_string());
@@ -24,6 +25,7 @@ impl App {
                 }
             });
         });
+        crate::ui::esc_closes(ctx, &mut open);
         if done.is_some() || cancel || !open {
             done
         } else {
@@ -60,6 +62,7 @@ impl App {
                 ui.weak("Saved next to the source as <name>_converted.<ext> and added to the library.");
                 start = ui.button("Convert").clicked();
             });
+            crate::ui::esc_closes(ctx, &mut open);
             match (open, start) {
                 (_, true) => {
                     self.convert_dialog = None;
@@ -193,12 +196,7 @@ impl App {
                     self.thumbs.set_backend(b);
                 }
                 if self.settings.cache_mb != cache_before {
-                    self.player.set_cache_bytes(crate::playback::cache_budget_bytes(self.settings.cache_mb));
-                    if let Some(s) = self.source.as_mut() {
-                        s.player.set_cache_bytes(
-                            crate::playback::cache_budget_bytes(self.settings.cache_mb) / super::gpu::SOURCE_CACHE_DIV,
-                        );
-                    }
+                    health_ctl::reconcile(self);
                 }
                 if self.settings.context_menu != ctxmenu_before {
                     let r = if self.settings.context_menu {

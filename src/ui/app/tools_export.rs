@@ -270,7 +270,7 @@ pub(super) fn default_out_dir(app: &App) -> PathBuf {
     app.project_path
         .as_ref()
         .and_then(|p| p.parent().map(Path::to_path_buf))
-        .or_else(|| app.project.source_video.as_ref().and_then(|s| Path::new(s).parent().map(Path::to_path_buf)))
+        .or_else(|| app.project.source_video.as_ref().and_then(|s| crate::paths::folder(s)))
         .unwrap_or_else(|| app.download_dir())
 }
 
@@ -286,7 +286,7 @@ pub(crate) fn quick_export(
         return Err("Nothing to export - the timeline is empty".into());
     }
     if media::ffpipe::ffmpeg_exe().is_none() {
-        return Err("ffmpeg.exe not found".into());
+        return Err(crate::media::ffpipe::missing("ffmpeg.exe not found").into());
     }
     let target = match target {
         Some(t) => t,
@@ -321,7 +321,7 @@ pub(crate) fn quick_export(
     let (choice, label) = quick_choice(&target, &project, &app.settings, out.clone())?;
     if app.export.is_some() || !app.bake_jobs.is_empty() {
         if files::refuses_source(&app.project, &choice.opts.out_path) {
-            return Err("That file is a source of this project - use Overwrite Original Video (Ctrl+S) instead".into());
+            return Err(crate::hotkeys::words("That file is a source of this project - use Overwrite Original Video (Ctrl+S) instead").into());
         }
         app.export_queue.push_back(choice);
         app.toast(format!("Quick Export queued ({label}) - {} waiting", app.export_queue.len()));
@@ -336,7 +336,7 @@ pub(crate) fn quick_export(
 /// export path everything else uses; `frame_tick` runs stage 2 (filter) and the swap.
 pub(crate) fn start_bake(app: &mut App, ids: &[Id], kind: BakeKind) -> Result<(Arc<Progress>, PathBuf), String> {
     if media::ffpipe::ffmpeg_exe().is_none() {
-        return Err("ffmpeg.exe not found".into());
+        return Err(crate::media::ffpipe::missing("ffmpeg.exe not found").into());
     }
     if app.export.is_some() || !app.bake_jobs.is_empty() {
         return Err("An export or bake is already running - try again when it finishes".into());
@@ -839,7 +839,7 @@ pub(super) fn draw_pane(app: &mut App, ui: &mut egui::Ui, pane: Pane) -> bool {
         // the source-overwrite refusal runs again at pop time (start_export_choice); here it just saves
         // the user a wait
         Some((c, true)) if files::refuses_source(&app.project, &c.opts.out_path) => {
-            app.toast("That file is a source of this project - use Overwrite Original Video (Ctrl+S) instead");
+            app.toast(crate::hotkeys::words("That file is a source of this project - use Overwrite Original Video (Ctrl+S) instead"));
         }
         Some((c, true)) => {
             app.export_queue.push_back(c);
@@ -887,7 +887,7 @@ pub(super) fn quick_export_pane(app: &mut App) {
     };
     let Some(c) = choice else { return };
     if files::refuses_source(&app.project, &c.opts.out_path) {
-        app.toast("That file is a source of this project - use Overwrite Original Video (Ctrl+S) instead");
+        app.toast(crate::hotkeys::words("That file is a source of this project - use Overwrite Original Video (Ctrl+S) instead"));
         return;
     }
     let out = c.opts.out_path.clone();

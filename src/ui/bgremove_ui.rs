@@ -66,7 +66,7 @@ pub fn section(ui: &mut egui::Ui, project: &mut Project, id: Id, st: &State, und
             .add(egui::Slider::new(&mut bg.edge, -1.0..=1.0).fixed_decimals(2))
             .on_hover_text("Below 0 shrinks the matte (harder edge), above 0 feathers it");
         // one undo step per drag (or per click / typed value)
-        if r.drag_started() || (r.changed() && !r.dragged()) {
+        if crate::ui::edit_start(&r) {
             undo(project);
         }
         if r.changed() {
@@ -126,5 +126,27 @@ fn status(ui: &mut egui::Ui, bg: &BgRemoval, st: &State) {
             }
         }
         None => {}
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A typed Edge is one undo step.
+    #[test]
+    fn a_typed_edge_is_one_undo() {
+        let mut p = Project::new();
+        let mut c = crate::model::Clip::new(1, crate::model::ClipKind::Video, "v", 0.0, 2.0);
+        c.bg_removal = Some(BgRemoval::default());
+        p.tracks[0].clips.push(c);
+        let shown = format!("{:.2}", BgRemoval::default().edge);
+        let mut b = crate::ui::tests::Bench::new((p, 0), |s, ui| {
+            section(ui, &mut s.0, 1, &State { coverage: None, job: None }, &mut |_| s.1 += 1);
+        });
+        let at = b.text_at(&shown);
+        b.type_into(at, "0.25");
+        let edge = b.st.0.clip(1).unwrap().bg_removal.as_ref().unwrap().edge;
+        assert_eq!((format!("{edge:.2}"), b.st.1), ("0.25".into(), 1));
     }
 }

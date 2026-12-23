@@ -24,6 +24,22 @@ pub(super) struct Toast {
     pub(super) open_path: Option<PathBuf>,
     pub(super) action: Option<(String, Action)>,
     pub(super) progress: Option<Arc<Progress>>,
+    /// The undo step an Undo button is about, taken when the toast is first drawn (`undo_top`).
+    mark: Option<UndoTop>,
+    /// "Undid ..." / "Redid ...": the next one takes its place.
+    step: bool,
+}
+
+/// Which step Undo would take back: the top entry's snapshot and time. `None` = nothing to undo.
+pub(super) type UndoTop = Option<(usize, u64)>;
+
+pub(super) fn undo_top(undo: &[UndoEntry]) -> UndoTop {
+    undo.last().map(|e| (e.json.key(), e.at.to_bits()))
+}
+
+/// Would this toast's Undo take back something else by now: another edit, an undo or redo, another project?
+fn undo_toast_stale(mark: Option<UndoTop>, top: UndoTop) -> bool {
+    mark.is_some_and(|m| m != top)
 }
 
 impl Toast {
@@ -35,6 +51,8 @@ impl Toast {
             open_path: None,
             action: None,
             progress: None,
+            mark: None,
+            step: false,
         }
     }
 
@@ -46,6 +64,8 @@ impl Toast {
             open_path: Some(path.into()),
             action: None,
             progress: None,
+            mark: None,
+            step: false,
         }
     }
 
@@ -86,6 +106,12 @@ impl App {
         self.push_toast(Toast::new(msg).undo(undo));
     }
 
+    /// What Undo / Redo just did, in one toast however often it is pressed.
+    pub(super) fn toast_step(&mut self, msg: String) {
+        self.toasts.retain(|t| !t.step);
+        self.toasts.push(Toast { step: true, ..Toast::new(msg) });
+    }
+
     /// One `print` / `warn` line of a script run by `who`: a `warn` line (`scripting::WARN`) is a warning
     /// toast, a `print` line a plain one.
     pub(super) fn script_line_toast(&mut self, who: &str, line: &str) {
@@ -113,6 +139,7 @@ fn dedupe_push(toasts: &mut Vec<Toast>, mut t: Toast) {
         }
         if t.action.is_some() {
             existing.action = t.action.take();
+            existing.mark = None; // the newer edit's button
         }
         if t.progress.is_some() {
             existing.progress = t.progress.take();
@@ -122,9 +149,13 @@ fn dedupe_push(toasts: &mut Vec<Toast>, mut t: Toast) {
     toasts.push(t);
 }
 
+/// Where a message wraps.
+const TOAST_WIDTH: f32 = 340.0;
+
 /// WINDOW_DRAWER: renders every live toast, oldest first, bottom-right - verbatim behaviour from the
 /// pre-extraction inline block, plus the kind colour / Undo button / progress bar this workstream adds.
 pub(super) fn draw(app: &mut App, ctx: &egui::Context) {
+    drop_stale_undo(&mut app.toasts, undo_top(&app.undo));
     app.toasts.retain(|t| t.at.elapsed().as_secs_f32() < lifetime(t));
     if app.toasts.is_empty() {
         return;
@@ -137,6 +168,8 @@ pub(super) fn draw(app: &mut App, ctx: &egui::Context) {
         .anchor(egui::Align2::RIGHT_BOTTOM, [-12.0, -12.0])
         .order(egui::Order::Foreground)
         .show(ctx, |ui| {
+            // (an Area lays out in the width it had last time: a long message after a short one became a column)
+            ui.set_max_width(TOAST_WIDTH.min(ctx.content_rect().width() - 24.0));
             for t in &app.toasts {
                 egui::Frame::popup(ui.style()).show(ui, |ui| {
                     let color = match t.kind {
@@ -162,6 +195,9 @@ pub(super) fn draw(app: &mut App, ctx: &egui::Context) {
                             // a saved video, sound or picture: open it in its default program, or import it
                             if is_media_file(p) {
                                 if ui.small_button("Open").clicked() {
+                                    #[cfg(target_os = "macos")]
+                                    crate::mac::workspace::open(&p.to_string_lossy());
+                                    #[cfg(windows)]
                                     let _ = std::process::Command::new("explorer").arg(p).spawn();
                                 }
                                 if ui.small_button("Add to Project").clicked() {
@@ -197,6 +233,22 @@ pub(super) fn draw(app: &mut App, ctx: &egui::Context) {
         }
     }
     ctx.request_repaint_after(std::time::Duration::from_millis(500));
+}
+
+/// An Undo button only stays while it takes back the edit its toast tells about. The toast goes with it, unless
+/// it says more than that edit (a warning, a saved file).
+fn drop_stale_undo(toasts: &mut Vec<Toast>, top: UndoTop) {
+    toasts.retain_mut(|t| {
+        if !matches!(t.action, Some((_, Action::Undo))) {
+            return true;
+        }
+        if !undo_toast_stale(t.mark, top) {
+            t.mark.get_or_insert(top);
+            return true;
+        }
+        t.action = None;
+        t.open_path.is_some() || matches!(t.kind, ToastKind::Warn | ToastKind::Error)
+    });
 }
 
 /// A file the Library imports: video, audio or an image (not a project, preset or text file).
@@ -241,6 +293,28 @@ mod tests {
         assert!(lifetime(&Toast::new("x").kind(ToastKind::Warn)) > lifetime(&Toast::new("x")));
     }
 
+    /// A long message is not squeezed into the width the short one before it had.
+    #[test]
+    fn a_long_toast_after_a_short_one_keeps_its_width() {
+        let mut app = super::super::tests::test_app("toast-width");
+        let ctx = egui::Context::default();
+        ctx.set_fonts(crate::theme::test_fonts());
+        let mut width = |app: &mut App| {
+            for _ in 0..3 {
+                let screen = Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280.0, 800.0)));
+                let _ = ctx.run(egui::RawInput { screen_rect: screen, ..Default::default() }, |ctx| draw(app, ctx));
+            }
+            ctx.memory(|m| m.area_rect(egui::Id::new("toasts"))).unwrap().width()
+        };
+        app.toasts.clear();
+        app.push_toast(Toast::new("Hi"));
+        let short = width(&mut app);
+        app.toasts.clear();
+        app.push_toast(Toast::new("Little free space on the cache drive: lower the cache budget").kind(ToastKind::Warn));
+        let long = width(&mut app);
+        assert!(short < 120.0 && (250.0..=370.0).contains(&long), "{short} then {long}");
+    }
+
     /// Open / Add to Project are offered for saved media only.
     #[test]
     fn media_files_get_open_and_add() {
@@ -253,6 +327,49 @@ mod tests {
         assert!(!is_media_file(&json), "a layout is not media");
         assert!(!is_media_file(&dir), "a folder is not media");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The Undo of "Deleted 1 clip" goes with the first edit, undo or redo after it: it would take back that one.
+    #[test]
+    fn a_stale_undo_button_goes() {
+        let (mut undo, mut redo) = (Vec::new(), Vec::new());
+        push_undo_json(&mut undo, &mut redo, Project::new());
+        push_undo_json(&mut undo, &mut redo, Project::new());
+        let deleted = || vec![Toast::new("Deleted 1 clip").undo(Action::Undo)];
+        let mut toasts = deleted();
+        drop_stale_undo(&mut toasts, undo_top(&undo));
+        drop_stale_undo(&mut toasts, undo_top(&undo));
+        assert_eq!(toasts.len(), 1, "nothing happened since");
+        let top = undo.pop().unwrap(); // undone
+        drop_stale_undo(&mut toasts, undo_top(&undo));
+        assert!(toasts.is_empty(), "undone: the button is about the edit before it now");
+
+        undo.push(top);
+        toasts = deleted();
+        drop_stale_undo(&mut toasts, undo_top(&undo));
+        push_undo_json(&mut undo, &mut redo, Project::new());
+        // the same words again before the next draw: the newer edit's button, kept
+        dedupe_push(&mut toasts, Toast::new("Deleted 1 clip").undo(Action::Undo));
+        drop_stale_undo(&mut toasts, undo_top(&undo));
+        assert_eq!(toasts.len(), 1);
+        // the stack is full: every push drops the oldest entry and the length stays
+        while undo.len() < 200 {
+            push_undo_json(&mut undo, &mut redo, Project::new());
+        }
+        let mark = Some(undo_top(&undo));
+        push_undo_json(&mut undo, &mut redo, Project::new());
+        assert_eq!(undo.len(), 200);
+        assert!(undo_toast_stale(mark, undo_top(&undo)));
+        assert!(undo_toast_stale(mark, None), "another project");
+
+        // a warning keeps its words and loses the button; other actions are never stale
+        toasts = vec![Toast::new("2 files could not be copied").kind(ToastKind::Warn).undo(Action::Undo)];
+        toasts.push(Toast::new("The panels were laid out again").action("Reset", Action::ZoomFit));
+        drop_stale_undo(&mut toasts, undo_top(&undo));
+        undo.pop();
+        drop_stale_undo(&mut toasts, undo_top(&undo));
+        assert_eq!(toasts.len(), 2);
+        assert!(toasts[0].action.is_none() && toasts[1].action.is_some());
     }
 
     #[test]

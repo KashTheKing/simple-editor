@@ -24,6 +24,9 @@ timeline (clip names and file paths), so open it and check you are happy to shar
 app again it says what it was doing when it closed and offers to recover your work, with a file that caused
 the crash taken offline (see [Getting started](getting-started.mdx)).
 
+On a Mac the file is in `~/Library/Application Support/SimpleEditor`: in Finder choose **Go ▸ Go to Folder…** and paste
+that.
+
 ## If the window doesn't open or stays white
 
 Old graphics cards and some drivers can't start the editor's graphics. Simple Editor then asks
@@ -35,7 +38,8 @@ vsync off. Turn it on or off in **Settings ▸ Performance ▸ Compatibility gra
 If it still doesn't open, update the graphics driver. As a last resort, a software OpenGL works on any PC:
 put Mesa's `opengl32.dll` (the "llvmpipe" build for 64-bit Windows) in a folder named `compat-gl` next to
 `simple-editor.exe`, or in `%LOCALAPPDATA%\SimpleEditor\compat-gl`. Compatibility mode uses it when it is
-there. Everything then renders on the processor, so playback is slower.
+there. Everything then renders on the processor, so playback is slower. (This last part is for Windows: a Mac's
+graphics driver comes with macOS, so install any update that is waiting and restart instead.)
 
 ## Ideas and questions
 

@@ -14,6 +14,9 @@ use crate::mcp::tools::{ToolDef, ToolKind, ToolOutcome};
 use crate::model::ops::tracks::TrackFlag;
 use crate::model::ops::trim::{EditPoint, Side};
 
+/// Why `Project::ripple_trim_linked` refuses a picture trimmed without its sound, and the way round it.
+const LINKED_LONGER: &str = "its linked clip would be left longer, under the next one: trim that one first, without ripple";
+
 fn parse_side(s: &str) -> Result<Side, String> {
     match s {
         "Left" => Ok(Side::Left),
@@ -135,7 +138,7 @@ pub(super) fn dispatch(app: &mut App, name: &str, args: &Value) -> Option<Result
                 if app.project.ripple_trim(id, start, edge, ripple) {
                     Ok(json!({"ok": true}))
                 } else {
-                    Err("trim refused (locked track, asset boundary, or blocked by a neighbour)".into())
+                    Err(format!("trim refused (locked track, asset boundary, blocked by a neighbour, or {LINKED_LONGER})"))
                 }
             }
             "timeline.roll" => {
@@ -190,7 +193,7 @@ pub(super) fn dispatch(app: &mut App, name: &str, args: &Value) -> Option<Result
                 if app.project.extend_edit(&EditPoint { track, t, side }, to) {
                     Ok(json!({"ok": true}))
                 } else {
-                    Err("could not extend that edit point".into())
+                    Err(format!("could not extend that edit point (locked track, asset boundary, no clip there, or {LINKED_LONGER})"))
                 }
             }
             "timeline.splice" | "timeline.overwrite" => {
@@ -334,7 +337,7 @@ pub const TOOLS: &[ToolDef] = &[
     row!("timeline.close_gap", ToolKind::Mutate, "Close the gap under (track, t) - ripple tracks only.", &["track:integer:true:", "t:number:true:"]),
     row!("timeline.mark", ToolKind::Mutate, "Set in/out to a clip's [start,end) - defaults to the clip under the playhead. Returns {in,out}.", &["clip_id:integer:false:default: clip under playhead"]),
     row!("timeline.in_out", ToolKind::Read, "Current in_point/out_point (null if unset).", &[]),
-    row!("timeline.ripple_trim", ToolKind::Mutate, "Trim one edge of a clip; ripple=true shifts downstream ripple-tracked clips (end edge) or just carries markers/cues (start edge).", &["clip_id:integer:true:", "start:boolean:true:trim the start edge?", "edge:number:true:new edge time", "ripple:boolean:false:"]),
+    row!("timeline.ripple_trim", ToolKind::Mutate, "Trim one edge of a clip; ripple=true shifts downstream ripple-tracked clips (end edge) or just carries markers/cues (start edge). The linked clip stays as it is: when a clip gets shorter, trim its linked one first, without ripple.", &["clip_id:integer:true:", "start:boolean:true:trim the start edge?", "edge:number:true:new edge time", "ripple:boolean:false:"]),
     row!("timeline.roll", ToolKind::Mutate, "Move a shared cut; total length of the two clips is unchanged.", &["right_clip_id:integer:true:", "cut:number:true:"]),
     row!("timeline.slip", ToolKind::Mutate, "Change the source window in place (start/duration unchanged).", &["clip_ids:array:true:", "dsrc:number:true:source seconds"]),
     row!("timeline.slide", ToolKind::Mutate, "Move a clip; its immediate neighbours absorb the change.", &["clip_id:integer:true:", "dt:number:true:"]),

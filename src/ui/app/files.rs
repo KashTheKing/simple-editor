@@ -1,5 +1,12 @@
 use super::*;
 
+/// A project nobody named takes the name of the file it is saved in (the Inspector, and what Export suggests).
+fn name_after_file(name: &mut String, file: &std::path::Path) {
+    if name == "Untitled" {
+        *name = file.file_stem().map_or(std::mem::take(name), |s| s.to_string_lossy().into_owned());
+    }
+}
+
 impl App {
     pub(super) fn open_path(&mut self, path: &Path) {
         if path.is_dir() {
@@ -167,11 +174,12 @@ impl App {
             .set_file_name(format!("{}.{PROJECT_EXT}", self.project.name));
         if let Some(dir) = self.project_path.as_ref().and_then(|p| p.parent()) {
             d = d.set_directory(dir);
-        } else if let Some(dir) = self.project.source_video.as_ref().and_then(|p| Path::new(p).parent()) {
+        } else if let Some(dir) = self.project.source_video.as_ref().and_then(|p| crate::paths::folder(p)) {
             d = d.set_directory(dir);
         }
         match d.save_file() {
             Some(p) => {
+                name_after_file(&mut self.project.name, &p);
                 self.project_path = Some(p);
                 self.save_project()
             }
@@ -228,6 +236,9 @@ impl App {
             let srt = crate::engine::subtitles::to_srt(&self.project.subtitles);
             let _ = std::fs::write(dir.join(format!("{}.srt", self.project.name)), srt);
         }
+        #[cfg(target_os = "macos")]
+        crate::mac::workspace::open(&dir.to_string_lossy());
+        #[cfg(windows)]
         let _ = std::process::Command::new("explorer").arg(&dir).spawn();
     }
 
@@ -242,24 +253,6 @@ impl App {
         }
     }
 
-    /// Ask to save unsaved changes, non-blocking: if the project isn't dirty, `on_yes` runs immediately
-    /// (synchronously, same frame); otherwise a Save/Discard/Cancel confirm window is queued and
-    /// `on_yes` runs on a LATER frame once it resolves Save (and the save succeeded) or Discard - never
-    /// on Cancel. Replaces the old blocking `confirm_discard() -> bool`.
-    pub(crate) fn confirm_discard_then(&mut self, on_yes: impl FnOnce(&mut App) + 'static) {
-        if !self.dirty || self.still_clean() {
-            on_yes(self);
-            return;
-        }
-        // Yes saves a .sedit (the video itself only changes via Save / Overwrite Original Video) - say so
-        let msg = if self.project_path.is_some() {
-            "Save changes to the project?"
-        } else {
-            "Save changes as a project file (.sedit)?"
-        };
-        confirm::ask_discard(msg, on_yes);
-    }
-
     /// Marked dirty, but the project equals how it was opened or last saved (a fresh project nobody
     /// touched, an edit that was undone, a no-op tweak): clears `dirty` and says so. Serialising the
     /// project here is fine: it only runs when a save prompt is about to show.
@@ -272,6 +265,12 @@ impl App {
     }
 
     pub(super) fn ffmpeg_missing(&mut self) -> bool {
+        #[cfg(target_os = "macos")]
+        if media::ffpipe::ffmpeg_exe().is_none() {
+            programs_ctl::offer(crate::mac::programs::Program::Ffmpeg);
+            return true;
+        }
+        #[cfg(windows)]
         if media::ffpipe::ffmpeg_exe().is_none() {
             self.toast(
                 "ffmpeg.exe not found - install FFmpeg (winget install Gyan.FFmpeg) or set its folder in Settings",
@@ -351,7 +350,7 @@ impl App {
         }
         // writing over a file the player/decoders are reading from is the Overwrite path's job (release + reopen)
         if refuses_source(&self.project, &choice.opts.out_path) {
-            self.toast("That file is a source of this project - use Overwrite Original Video (Ctrl+S) instead");
+            self.toast(crate::hotkeys::words("That file is a source of this project - use Overwrite Original Video (Ctrl+S) instead"));
             return None;
         }
         self.player.pause();
@@ -405,7 +404,7 @@ impl App {
         let mut d = rfd::FileDialog::new()
             .add_filter(&format!("{} (same container)", ext.to_uppercase()), &[ext.as_str()])
             .set_file_name(format!("{}_cut.{ext}", project.name));
-        if let Some(dir) = src.as_ref().and_then(|p| Path::new(p).parent()) {
+        if let Some(dir) = src.as_ref().and_then(|p| crate::paths::folder(p)) {
             d = d.set_directory(dir);
         }
         let Some(out) = d.save_file() else { return };
@@ -546,7 +545,9 @@ impl App {
             if prog.is_cancelled() {
                 // ws:forum-export: Retry in Software's own cancel keeps the queue and starts the retry
                 if !export_fix::retrying(self) {
-                    self.toast("Export cancelled");
+                    export_fix::note(self, export_fix::Ended::Cancelled, &hook_path, "", None);
+                    let name = hook_path.file_name().unwrap_or_default().to_string_lossy();
+                    self.toast(format!("Export cancelled: {name}"));
                     self.export_queue.clear(); // a cancel means "stop", not "start the next one"
                 }
             } else {
@@ -572,10 +573,11 @@ impl App {
                 }
                 let took = crate::ui::duration_text(prog.elapsed().as_secs_f64());
                 let queued = self.export_queue.len();
+                let name = path.file_name().unwrap_or_default().to_string_lossy();
                 let msg = if queued > 0 {
-                    format!("Export finished in {took} - {queued} more queued")
+                    format!("{name} exported in {took} - {queued} more queued")
                 } else {
-                    format!("Export finished in {took}")
+                    format!("{name} exported in {took}")
                 };
                 if let Some(p) = &play {
                     quick_export::open_in_player(p);
@@ -597,7 +599,9 @@ impl App {
                 // ws:quick-export: original kept as <name>.bak until the atomic rename succeeds
                 match quick_export::swap_with_backup(&temp, &original) {
                     Ok(()) => {
-                        self.toast_with_folder("Saved over the original video", original.clone());
+                        let name = original.file_name().unwrap_or_default().to_string_lossy();
+                        self.toast_with_folder(format!("Saved over the original video {name}"), original.clone());
+                        export_fix::note(self, export_fix::Ended::Done, &original, "Saved over the original video", None);
                         // in-memory peaks are keyed by path only and the file behind it just changed
                         self.waveforms.clear();
                         self.open_media(&original);
@@ -609,11 +613,16 @@ impl App {
                         // the original is untouched: keep the edit as a visible copy, never hidden leftovers
                         let name = original.file_name().unwrap_or_default().to_string_lossy().into_owned();
                         match quick_export::keep_as_copy(&temp, &original) {
-                            Ok(copy) => self.toast_with_folder(
-                                format!("{name} is open in another program, so it wasn't replaced. Your edit is saved as {}", copy.file_name().unwrap_or_default().to_string_lossy()),
-                                copy,
-                            ),
-                            Err(_) => self.toast(format!("Couldn't replace {name} ({e}); your edit is at {}", temp.display())),
+                            Ok(copy) => {
+                                let msg = format!("{name} is open in another program, so it wasn't replaced. Your edit is saved as {}", copy.file_name().unwrap_or_default().to_string_lossy());
+                                export_fix::note(self, export_fix::Ended::Done, &copy, msg.clone(), None);
+                                self.toast_with_folder(msg, copy);
+                            }
+                            Err(_) => {
+                                let msg = format!("Couldn't replace {name} ({e}); your edit is at {}", temp.display());
+                                export_fix::note(self, export_fix::Ended::Failed, &original, msg.clone(), None);
+                                self.toast(msg);
+                            }
                         }
                         self.player.set_project(&self.project);
                     }
@@ -653,6 +662,7 @@ impl App {
                 ui.weak(format!("{} running", self.downloads.len()));
             });
         });
+        crate::ui::esc_closes(ctx, &mut open);
         match (open, start) {
             (_, true) => {
                 // ---- feat/reference-clips ----
@@ -688,6 +698,8 @@ impl App {
         let flag = self.ytdlp_available.clone();
         let ctx = ctx.clone();
         std::thread::spawn(move || {
+            #[cfg(target_os = "macos")]
+            crate::mac::shellpath::path(true); // where pip / pipx put it is in the shell's PATH
             let found = media::ytdlp::exe().is_some();
             flag.store(found, std::sync::atomic::Ordering::Relaxed);
             ctx.request_repaint(); // the Library button appears without waiting for the next input
@@ -702,6 +714,9 @@ impl App {
         range: Option<(f64, f64)>,
     ) -> Option<Arc<crate::engine::export::Progress>> {
         if !self.ytdlp_available.load(std::sync::atomic::Ordering::Relaxed) {
+            #[cfg(target_os = "macos")]
+            programs_ctl::offer(crate::mac::programs::Program::YtDlp);
+            #[cfg(windows)]
             self.toast("yt-dlp not found - set its folder in Settings");
             return None;
         }
@@ -854,6 +869,7 @@ impl App {
             ui.add_space(4.0);
             start = ui.button("Compress").clicked();
         });
+        crate::ui::esc_closes(ctx, &mut open);
         if start {
             self.start_compress(&c);
             return; // window closes; the job window takes over
@@ -964,6 +980,15 @@ mod tests {
         );
     }
 
+    #[test]
+    fn a_first_save_names_the_project() {
+        let mut name = crate::model::Project::new().name;
+        super::name_after_file(&mut name, std::path::Path::new("/x/trip.sedit"));
+        assert_eq!(name, "trip");
+        super::name_after_file(&mut name, std::path::Path::new("/x/copy.sedit"));
+        assert_eq!(name, "trip", "a name somebody gave stays");
+    }
+
     /// Every New entry point goes through `new_project` (save prompt + a real replace), and replacing
     /// the project also closes the old one's Source monitor.
     #[test]
@@ -984,30 +1009,11 @@ mod tests {
     fn an_unchanged_project_never_asks_to_save() {
         let a = crate::model::Project::new();
         assert_eq!(a.to_json(), crate::model::Project::new().to_json(), "a fresh project serialises the same every time");
-        let body = fn_body(include_str!("files.rs"), "pub(crate) fn confirm_discard_then(");
-        assert!(body.contains("self.still_clean()"));
         let set = fn_body(include_str!("mod.rs"), "fn set_project(");
         assert!(set.contains("self.saved = Some(self.project.to_json())"));
         let save = fn_body(include_str!("files.rs"), "pub(crate) fn save_project(");
         assert!(save.contains("self.saved = Some(self.project.to_json())"));
-        assert!(include_str!("mod.rs").contains("self.dirty && !self.still_clean()"), "closing the window too");
-    }
-
-    #[test]
-    fn confirm_discard_then_runs_continuation_without_blocking() {
-        let src = include_str!("files.rs");
-        let body = fn_body(src, "pub(crate) fn confirm_discard_then(");
-        assert!(
-            body.contains("if !self.dirty") && body.contains("on_yes(self)"),
-            "a clean project must run the continuation immediately, not queue a confirm window"
-        );
-        assert!(
-            body.contains("confirm::ask_discard("),
-            "a dirty project must queue a non-blocking Save/Discard/Cancel window, never a blocking dialog"
-        );
-        // the crate-wide grep for the removed blocking-dialog API (see the PR body's verification
-        // checklist) covers the "never blocks" property globally; not duplicated here as a literal
-        // string, since that string would itself trip that same grep.
+        assert_eq!(include_str!("close_ctl.rs").matches("self.dirty && !self.still_clean()").count(), 2, "leaving and closing");
     }
 
     // ---- ws:export-deliver ----

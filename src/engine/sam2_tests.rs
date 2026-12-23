@@ -80,7 +80,7 @@ fn the_shipped_manifest_parses() {
     for f in MODEL_FILES {
         assert!(m.parts.iter().any(|p| p.path == format!("models/{f}")), "{f} is downloaded");
     }
-    assert!(m.parts.iter().any(|p| p.path == EXE), "the helper");
+    assert!(m.parts.iter().any(|p| p.path == "se-sam2.exe"), "the helper");
     assert!(m.parts.iter().any(|p| p.take.iter().any(|t| t.1 == "onnxruntime.dll")), "the runtime");
     assert!(m.parts.iter().any(|p| p.take.iter().any(|t| t.1 == "DirectML.dll")), "DirectML");
 }
@@ -258,7 +258,7 @@ fn install_from_a_folder_library_checks_every_part() {
     let bin = tmp("bin");
     std::fs::create_dir_all(lib.join("bin")).unwrap();
     let mut files = Vec::new();
-    for (name, body) in [("se-sam2.exe", "x"), ("onnxruntime.dll", "y")] {
+    for (name, body) in [(EXE, "x"), ("onnxruntime.dll", "y")] {
         let f = lib.join("bin").join(name);
         std::fs::write(&f, body).unwrap();
         let sha = blitz::sha256_of(&f).unwrap();

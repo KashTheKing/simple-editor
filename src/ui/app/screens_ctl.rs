@@ -15,6 +15,10 @@ use crate::ui::screens::{self, Monitor};
 /// How often a drawn frame re-reads the monitors (a monitor added or removed).
 const RECHECK: Duration = Duration::from_secs(3);
 
+/// How many looks a monitor may be missing before its windows fold back. A Mac's take a moment to come back after
+/// sleep.
+const PATIENCE: u32 = if cfg!(target_os = "macos") { 3 } else { 0 };
+
 /// Multi-screen state on `App`.
 #[derive(Default)]
 pub(crate) struct ScreensState {
@@ -22,6 +26,8 @@ pub(crate) struct ScreensState {
     /// Connected monitors, Screen 1 (the main window's) first.
     pub monitors: Vec<Monitor>,
     checked: Option<Instant>,
+    /// Looks in a row that missed one of `monitors` (`PATIENCE`).
+    missed: u32,
 }
 
 fn key(count: u8, page: &str) -> String {
@@ -85,10 +91,22 @@ pub(super) fn set_mode(app: &mut App, n: u8) {
     }
 }
 
+/// Desktop units (`Monitor::rect`'s) per egui point: pixels on Windows, so the window's whole scale.
+#[cfg(windows)]
+fn desktop_scale(ppp: f32, _zoom: f32) -> f32 {
+    ppp
+}
+
+/// Desktop units (`Monitor::rect`'s) per egui point: points already on macOS, so only the UI zoom.
+#[cfg(target_os = "macos")]
+fn desktop_scale(_ppp: f32, zoom: f32) -> f32 {
+    zoom
+}
+
 /// The main window's centre in desktop pixels (what decides which monitor is Screen 1).
 fn main_centre(ctx: &egui::Context) -> Option<(i32, i32)> {
     let r = ctx.input(|i| i.viewport().outer_rect)?;
-    let ppp = ctx.pixels_per_point();
+    let ppp = desktop_scale(ctx.pixels_per_point(), ctx.zoom_factor());
     Some(((r.center().x * ppp) as i32, (r.center().y * ppp) as i32))
 }
 
@@ -142,29 +160,47 @@ pub(super) fn tick(app: &mut App, ctx: &egui::Context) {
     let due = app.screens.checked.is_none_or(|t| t.elapsed() >= RECHECK);
     if due {
         app.screens.checked = Some(Instant::now());
-        let before = app.screens.monitors.clone();
-        app.screens.monitors = screens::ordered(screens::monitors(), main_centre(ctx));
-        let now = &app.screens.monitors;
-        let names = |v: &[Monitor]| v.iter().map(|m| m.name.clone()).collect::<Vec<_>>();
-        if names(&before) != names(now) {
-            // a monitor came or went: re-place every window (a missing monitor folds its window back)
-            for s in &mut app.layout.screens {
-                s.place = None;
-            }
-            // never a modal: the welcome wizard asks on a first run; later a toast offers the choice once
-            // per monitor count (shown = answered, as the setup window's Not now was)
-            let answered = app.settings.screens_answered;
-            let ask = screens::prompt(now.len(), crate::winpos::quiet(), answered).filter(|_| app.onboarding.is_none());
-            if let Some(n) = ask.filter(|&n| n != app.settings.screen_mode) {
-                app.settings.screens_answered = answered.max(now.len() as u8);
-                app.settings.save();
-                let msg = format!("{} monitors connected", now.len());
-                app.push_toast(super::feedback::Toast::new(msg).action(&format!("Use {n} screens…"), Action::ScreenSetup));
-            }
-        }
+        #[cfg(windows)]
+        let asleep = false;
+        #[cfg(target_os = "macos")]
+        let asleep = crate::mac::screen::asleep();
+        look(app, ctx, screens::ordered(screens::monitors(), main_centre(ctx)), asleep);
     }
-    place_windows(app, ctx.pixels_per_point());
+    place_windows(app, desktop_scale(ctx.pixels_per_point(), ctx.zoom_factor()));
     audio_page_note(app);
+}
+
+/// The monitors that are there now; `asleep`: one of them is dark.
+fn look(app: &mut App, ctx: &egui::Context, now: Vec<Monitor>, asleep: bool) {
+    let gone = app.screens.monitors.iter().any(|m| !now.iter().any(|n| n.name == m.name));
+    if gone && PATIENCE > 0 && (asleep || now.is_empty() || app.screens.missed < PATIENCE) {
+        if !asleep && !now.is_empty() {
+            app.screens.missed += 1;
+            ctx.request_repaint_after(RECHECK); // (`PATIENCE` times at most)
+        }
+        return;
+    }
+    app.screens.missed = 0;
+    let before = std::mem::replace(&mut app.screens.monitors, now);
+    let now = &app.screens.monitors;
+    let names = |v: &[Monitor]| v.iter().map(|m| m.name.clone()).collect::<Vec<_>>();
+    if names(&before) == names(now) {
+        return;
+    }
+    // a monitor came or went: re-place every window (a missing monitor folds its window back)
+    for s in &mut app.layout.screens {
+        s.place = None;
+    }
+    // never a modal: the welcome wizard asks on a first run; later a toast offers the choice once
+    // per monitor count (shown = answered, as the setup window's Not now was)
+    let answered = app.settings.screens_answered;
+    let ask = screens::prompt(now.len(), crate::winpos::quiet(), answered).filter(|_| app.onboarding.is_none());
+    if let Some(n) = ask.filter(|&n| n != app.settings.screen_mode) {
+        app.settings.screens_answered = answered.max(now.len() as u8);
+        app.settings.save();
+        let msg = format!("{} monitors connected", now.len());
+        app.push_toast(super::feedback::Toast::new(msg).action(&format!("Use {n} screens…"), Action::ScreenSetup));
+    }
 }
 
 /// The Audio page has a new default; a saved Audio layout is kept, so say once how to get the new one.
@@ -185,17 +221,23 @@ fn audio_page_note(app: &mut App) {
 /// A tab let go outside the main window: onto the screen under the mouse (a new window there if the page
 /// has none yet); on the main window's own monitor it undocks into a window of its own instead.
 pub(super) fn drop_outside(app: &mut App, pane: Pane, ppp: f32) {
+    #[cfg(target_os = "macos")]
+    let Some(p) = crate::mac::input::cursor().map(|(x, y)| egui::pos2(x as f32, y as f32)) else { return };
+    #[cfg(windows)]
     use windows::Win32::Foundation::POINT;
+    #[cfg(windows)]
     use windows::Win32::UI::WindowsAndMessaging::GetCursorPos;
+    #[cfg(windows)]
     let mut p = POINT::default();
+    #[cfg(windows)]
     if unsafe { GetCursorPos(&mut p) }.is_err() {
         return;
     }
-    match screens::screen_at(&app.screens.monitors, (p.x, p.y)) {
+    match screens::screen_at(&app.screens.monitors, (p.x as i32, p.y as i32)) {
         Some(n) if n > 1 => app.layout.move_to_screen(pane, n),
         _ => {
             app.layout.popout(pane);
-            let ppp = ppp.max(0.1);
+            let ppp = desktop_scale(ppp, app.settings.ui_scale).max(0.1);
             let at = [p.x as f32 / ppp - 40.0, p.y as f32 / ppp - 12.0, 800.0, 500.0];
             app.layout.set_popped_rect(pane, at);
         }
@@ -335,6 +377,37 @@ mod tests {
         assert!(layout_ctl::swap_page(&mut l, &mut s, &mut u, &mut r, "Audio"));
         assert_eq!(l.screen_of(Pane::Timeline), Some(0), "the Audio page's Timeline is on Screen 2");
         assert!(l.is_visible(Pane::Voiceover) && l.screen_of(Pane::Voiceover).is_none());
+    }
+
+    /// Displays that sleep during a long export, or take a moment to come back, keep their windows. One that was
+    /// unplugged gives them up after a few looks.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_dark_monitor_keeps_its_window() {
+        let (mut app, ctx) = (super::super::tests::test_app("dark-screen"), egui::Context::default());
+        let mon = |n: &str| Monitor { name: n.into(), rect: [0, 0, 10, 10], work: [0, 0, 10, 10], primary: n == "a" };
+        let (a, b) = (mon("a"), mon("b"));
+        look(&mut app, &ctx, vec![a.clone(), b.clone()], false);
+        swap_screen_mode(&mut app.layout, &mut app.settings, 2);
+        let placed = Some([1.0, 2.0, 3.0, 4.0]);
+        app.layout.screens[0].place = placed;
+        let kept = |app: &App| app.layout.screens[0].place == placed && app.screens.monitors.len() == 2;
+        for _ in 0..50 {
+            look(&mut app, &ctx, vec![], true);
+            look(&mut app, &ctx, vec![], false);
+            look(&mut app, &ctx, vec![a.clone()], true);
+            assert!(kept(&app), "asleep");
+        }
+        look(&mut app, &ctx, vec![a.clone()], false);
+        assert!(kept(&app), "it may still be waking up");
+        look(&mut app, &ctx, vec![a.clone(), b.clone()], false);
+        for _ in 0..PATIENCE {
+            assert!(kept(&app));
+            look(&mut app, &ctx, vec![a.clone()], false);
+        }
+        assert!(kept(&app));
+        look(&mut app, &ctx, vec![a.clone()], false);
+        assert_eq!((app.layout.screens[0].place, app.screens.monitors.len()), (None, 1), "gone");
     }
 
     /// A screen window whose monitor is missing folds back: its panes reappear in the main window where

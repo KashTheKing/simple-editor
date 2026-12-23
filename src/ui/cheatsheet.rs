@@ -23,6 +23,10 @@ pub(crate) struct Section {
 pub(crate) fn sections(hotkeys: &Hotkeys, filter: &str) -> Vec<Section> {
     let f = filter.trim().to_lowercase();
     let keep = |(what, how): &(String, String)| {
+        #[cfg(target_os = "macos")] // "cmd shift z" finds ⇧⌘Z
+        if crate::mac::keys::search(how, &f) {
+            return true;
+        }
         f.is_empty() || what.to_lowercase().contains(&f) || how.to_lowercase().contains(&f)
     };
     let mut out: Vec<Section> = hotkeys::grouped()
@@ -34,7 +38,7 @@ pub(crate) fn sections(hotkeys: &Hotkeys, filter: &str) -> Vec<Section> {
             Section { title, rows, keys: true }
         })
         .collect();
-    let fixed = RESERVED.iter().map(|&(name, m, k)| (name.to_string(), Hotkeys::format(&KeyboardShortcut::new(m, k))));
+    let fixed = RESERVED.iter().map(|&(name, m, k)| (name.to_string(), Hotkeys::show(&KeyboardShortcut::new(m, k))));
     out.push(Section { title: "Keys outside the table", rows: fixed.filter(keep).collect(), keys: true });
     out.push(Section { title: "Mouse", rows: mouse_rows().into_iter().filter(keep).collect(), keys: false });
     out.retain(|s| !s.rows.is_empty());
@@ -102,7 +106,7 @@ fn mouse_rows() -> Vec<(String, String)> {
                 .filter(|(on, _)| *on)
                 .map(|(_, s)| *s)
                 .collect();
-            let how = format!("{pre}{verb} {noun}");
+            let how = hotkeys::words_of(format!("{pre}{verb} {noun}"));
             rows.push((what.to_string(), how.clone()));
             let mag = arm(m, zone, magnetic, Tool::Select).filter(|&mg| mg != g).and_then(gesture_text);
             if let Some((what, _)) = mag {
@@ -121,7 +125,7 @@ fn mouse_rows() -> Vec<(String, String)> {
         ("Scroll the timeline sideways", "Shift+scroll"),
         ("Make a track taller or shorter", "Alt+scroll"),
     ] {
-        rows.push((what.to_string(), how.to_string()));
+        rows.push((what.to_string(), hotkeys::words(how).to_string()));
     }
     rows
 }
@@ -208,6 +212,7 @@ pub fn show(ctx: &egui::Context, hotkeys: &Hotkeys, open: &mut bool) {
         },
     );
     ctx.data_mut(|d| d.insert_temp(search_id, filter));
+    crate::ui::esc_closes(ctx, &mut still_open);
     *open = still_open;
 }
 
@@ -224,6 +229,24 @@ mod tests {
             let _ = ctx.run(egui::RawInput::default(), |ctx| show(ctx, &hk, &mut open));
         }
         assert!(open);
+    }
+
+    /// Esc leaves the search box first, then closes the window.
+    #[test]
+    fn esc_closes_the_sheet() {
+        use crate::ui::menu::typed;
+        let (ctx, hk) = (egui::Context::default(), Hotkeys::defaults());
+        let mut open = true;
+        let mut draw = |ctx: &egui::Context| show(ctx, &hk, &mut open);
+        typed::frame(&ctx, vec![], &mut draw);
+        typed::press(&ctx, egui::Key::Tab, &mut draw);
+        while !crate::ui::typing(&ctx) {
+            typed::press(&ctx, egui::Key::Tab, &mut draw); // on to the search box
+        }
+        typed::press(&ctx, egui::Key::Escape, &mut draw);
+        assert!(ctx.memory(|m| m.focused()).is_none());
+        typed::press(&ctx, egui::Key::Escape, &mut draw);
+        assert!(!open);
     }
 
     /// Every Action is listed exactly once, under its own group, bound ones ahead of unbound ones.
@@ -253,7 +276,7 @@ mod tests {
         let rows = |title: &str| all.iter().find(|s| s.title == title).map(|s| s.rows.clone()).unwrap_or_default();
         let fixed = rows("Keys outside the table");
         for want in [("Cycle shape tool", "Shift+S"), ("Redo (alias)", "Ctrl+Y"), ("Exit fullscreen", "Escape")] {
-            assert!(fixed.iter().any(|(w, h)| w == want.0 && h == want.1), "{want:?} in {fixed:?}");
+            assert!(fixed.iter().any(|(w, h)| w == want.0 && h == hotkeys::words(want.1)), "{want:?} in {fixed:?}");
         }
         let mouse = rows("Mouse");
         for (what, how) in [
@@ -269,7 +292,7 @@ mod tests {
             ("Insert, pushing later clips right", "Ctrl+drop from the Library"),
             ("Select the outgoing side", "Ctrl+click cut"),
         ] {
-            assert!(mouse.iter().any(|(w, h)| w == what && h == how), "missing {how} = {what}");
+            assert!(mouse.iter().any(|(w, h)| w == what && h == hotkeys::words(how)), "missing {how} = {what}");
         }
         // Ctrl / Shift don't change a clip drag, so there's no second "Move" row for them
         assert_eq!(mouse.iter().filter(|(w, _)| w == "Move").count(), 1);
@@ -283,7 +306,7 @@ mod tests {
         assert!(hits.iter().any(|s| s.title == "Mouse"), "gestures are searchable too");
         let by_key = sections(&hk, "ctrl+shift+z");
         assert_eq!(by_key.len(), 1);
-        assert_eq!(by_key[0].rows, vec![(Action::Redo.label().to_string(), "Ctrl+Shift+Z".to_string())]);
+        assert_eq!(by_key[0].rows, vec![(Action::Redo.label().to_string(), hk.text(Action::Redo))]);
         assert!(sections(&hk, "zzzz nothing").is_empty());
     }
 
@@ -292,9 +315,9 @@ mod tests {
         let hk = Hotkeys::defaults();
         let md = markdown(&hk);
         assert!(md.starts_with("---\ntitle: Keyboard shortcuts\n"));
-        assert!(md.contains(&format!("| {} | <kbd>Ctrl+Shift+Z</kbd> |\n", Action::Redo.label())));
+        assert!(md.contains(&format!("| {} | <kbd>{}</kbd> |\n", Action::Redo.label(), hk.text(Action::Redo))));
         assert!(
-            md.contains("| Slip (the content slides, the clip stays) | Alt+drag clip |\n"),
+            md.contains(&format!("| Slip (the content slides, the clip stays) | {} |\n", hotkeys::words("Alt+drag clip"))),
             "mouse rows are plain text"
         );
         let rows: usize = sections(&hk, "").iter().map(|s| s.rows.len()).sum();

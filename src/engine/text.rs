@@ -11,10 +11,16 @@
 
 use crate::media::Frame;
 use crate::model::{TextStyle, BOX_BAR, BOX_LINES};
+#[cfg_attr(not(windows), allow(unused_imports))]
 use ab_glyph::{point, Font, FontArc, FontVec, Glyph, GlyphId, OutlinedGlyph, PxScale, ScaleFont};
+#[cfg_attr(not(windows), allow(unused_imports))]
 use fontdb::{Database, Family, Query, Style, Weight, ID};
 use std::collections::HashMap;
 use std::sync::Arc;
+
+#[cfg(target_os = "macos")]
+#[path = "text_mac.rs"]
+pub mod mac;
 
 /// Fonts shipped inside the exe (SIL Open Font License 1.1, see `assets/fonts/OFL-*.txt`): static
 /// Bold Latin subsets made from the upstream variable fonts. TikTok Sans for the TikTok text styles,
@@ -63,9 +69,12 @@ pub struct TextRasterizer {
     families: Vec<String>,
     loaded: bool,
     db: Database,
+    #[cfg_attr(not(windows), allow(dead_code))]
     fonts: HashMap<ID, Option<FontArc>>,
     /// User font file paths already loaded (or attempted), so repeat calls are cheap.
     user_fonts: Vec<String>,
+    #[cfg(target_os = "macos")]
+    mac: mac::Mac,
 }
 
 impl Default for TextRasterizer {
@@ -84,6 +93,8 @@ impl TextRasterizer {
             db: Database::new(),
             fonts: HashMap::new(),
             user_fonts: Vec::new(),
+            #[cfg(target_os = "macos")]
+            mac: Default::default(),
         }
     }
     /// Scan system fonts (≈100 ms). Idempotent.
@@ -123,6 +134,8 @@ impl TextRasterizer {
             self.db.faces().filter_map(|f| f.families.first().map(|(n, _)| n.clone())).collect();
         fams.sort();
         fams.dedup();
+        #[cfg(target_os = "macos")]
+        fams.retain(|f| mac::listed(f));
         self.families = fams;
     }
     pub fn is_loaded(&self) -> bool {
@@ -157,8 +170,19 @@ impl TextRasterizer {
         frame
     }
 
+    #[cfg(target_os = "macos")]
+    fn font_for(&mut self, family: &str, bold: bool, italic: bool) -> Option<FontArc> {
+        self.mac_font(family, bold, italic)
+    }
+    #[cfg(target_os = "macos")]
+    #[allow(dead_code)] // `resolved_family` asks, and only tests ask that
+    fn face_for(&self, family: &str, bold: bool, italic: bool) -> Option<ID> {
+        self.mac_face(family, bold, italic).map(|(id, _)| id)
+    }
+
     /// Resolve a font by family name + weight/style (used for the base style and for any span that
     /// overrides font/bold/italic). Unknown family falls back to the first loaded face, same as before.
+    #[cfg(windows)]
     fn font_for(&mut self, family: &str, bold: bool, italic: bool) -> Option<FontArc> {
         let id = self.face_for(family, bold, italic)?;
         let db = &self.db;
@@ -174,6 +198,7 @@ impl TextRasterizer {
 
     /// The face a family list resolves to: "Pricedown, Impact" is the first one installed (a font a
     /// template may not ship, then a stand-in), then any sans font, then the first face loaded.
+    #[cfg(windows)]
     fn face_for(&self, family: &str, bold: bool, italic: bool) -> Option<ID> {
         let mut families: Vec<Family> = family.split(',').map(str::trim).filter(|f| !f.is_empty()).map(Family::Name).collect();
         families.push(Family::SansSerif);
@@ -209,6 +234,8 @@ impl TextRasterizer {
         let sf = font.as_scaled(PxScale::from(sz * font.height_unscaled() / upm));
         let ps = sf.scale();
         let mut edges = Vec::new();
+        #[cfg(target_os = "macos")]
+        let missing = self.missing(&style.text, &font, style.bold);
         let (mut x, mut prev, mut last_ls) = (0.0f32, None::<GlyphId>, 0.0f32);
         let (mut bx0, mut bx1) = (0.0f32, 0.0f32);
         for c in style.text.chars().filter(|&c| c != '\r' && c != '\n') {
@@ -217,12 +244,25 @@ impl TextRasterizer {
                 x += sf.kern(p, id);
             }
             edges.push(x);
+            #[cfg(windows)]
             if let Some(og) = font.outline_glyph(id.with_scale_and_position(ps, point(x, sf.ascent()))) {
                 let b = og.px_bounds();
                 bx0 = bx0.min(b.min.x);
                 bx1 = bx1.max(b.max.x);
             }
+            #[cfg(target_os = "macos")]
+            {
+                let g = id.with_scale_and_position(ps, point(x, sf.ascent()));
+                if let Some(og) = missing.outline(c, &g, sz, font.outline_glyph(g.clone())) {
+                    let b = og.px_bounds();
+                    (bx0, bx1) = (bx0.min(b.min.x), bx1.max(b.max.x));
+                }
+            }
             x += sf.h_advance(id) + ls;
+            #[cfg(target_os = "macos")]
+            {
+                x += missing.extra(c, sz, sf.h_advance(id));
+            }
             last_ls = ls;
             prev = Some(id);
         }
@@ -304,6 +344,9 @@ impl TextRasterizer {
             found
         };
 
+        #[cfg(target_os = "macos")]
+        let missing = self.missing(&style.text, &font, style.bold);
+
         // ---- layout: glyph positions (base font/size/kerning throughout), then align ----
         let mut glyphs: Vec<Glyph> = Vec::new();
         let mut glyph_chars: Vec<char> = Vec::new();
@@ -337,6 +380,10 @@ impl TextRasterizer {
                 glyph_char_idx.push(char_idx);
                 let cls = span_at(char_idx).and_then(|i| style.spans[i].letter_spacing).unwrap_or(ls) * scale;
                 x += sf.h_advance(id) + cls;
+                #[cfg(target_os = "macos")]
+                {
+                    x += missing.extra(c, px, sf.h_advance(id));
+                }
                 last_ls = cls;
                 prev = Some(id);
             }
@@ -384,6 +431,13 @@ impl TextRasterizer {
                 sh.font.outline_glyph(g2).or_else(|| font.outline_glyph(g.clone()))
             } else {
                 font.outline_glyph(g.clone())
+            };
+            #[cfg(target_os = "macos")]
+            let og = {
+                let px = span_at(ci).and_then(|i| style.spans[i].size).map_or(px, |s| (s * scale).max(1.0));
+                // a span in a font of its own may have what the clip's font lacks
+                let own = shape.is_some_and(|s| s.font.glyph_id(glyph_chars[gi]).0 != 0);
+                if own { og } else { missing.outline(glyph_chars[gi], g, px, og) }
             };
             if let Some(og) = og {
                 outlined.push(og);
@@ -933,7 +987,10 @@ mod tests {
 
     #[test]
     fn user_font_load_is_idempotent_and_listed() {
+        #[cfg(windows)]
         let src = std::path::Path::new("C:\\Windows\\Fonts\\arial.ttf");
+        #[cfg(target_os = "macos")]
+        let src = std::path::Path::new("/System/Library/Fonts/Supplemental/Arial.ttf");
         if !src.exists() {
             eprintln!("no arial.ttf - skipping");
             return;

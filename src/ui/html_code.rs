@@ -381,6 +381,10 @@ const GENERIC_VALUES: &[&str] = &[
 ];
 
 const FONTS: &[&str] = &[
+    #[cfg(target_os = "macos")]
+    "\"Helvetica Neue\"",
+    #[cfg(target_os = "macos")]
+    "Menlo",
     "\"Segoe UI\"", "Arial", "\"Arial Black\"", "Impact", "Bahnschrift", "\"Trebuchet MS\"", "Verdana", "Georgia",
     "\"Times New Roman\"", "Consolas", "\"Courier New\"", "\"Comic Sans MS\"", "\"Segoe UI Emoji\"", "sans-serif",
     "serif", "monospace",

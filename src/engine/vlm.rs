@@ -17,8 +17,14 @@ use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::{Arc, Mutex};
 
+#[cfg(windows)]
 pub const EXE: &str = "llama-mtmd-cli.exe";
+#[cfg(target_os = "macos")]
+pub const EXE: &str = "llama-mtmd-cli";
+#[cfg(windows)]
 pub const MANIFEST: &str = include_str!("../../library/bin/vlm.json");
+#[cfg(target_os = "macos")]
+pub const MANIFEST: &str = crate::mac_manifest_text!("vlm");
 /// The default model id; `MODELS[1]` is the upgrade.
 pub const DEFAULT: &str = "256m";
 
@@ -151,6 +157,8 @@ fn fetch(d: &Download, dest: &Path, prog: &Progress, at: f32, what: &str) -> Res
 pub fn install(id: &str, prog: &Progress) -> Result<(), String> {
     let m = manifest();
     let info = m.models.iter().find(|x| x.id == id).ok_or(format!("no describer model '{id}'"))?;
+    #[cfg(target_os = "macos")]
+    crate::mac::addons::supported(MANIFEST)?;
     let root = dir();
     std::fs::create_dir_all(&root).map_err(|e| format!("{}: {e}", root.display()))?;
     if exe().is_none() {
@@ -160,10 +168,13 @@ pub fn install(id: &str, prog: &Progress) -> Result<(), String> {
         let fresh = root.join("llama.new");
         let _ = std::fs::remove_dir_all(&fresh);
         std::fs::create_dir_all(&fresh).map_err(|e| e.to_string())?;
+        #[cfg(target_os = "macos")]
+        let tar = PathBuf::from("/usr/bin/tar"); // bsdtar too (the "zip" is a tar.gz here)
+        #[cfg(windows)]
         let tar = std::env::var_os("SystemRoot")
             .map(|r| PathBuf::from(r).join("System32").join("tar.exe"))
             .filter(|p| p.is_file())
-            .ok_or("tar.exe not found")?;
+            .ok_or(ffpipe::missing("tar.exe not found"))?;
         let out = ffpipe::command(&tar).arg("-xf").arg(&zip).arg("-C").arg(&fresh).stdin(Stdio::null()).output();
         let out = out.map_err(|e| format!("tar: {e}"))?;
         if !out.status.success() {
@@ -172,7 +183,7 @@ pub fn install(id: &str, prog: &Progress) -> Result<(), String> {
         let inner = if fresh.join(EXE).is_file() {
             fresh.clone()
         } else {
-            std::fs::read_dir(&fresh).ok().into_iter().flatten().flatten().map(|e| e.path()).find(|p| p.join(EXE).is_file()).ok_or("the download has no llama-mtmd-cli.exe")?
+            std::fs::read_dir(&fresh).ok().into_iter().flatten().flatten().map(|e| e.path()).find(|p| p.join(EXE).is_file()).ok_or(format!("the download has no {EXE}"))?
         };
         check_runs(&inner.join(EXE))?;
         let dest = root.join("llama");
@@ -365,7 +376,7 @@ mod tests {
         let m = manifest();
         assert_eq!(m.models.len(), 2);
         assert_eq!(m.models[0].id, DEFAULT);
-        assert!(m.runtime.url.contains("ggml-org/llama.cpp") && m.runtime.url.ends_with("win-cpu-x64.zip"));
+        assert!(m.runtime.url.contains("ggml-org/llama.cpp") && m.runtime.url.ends_with(if cfg!(windows) { "win-cpu-x64.zip" } else { ".tar.gz" }));
         for x in &m.models {
             assert!(x.model.url.contains("ggml-org/SmolVLM2") && x.mmproj.url.contains("mmproj"), "{}", x.id);
         }

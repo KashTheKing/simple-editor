@@ -91,6 +91,21 @@ pub struct CaptureUi {
     pub cam_formats: Option<Vec<CamFormat>>,
     /// A Screen Snapshot is being taken (the button waits; a webcam's preview lets go of the camera).
     pub snapping: bool,
+    /// What macOS allows, looked up at `access_at`; a recording waiting for the user's answer; Restart was pressed.
+    #[cfg(target_os = "macos")]
+    pub access: crate::ui::capture_access::State,
+    #[cfg(target_os = "macos")]
+    pub access_at: Option<std::time::Instant>,
+    #[cfg(target_os = "macos")]
+    pub access_waiting: Option<ScreenCaptureOptions>,
+    #[cfg(target_os = "macos")]
+    pub restart: Option<std::time::Instant>,
+    /// The recording is paused.
+    #[cfg(target_os = "macos")]
+    pub paused: bool,
+    /// Small pictures of the listed applications' windows, and the list they are of.
+    #[cfg(target_os = "macos")]
+    pub thumbs: crate::ui::capture_access::Thumbs,
 }
 
 impl CaptureUi {
@@ -122,6 +137,11 @@ pub struct CaptureResponse {
     pub new_bin: Option<String>,
     /// parity-webcam: take a Screen Snapshot of the source.
     pub snapshot: bool,
+    /// A button of the permission rows, and Pause / Resume.
+    #[cfg(target_os = "macos")]
+    pub ask: Option<crate::ui::capture_access::Ask>,
+    #[cfg(target_os = "macos")]
+    pub pause: bool,
 }
 
 /// What the pane shows that the app knows.
@@ -139,6 +159,9 @@ pub fn capture_dir(settings: &Settings) -> PathBuf {
     if !settings.capture_dir.trim().is_empty() {
         return PathBuf::from(settings.capture_dir.trim());
     }
+    #[cfg(target_os = "macos")]
+    let videos = std::env::var_os("HOME").map(|p| PathBuf::from(p).join("Movies"));
+    #[cfg(windows)]
     let videos = std::env::var_os("USERPROFILE").map(|p| PathBuf::from(p).join("Videos"));
     match videos {
         Some(v) if v.is_dir() => v,
@@ -293,6 +316,11 @@ pub fn screen_pane(ui: &mut egui::Ui, state: &mut CaptureUi, settings: &mut Sett
     let max_h = (ui.available_height() * 0.45).clamp(110.0, 300.0);
     save |= preview(ui, state, settings, c, max_h);
     ui.add_space(4.0);
+    #[cfg(target_os = "macos")]
+    if !c.recording {
+        let needs = crate::ui::capture_access::needs(&screen_options(settings, state, c.monitors, PathBuf::new()));
+        r.ask = crate::ui::capture_access::rows(ui, &state.access, &needs);
+    }
     let is_app = matches!(source_of(state, c.monitors), CaptureSource::App { .. });
     let (want_sys, want_mic, want_app) = {
         let o = ScreenCaptureOptions {
@@ -324,6 +352,11 @@ pub fn screen_pane(ui: &mut egui::Ui, state: &mut CaptureUi, settings: &mut Sett
     if c.recording {
         if ui.add(big(format!("Stop   {}", clock(state.elapsed)), c.palette.playhead)).clicked() {
             r.stop_screen = true;
+        }
+        #[cfg(target_os = "macos")]
+        {
+            let b = egui::Button::new(if state.paused { "Resume" } else { "Pause" }).min_size(egui::vec2(w, 26.0));
+            r.pause = ui.add(b).on_hover_text("What happens meanwhile isn't in the file").clicked();
         }
     } else if state.finishing {
         ui.add_enabled(false, big("Finishing…".into(), c.palette.border));
@@ -622,6 +655,10 @@ fn app_pick(ui: &mut egui::Ui, state: &mut CaptureUi) {
     let label = state.app.as_ref().map(|a| a.title.chars().take(32).collect::<String>()).unwrap_or_else(|| "Pick an application".into());
     let mut picked = None;
     egui::ComboBox::from_id_salt("rec_app").width(200.0).selected_text(label).show_ui(ui, |ui| {
+        #[cfg(target_os = "macos")]
+        if state.live {
+            state.thumbs.of(&state.apps, ui.ctx());
+        }
         for a in &state.apps {
             let tex = state.app_icons.entry(a.hwnd).or_insert_with(|| {
                 let img = crate::engine::wgc::window_icon(a.hwnd)
@@ -632,6 +669,8 @@ fn app_pick(ui: &mut egui::Ui, state: &mut CaptureUi) {
             let text = if a.exe.is_empty() { a.title.clone() } else { format!("{}  ·  {}", a.title, a.exe) };
             let sel = state.app.as_ref().is_some_and(|x| x.hwnd == a.hwnd);
             let r = ui.horizontal(|ui| {
+                #[cfg(target_os = "macos")]
+                state.thumbs.show(ui, a.hwnd);
                 ui.image((tex.id(), egui::vec2(16.0, 16.0)));
                 ui.selectable_label(sel, text)
             });
@@ -673,12 +712,18 @@ fn quality(ui: &mut egui::Ui, settings: &mut Settings) -> bool {
         }
         ui.end_row();
         ui.label("Encoder");
+        #[cfg(windows)]
         let opts = [("x264", "CPU (x264)"), ("gpu", "Graphics card")];
+        #[cfg(target_os = "macos")]
+        let opts = [("x264", "CPU (x264)"), ("gpu", "Hardware (VideoToolbox)")];
         save |= combo(ui, "rec_encoder", &mut settings.capture_encoder, &opts, Some(160.0));
         ui.end_row();
     });
     if settings.capture_encoder == "gpu" && crate::engine::encoders::best_for("mkv").is_none() {
+        #[cfg(windows)]
         ui.weak("No working graphics-card encoder found yet; x264 is used.");
+        #[cfg(target_os = "macos")]
+        ui.weak("No working hardware encoder found yet; x264 is used.");
     }
     save
 }
@@ -702,7 +747,11 @@ fn misc(ui: &mut egui::Ui, state: &mut CaptureUi, settings: &mut Settings, busy:
             let ok = crate::engine::rec_pill::parse_hotkey(&settings.capture_stop_hotkey).is_some();
             let te = egui::TextEdit::singleline(&mut settings.capture_stop_hotkey).desired_width(140.0);
             let te = if ok { te } else { te.text_color(ui.visuals().error_fg_color) };
-            save |= ui.add(te).on_hover_text("Works in any app while recording, e.g. Ctrl+Shift+F9").changed();
+            #[cfg(windows)]
+            let tip = "Works in any app while recording, e.g. Ctrl+Shift+F9";
+            #[cfg(target_os = "macos")]
+            let tip = "Works in any app while recording, e.g. Cmd+Shift+9 (Cmd, Option, Control, Shift and a letter, digit or F-key)";
+            save |= ui.add(te).on_hover_text(tip).changed();
         });
         ui.end_row();
         if let Some(e) = &state.hotkey_error {
@@ -746,7 +795,11 @@ fn output(ui: &mut egui::Ui, state: &mut CaptureUi, settings: &mut Settings, c: 
                     }
                 }
             });
-            if ui.button("Open").on_hover_text("Show the folder in Explorer").clicked() {
+            #[cfg(windows)]
+            let tip = "Show the folder in Explorer";
+            #[cfg(target_os = "macos")]
+            let tip = "Show the folder in Finder";
+            if ui.button("Open").on_hover_text(tip).clicked() {
                 r.open_folder = true;
             }
         });
@@ -832,12 +885,22 @@ fn preview(ui: &mut egui::Ui, state: &mut CaptureUi, settings: &mut Settings, c:
             } else {
                 "Preview"
             };
+            #[cfg(target_os = "macos")]
+            let msg = {
+                use crate::mac::access::{Access, Kind};
+                let k = if state.area == "webcam" { Kind::Camera } else { Kind::Screen };
+                if on && state.access.of(k) != Access::Allowed { "macOS doesn't allow it yet" } else { msg }
+            };
             ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, msg, egui::FontId::proportional(14.0), c.palette.border);
         }
     }
     if c.recording {
         let at = rect.left_top() + egui::vec2(10.0, 10.0);
         ui.painter().circle_filled(at + egui::vec2(6.0, 8.0), 6.0, egui::Color32::from_rgb(0xE5, 0x30, 0x30));
+        #[cfg(target_os = "macos")]
+        if state.paused {
+            ui.painter().text(at + egui::vec2(18.0, 26.0), egui::Align2::LEFT_CENTER, "PAUSED", egui::FontId::proportional(14.0), egui::Color32::WHITE);
+        }
         ui.painter().text(at + egui::vec2(18.0, 8.0), egui::Align2::LEFT_CENTER, format!("REC {}", clock(state.elapsed)), egui::FontId::proportional(14.0), egui::Color32::WHITE);
     }
     let mut changed = false;

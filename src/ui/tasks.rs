@@ -9,7 +9,7 @@
 use crate::hotkeys::{Action, Hotkeys};
 use crate::ui::gallery::GalleryTab;
 use crate::ui::menu::MenuSnapshot;
-use crate::ui::palette::{fuzzy_score, Command, Row};
+use crate::ui::palette::{Command, Row};
 use crate::ui::tools::Glyph;
 
 /// What a task row runs.
@@ -90,13 +90,16 @@ pub const TASKS: &[Task] = &[
         "The Export page, with a card per platform"),
 ];
 
-/// How well `query` asks for `task`: a phrase it starts beats one it contains, beats a fuzzy label match.
+/// How well `query` asks for `task`: a phrase it starts beats one it contains, beats the label's own words. Words
+/// only, no fuzzy match: the first row is what Enter runs, and a clip's name must not turn into a command.
 fn score(task: &Task, q: &str) -> Option<u32> {
     let best = task
         .words
         .iter()
         .filter_map(|w| {
-            if w.starts_with(q) || q.starts_with(w) {
+            // ("text on the wall" asks for Add text, a clip called "Textures" does not)
+            let leads = q.strip_prefix(w).is_some_and(|rest| !rest.starts_with(|c: char| c.is_alphanumeric()));
+            if w.starts_with(q) || leads {
                 Some(200 + w.len().min(q.len()) as u32)
             } else if w.contains(q) && q.len() >= 3 {
                 Some(120)
@@ -105,7 +108,7 @@ fn score(task: &Task, q: &str) -> Option<u32> {
             }
         })
         .max();
-    best.or_else(|| (q.len() >= 3).then(|| fuzzy_score(q, task.label)).flatten())
+    best.or_else(|| (q.len() >= 3 && task.label.to_lowercase().contains(q)).then_some(100))
 }
 
 /// The task rows for a go-to `query` (best first, at most `MAX`), headed "Do". Empty for an empty query.
@@ -123,7 +126,7 @@ pub fn task_rows(snap: &MenuSnapshot, query: &str) -> Vec<Row> {
         .map(|(_, i)| {
             let task = &TASKS[i];
             let (shortcut, reason) = match task.what {
-                Do::Act(a) => (snap.shortcuts.get(&a).map(Hotkeys::format).unwrap_or_default(), snap.disabled.get(&a).copied()),
+                Do::Act(a) => (snap.shortcuts.get(&a).map(Hotkeys::show).unwrap_or_default(), snap.disabled.get(&a).copied()),
                 _ => (String::new(), None),
             };
             Row {
@@ -156,6 +159,16 @@ mod tests {
         }
     }
 
+    /// A clip's name is not a request: "Outro" gave "Export for YouTube or TikTok", above the clip.
+    #[test]
+    fn names_are_not_read_as_tasks() {
+        for q in ["outro", "intro", "beach.mp4", "textures", "gridlock"] {
+            assert!(task_rows(&snap(), q).is_empty(), "'{q}': {}", first(q));
+        }
+        assert_eq!(first("text on the wall"), "Add text");
+        assert_eq!(first("youtube"), "Export for YouTube or TikTok");
+    }
+
     /// The plan's phrases each reach their action as the first row: one Enter after Ctrl+P.
     #[test]
     fn each_forum_phrase_reaches_its_action_first() {
@@ -179,7 +192,7 @@ mod tests {
     #[test]
     fn action_tasks_show_their_shortcut() {
         let rows = task_rows(&snap(), "freeze");
-        assert_eq!(rows[0].shortcut, Hotkeys::format(&Action::FreezeFrame.default_shortcut().unwrap()));
+        assert_eq!(rows[0].shortcut, Hotkeys::show(&Action::FreezeFrame.default_shortcut().unwrap()));
         assert_eq!(rows[0].group, "Do");
     }
 

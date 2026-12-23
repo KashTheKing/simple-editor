@@ -88,7 +88,7 @@ pub(super) fn export(ui: &mut egui::Ui, s: &mut Settings, encoders: &[String]) -
         ui.label("Encoder");
         ui.horizontal(|ui| {
             let opts: Vec<(&str, &str)> = std::iter::once(("auto", "auto"))
-                .chain(encoder_options(encoders).into_iter().map(|e| (e, e)))
+                .chain(encoder_options(encoders).into_iter().map(|e| (e, crate::ui::encoder_label(e))))
                 .collect();
             changed |= combo(ui, "encoder", &mut s.encoder, &opts, Some(260.0));
             if encoders.is_empty() {

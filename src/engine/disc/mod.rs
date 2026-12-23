@@ -13,7 +13,11 @@
 //!   cells), which ffmpeg alone does not write; without a new dependency the honest answer is a data
 //!   disc holding the video files.
 
+#[cfg(windows)]
 pub mod imapi;
+#[cfg(target_os = "macos")]
+#[path = "discrec.rs"]
+pub mod imapi; // the same API on macOS's DiscRecording framework
 
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
@@ -282,7 +286,7 @@ pub fn cue_lengths(tracks: &[CueTrack], bin_bytes: u64) -> Vec<u64> {
 /// Convert one file to raw CD audio (`s16le`, 44.1 kHz, stereo), padded to whole sectors and to the
 /// 4 s minimum. Returns the sector count. `cancel` is polled while ffmpeg runs.
 pub fn convert_track(src: &Path, out: &Path, cancel: &dyn Fn() -> bool) -> Result<u64, String> {
-    let exe = crate::media::ffpipe::ffmpeg_exe().ok_or("ffmpeg.exe not found")?;
+    let exe = crate::media::ffpipe::ffmpeg_exe().ok_or(crate::media::ffpipe::missing("ffmpeg.exe not found"))?;
     let mut child = crate::media::ffpipe::command(&exe)
         .args(["-nostdin", "-hide_banner", "-v", "error", "-y", "-i"])
         .arg(src)

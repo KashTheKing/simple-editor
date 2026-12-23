@@ -128,7 +128,7 @@ fn song(p: &Project, clip: Option<Id>, selection: &[Id]) -> Result<Song, String>
         asset: a.id,
         stream: c.audio_stream,
         path: a.path.clone(),
-        name: Path::new(&a.path).file_stem().unwrap_or_default().to_string_lossy().into_owned(),
+        name: crate::paths::of(&a.path).file_stem().unwrap_or_default().to_string_lossy().into_owned(),
         start: c.start,
         len: c.duration,
         from: c.src_time(c.start),
@@ -817,13 +817,13 @@ fn start_loop(app: &mut App, args: &Value) -> Result<(), String> {
         return Ok(());
     }
     let a = app.project.asset(c.asset).ok_or("the clip has no media")?;
-    let ff = crate::media::ffpipe::ffmpeg_exe().ok_or("ffmpeg.exe not found")?;
+    let ff = crate::media::ffpipe::ffmpeg_exe().ok_or(crate::media::ffpipe::missing("ffmpeg.exe not found"))?;
     let input = a.path.clone();
     let still = c.kind == ClipKind::Image || a.duration <= 0.0 || a.fps <= 0.0;
     let src_secs = a.duration.max(0.05);
     let seconds = arg_f64(args, "seconds").unwrap_or(8.0).clamp(1.0, 60.0);
     let (w, h) = (app.project.width, app.project.height);
-    let name = Path::new(&input).file_stem().unwrap_or_default().to_string_lossy().into_owned();
+    let name = crate::paths::of(&input).file_stem().unwrap_or_default().to_string_lossy().into_owned();
     let dir = loop_dir();
     let stem = format!("{}-loop-{}s-{}x{}", crate::engine::library::slug(&name), seconds as u32, w, h);
     let (one, out) = (dir.join(format!("{stem}.part.mp4")), dir.join(format!("{stem}.mp4")));

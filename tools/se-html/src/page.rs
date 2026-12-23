@@ -85,6 +85,7 @@ const EPS: f64 = 1e-5;
 /// Families Windows names after their weight ("Arial Black", "Segoe UI Black"): the font stack matches the
 /// typographic family ("Arial") instead, so a page asking for the name gets the regular face. Each one found
 /// installed and mentioned by the page gets an `@font-face` pointing at its file.
+#[cfg(not(target_os = "macos"))]
 const WEIGHT_FAMILIES: [(&str, &str); 6] = [
     ("Arial Black", "ariblk.ttf"),
     ("Segoe UI Black", "seguibl.ttf"),
@@ -93,15 +94,22 @@ const WEIGHT_FAMILIES: [(&str, &str); 6] = [
     ("Segoe UI Light", "segoeuil.ttf"),
     ("Bahnschrift", "bahnschrift.ttf"),
 ];
+#[cfg(target_os = "macos")]
+const WEIGHT_FAMILIES: [(&str, &str); 1] = [("Arial Black", "Arial Black.ttf")];
 
 fn with_weight_families(html: &str) -> std::borrow::Cow<'_, str> {
     let lower = html.to_ascii_lowercase();
+    #[cfg(target_os = "macos")]
+    let dir = std::path::Path::new("/System/Library/Fonts/Supplemental");
+    #[cfg(not(target_os = "macos"))]
     let dir = std::env::var_os("WINDIR").map(std::path::PathBuf::from).unwrap_or_else(|| std::path::PathBuf::from(r"C:\Windows")).join("Fonts");
     let mut css = String::new();
     for (family, file) in WEIGHT_FAMILIES {
         let p = dir.join(file);
         if lower.contains(&family.to_ascii_lowercase()) && p.is_file() {
             let url = p.display().to_string().replace('\\', "/");
+            #[cfg(target_os = "macos")]
+            let url = url.trim_start_matches('/').replace(' ', "%20");
             css.push_str(&format!("@font-face{{font-family:\"{family}\";src:url(\"file:///{url}\")}}"));
         }
     }

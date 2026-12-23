@@ -37,7 +37,7 @@ try {
     $csv = Join-Path $repoRoot "size_log.csv"
     $prevBytes = $null
     if (Test-Path $csv) {
-        $rows = Import-Csv $csv -Encoding UTF8
+        $rows = @(Import-Csv $csv -Encoding UTF8 | Where-Object { $_.note -notlike 'macos-*' })  # Mac rows: scripts/size.sh
         if ($rows.Count -gt 0) {
             $prevBytes = [int64]($rows[-1].bytes)
         }

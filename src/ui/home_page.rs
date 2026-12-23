@@ -163,12 +163,16 @@ pub fn check_name(stem: &str) -> Result<String, String> {
     if let Some(c) = s.chars().find(|c| r#"<>:"/\|?*"#.contains(*c) || c.is_control()) {
         return Err(format!("A name can't contain {c}"));
     }
+    #[cfg(target_os = "macos")]
+    if s.starts_with('.') {
+        return Err("A name can't start with a dot: Finder would hide the file".into());
+    }
     let upper = s.to_ascii_uppercase();
     let base = upper.split('.').next().unwrap_or("");
     let reserved = ["CON", "PRN", "AUX", "NUL"].contains(&base)
         || (base.len() == 4 && (base.starts_with("COM") || base.starts_with("LPT")) && base.as_bytes()[3].is_ascii_digit());
     if reserved {
-        return Err(format!("{s} is a name Windows reserves"));
+        return Err(format!(crate::paths::per_os!("{} is a name Windows reserves", "{} can't be used: some systems keep that name for themselves"), s));
     }
     Ok(s)
 }
@@ -188,8 +192,7 @@ pub fn open_elsewhere(path: &Path, own_pid: u32) -> Option<u32> {
         return None;
     }
     // "" when the process is gone; the test binary is simple_editor-<hash>.exe
-    let exe = crate::engine::wgc::exe_name(pid).to_ascii_lowercase().replace('_', "-");
-    exe.starts_with("simple-editor").then_some(pid)
+    crate::crashguard::is_editor(&crate::engine::wgc::exe_name(pid)).then_some(pid)
 }
 
 /// Rename a project file in its own folder to `<stem>.sedit`: refuses a missing file, a name that's
@@ -495,7 +498,7 @@ fn row(ui: &mut egui::Ui, r: &RowView) -> Option<PageAction> {
     let first = if missing { "Remove" } else { BUTTONS[0].0 };
     let tips = [
         if missing { "Remove from the list (the file is gone)" } else { "Rename the project file" },
-        "Show it in File Explorer",
+        crate::paths::per_os!("Show it in File Explorer", "Show it in Finder"),
         "Open the project (or double-click the row)",
     ];
     let folder_ok = Path::new(&folder).is_dir();

@@ -53,7 +53,7 @@ list; `src/settings.rs`; `src/hotkeys.rs`), the stub modules below already regis
    the whole suite, `--release` builds, `scripts/size.ps1`, bare `cargo fmt` (it reformats the crate;
    `rustfmt --edition 2021 <one of your own new files>` is fine, never on a `mod.rs` or `main.rs`).
    Drive D: has about 5 GB free: no extra target folders, no large scratch files there (use
-   `C:\Users\Kash\AppData\Local\Temp\claude\1f7891f1823f0ac2\7d8bb949-973a-42da-b19b-a0c5ab7dbf3f\scratchpad\<ws>\`).
+   the session's scratch folder, `<ws>\`).
 8. Do not start the app's window (the lead runs the live test). Never `taskkill /IM` anything
    (`simple-editor.exe` and `msedge.exe` are also the user's own running programs): stop only a
    process you started, by its id.

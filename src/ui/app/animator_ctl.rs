@@ -69,7 +69,7 @@ pub(super) fn frame(app: &mut App, ctx: &egui::Context) {
     // the timeline's tool keys pick the Animator's own tools while it is the panel in use. Taken here: the
     // tool strip claims its keys before the action table is polled, so `act` below only ever sees them from
     // a direct dispatch (the palette, a script)
-    if app.animator.here && app.pane_drawn(Pane::Animator) && !ctx.wants_keyboard_input() {
+    if app.animator.here && app.pane_drawn(Pane::Animator) && !crate::ui::typing(ctx) {
         for (a, t) in [
             (Action::ToolSelect, AnimTool::Select),
             (Action::ToolCut, AnimTool::Cut),

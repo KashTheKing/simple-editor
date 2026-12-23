@@ -280,9 +280,15 @@ pub fn pid_alive(pid: u32) -> bool {
     }
 }
 
-#[cfg(not(windows))]
-pub fn pid_alive(_pid: u32) -> bool {
-    false
+#[cfg(target_os = "macos")]
+pub fn pid_alive(pid: u32) -> bool {
+    // (after a restart the number is soon another program's: only an editor's own record waits for it)
+    crate::mac::proc::alive(pid) && is_editor(&crate::engine::wgc::exe_name(pid))
+}
+
+/// The program names of the editor: the app's, a dev build's, the test binary's (`simple_editor-<hash>`).
+pub fn is_editor(exe: &str) -> bool {
+    exe.to_ascii_lowercase().replace(['_', ' '], "-").starts_with("simple-editor")
 }
 
 /// Called once from `main`, before anything risky: reads the previous run's leftovers, then starts
@@ -368,13 +374,50 @@ fn install_native_filter() {
     }
 }
 
-#[cfg(not(windows))]
-fn install_native_filter() {}
+/// The signals a dying process gets (`TRAP`: how clang and Swift code stops itself on Apple Silicon). The
+/// handler steps aside before it does anything, so a second fault kills at once, and returning runs into
+/// the first one again: Rust's stack-overflow message and macOS's crash report still happen.
+#[cfg(target_os = "macos")]
+fn install_native_filter() {
+    const SIGNALS: [i32; 6] = [libc::SIGSEGV, libc::SIGBUS, libc::SIGILL, libc::SIGFPE, libc::SIGABRT, libc::SIGTRAP];
+    static BEFORE: OnceLock<[libc::sigaction; 6]> = OnceLock::new();
+    extern "C" fn on_crash(signal: i32) {
+        // SAFETY: async-signal-safe calls, with handlers the system gave us.
+        unsafe {
+            for (s, before) in SIGNALS.iter().zip(BEFORE.get().into_iter().flatten()).filter(|(s, _)| **s == signal) {
+                libc::sigaction(*s, before, std::ptr::null_mut());
+            }
+            // the write below allocates: when the crash happened inside malloc it may wait for ever
+            libc::alarm(3);
+        }
+        flush_for_crash();
+        // SAFETY: as above.
+        unsafe { libc::alarm(0) };
+    }
+    // SAFETY: plain-data structs, a handler with the signature `sa_flags` asks for; `ONSTACK` because a
+    // stack overflow leaves no room to run it (std gives every thread the other stack).
+    unsafe {
+        let before = SIGNALS.map(|s| {
+            let mut a: libc::sigaction = std::mem::zeroed();
+            libc::sigaction(s, std::ptr::null(), &mut a);
+            a
+        });
+        if BEFORE.set(before).is_err() {
+            return;
+        }
+        let mut a: libc::sigaction = std::mem::zeroed();
+        a.sa_sigaction = on_crash as extern "C" fn(i32) as usize;
+        a.sa_flags = libc::SA_ONSTACK;
+        for s in SIGNALS {
+            libc::sigaction(s, &a, std::ptr::null_mut());
+        }
+    }
+}
 
 /// File name only, for messages ("clip.mp4", not the whole path).
 pub fn short(path: &str) -> String {
     // both separators, whatever the host: a record can carry either
-    path.rsplit(['\\', '/']).find(|s| !s.is_empty()).unwrap_or(path).to_string()
+    path.rsplit(crate::paths::seps(path)).find(|s| !s.is_empty()).unwrap_or(path).to_string()
 }
 
 /// One plain sentence naming what the previous run died on, or None when nothing was in flight.

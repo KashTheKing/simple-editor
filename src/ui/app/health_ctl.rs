@@ -71,6 +71,8 @@ impl App {
     /// (`gpu::configure`).
     pub(super) fn playback_want(&self, source: bool) -> Want {
         let cache = crate::playback::cache_budget_bytes(self.settings.cache_mb);
+        #[cfg(target_os = "macos")] // less while the Mac runs short of memory
+        let cache = awake_ctl::share(cache, crate::mac::power::memory_pressure());
         Want {
             backend: self.backend(),
             gpu: self.gpu.is_some(),
@@ -92,7 +94,7 @@ pub(super) fn reconcile(app: &mut App) {
 // ---- health ----
 
 fn file_name(p: &str) -> String {
-    Path::new(p).file_name().map_or_else(|| p.to_string(), |n| n.to_string_lossy().into_owned())
+    crate::paths::of(p).file_name().map_or_else(|| p.to_string(), |n| n.to_string_lossy().into_owned())
 }
 
 /// The video sources showing at the playhead, weighed for `advise`.
@@ -111,7 +113,8 @@ fn candidates(app: &App) -> Vec<Candidate> {
             use crate::media::proxy::{status, ProxyStatus};
             let st = status(a, app.settings.use_proxies, ph);
             let settled = a.proxy == Some(false)
-                || (app.settings.use_proxies && matches!(st, ProxyStatus::Ready | ProxyStatus::Queued | ProxyStatus::Building(_)));
+                || crate::media::proxy::no_ffmpeg()
+                || (app.settings.use_proxies && matches!(st, ProxyStatus::Ready | ProxyStatus::Queued | ProxyStatus::Building(_) | ProxyStatus::Failed));
             let measured_ms =
                 crate::perf::source_stat(&a.path).filter(|s| s.n > 0).map(|s| s.us as f32 / s.n as f32 / 1000.0);
             out.push(Candidate {
@@ -136,7 +139,7 @@ fn advise_now(app: &App) -> Advice {
 fn words(advice: &Advice, quality: u32, proxy_h: u32) -> (String, Option<(&'static str, String)>) {
     match advice {
         Advice::Proxy { name, bytes, .. } => (
-            format!("Playback is dropping frames: {name} is too heavy to decode in real time on this PC"),
+            format!("Playback is dropping frames: {name} is too heavy to decode in real time on {}", crate::paths::per_os!("this PC", "this Mac")),
             Some((
                 "Make proxy",
                 format!(

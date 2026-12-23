@@ -235,6 +235,30 @@ fn lighten(c: Color32, f: f32) -> Color32 {
     Color32::from_rgb(l(c.r()), l(c.g()), l(c.b()))
 }
 
+/// `c`, lighter on a dark `panel` or darker on a light one until it stands off it.
+fn off_panel(c: Color32, panel: Color32) -> Color32 {
+    let from_panel = |c: Color32| contrast([c.r(), c.g(), c.b()], [panel.r(), panel.g(), panel.b()]);
+    let dark = from_panel(Color32::WHITE) > from_panel(Color32::BLACK);
+    let step = |k: u8| if dark { lighten(c, k as f32 * 0.05) } else { darken(c, 1.0 - k as f32 * 0.05) };
+    (0..=20).map(step).find(|c| from_panel(*c) >= OFF_PANEL).unwrap_or(c)
+}
+
+/// Text needs 4.5; a shape reads from half that.
+const OFF_PANEL: f32 = 2.2;
+
+/// The accent as a text box paints its selected text: far enough from the selection behind it to be read (the accent
+/// itself, on its own tint, is not).
+pub fn selected_text(v: &Visuals) -> Color32 {
+    let (sel, under) = (v.selection.bg_fill, v.extreme_bg_color);
+    let mix = |s: u8, u: u8| (s as u16 + u as u16 * (255 - sel.a()) as u16 / 255).min(255) as u8;
+    let bg = [mix(sel.r(), under.r()), mix(sel.g(), under.g()), mix(sel.b(), under.b())];
+    let from_bg = |c: Color32| contrast([c.r(), c.g(), c.b()], bg);
+    let lighter = from_bg(Color32::WHITE) > from_bg(Color32::BLACK);
+    let accent = v.selection.stroke.color;
+    let step = |k: u8| if lighter { lighten(accent, k as f32 * 0.05) } else { darken(accent, 1.0 - k as f32 * 0.05) };
+    (0..=20).map(step).find(|c| from_bg(*c) >= 4.5).unwrap_or(if lighter { Color32::WHITE } else { Color32::BLACK })
+}
+
 fn visuals(dark: bool, ov: &PaletteOverride, cozy: bool) -> Visuals {
     let mut v = if dark { Visuals::dark() } else { Visuals::light() };
     let accent = ov.accent.map(rgb).unwrap_or_else(system_accent);
@@ -272,6 +296,10 @@ fn visuals(dark: bool, ov: &PaletteOverride, cozy: bool) -> Visuals {
         v.widgets.open.bg_fill = p.header;
         v.widgets.open.weak_bg_fill = p.header;
     }
+    // what an unticked box and a slider's rail are painted in: off the panel, so "off" shows in a still
+    // picture. The buttons keep `weak_bg_fill`.
+    v.widgets.inactive.bg_fill = off_panel(v.widgets.inactive.bg_fill, v.panel_fill);
+    v.widgets.hovered.bg_fill = off_panel(v.widgets.hovered.bg_fill, v.panel_fill);
     v.selection.bg_fill = if dark { accent.linear_multiply(0.6) } else { accent.linear_multiply(0.35) };
     v.selection.stroke.color = accent;
     v.hyperlink_color = accent;
@@ -293,10 +321,13 @@ fn visuals(dark: bool, ov: &PaletteOverride, cozy: bool) -> Visuals {
 /// Ordered filename candidates for each family - first one present in `%WINDIR%\Fonts` wins. Segoe UI /
 /// Consolas ship on every supported Windows 10/11 SKU; Tahoma/Arial and Courier New/Lucida Console are
 /// there as a defensive fallback, not because either is expected to be needed.
+#[cfg(windows)]
 const SANS_CANDIDATES: [&str; 3] = ["segoeui.ttf", "tahoma.ttf", "arial.ttf"];
+#[cfg(windows)]
 const MONO_CANDIDATES: [&str; 3] = ["consola.ttf", "cour.ttf", "lucon.ttf"];
 /// Windows' own icon font: Segoe Fluent Icons (Windows 11), else Segoe MDL2 Assets (Windows 10). Every
 /// codepoint `Glyph::icon` maps to exists in both (see `tools::tests::every_icon_exists_in_both_fonts`).
+#[cfg(windows)]
 const ICON_CANDIDATES: [&str; 2] = ["SegoeIcons.ttf", "segmdl2.ttf"];
 
 /// The font family `Glyph::icon` characters are painted in: the icon font, then Segoe UI - egui panics
@@ -308,6 +339,7 @@ pub fn icons() -> egui::FontFamily {
 }
 
 /// Bytes of the first candidate filename found in `dir`, or `None` if none of them exist there.
+#[cfg(windows)]
 fn find_font(dir: &std::path::Path, candidates: &[&str]) -> Option<Vec<u8>> {
     candidates.iter().find_map(|name| std::fs::read(dir.join(name)).ok())
 }
@@ -315,6 +347,7 @@ fn find_font(dir: &std::path::Path, candidates: &[&str]) -> Option<Vec<u8>> {
 /// Last-resort fallback when NONE of a family's named candidates exist (never expected on a real
 /// Windows 10/11 install) - whatever `fontdb` finds on the system, so the family is never left with
 /// zero fonts (egui panics the moment it needs to lay out text in an empty `FontFamily`).
+#[cfg(windows)]
 fn fontdb_fallback() -> Option<Vec<u8>> {
     let mut db = fontdb::Database::new();
     db.load_system_fonts();
@@ -327,6 +360,7 @@ fn fontdb_fallback() -> Option<Vec<u8>> {
 /// Register the first font found for `family` (by `key`) into `defs`, trying `find_font` then
 /// `fontdb_fallback`. A family that finds nothing at all (should not happen) is simply left as egui's
 /// `FontDefinitions::empty()` set it - empty - since there is nothing real to hand it.
+#[cfg(windows)]
 fn add_family(defs: &mut egui::FontDefinitions, dir: &std::path::Path, family: egui::FontFamily, key: &str, candidates: &[&str]) {
     if let Some(bytes) = find_font(dir, candidates).or_else(fontdb_fallback) {
         defs.font_data.insert(key.into(), std::sync::Arc::new(egui::FontData::from_owned(bytes)));
@@ -338,6 +372,7 @@ fn add_family(defs: &mut egui::FontDefinitions, dir: &std::path::Path, family: e
 /// emoji-icon TTFs eframe's `default_fonts` feature used to embed (now dropped from Cargo.toml).
 /// `FontDefinitions::empty()`, not `::default()` - the two only differ when that Cargo feature happens
 /// to be enabled, and starting from `empty()` stays correct even if a future dependency re-enables it.
+#[cfg(windows)]
 fn fonts() -> egui::FontDefinitions {
     let mut f = egui::FontDefinitions::empty();
     let dir =
@@ -362,6 +397,7 @@ fn fonts() -> egui::FontDefinitions {
 
 /// Segoe UI Symbol as the last fallback of the text font, added to a running context: the player
 /// loads it the first time a menu opens (submenu arrows), not before its first frame.
+#[cfg(windows)]
 pub fn add_symbols(ctx: &egui::Context) {
     let dir = std::path::PathBuf::from(std::env::var_os("WINDIR").unwrap_or_else(|| r"C:\Windows".into())).join("Fonts");
     if let Some(bytes) = find_font(&dir, &["seguisym.ttf"]) {
@@ -372,6 +408,7 @@ pub fn add_symbols(ctx: &egui::Context) {
 
 /// The player's fonts: Segoe UI and the icon font only - no Consolas / Segoe UI Symbol to read before
 /// the first frame (the editor swaps in the full set when it is built).
+#[cfg(windows)]
 pub fn player_fonts() -> egui::FontDefinitions {
     let mut f = egui::FontDefinitions::empty();
     let dir =
@@ -391,6 +428,11 @@ pub fn player_fonts() -> egui::FontDefinitions {
     f
 }
 
+/// macOS: SF, Menlo and the Mac build's icon font, with every fallback behind them from the start
+/// (`mac::fonts` maps the files, so there is nothing to put off to the first menu).
+#[cfg(all(test, target_os = "macos"))]
+use crate::mac::fonts::definitions as fonts;
+
 /// Real fonts for a headless test `egui::Context`. Dropping eframe's `default_fonts` feature
 /// (size-diet) means `egui::FontDefinitions::default()` is now empty crate-wide, so a bare
 /// `egui::Context::default()` that never calls `set_fonts` has NO glyphs at all - harmless for tests
@@ -407,7 +449,10 @@ pub(crate) fn test_fonts() -> egui::FontDefinitions {
 pub fn apply(ctx: &egui::Context, pref: &str, ov: &PaletteOverride, look: &str) {
     // set_fonts is a no-op when unchanged; egui's own Ctrl+=/Ctrl+-/Ctrl+0 UI zoom would hijack the
     // timeline zoom hotkeys (and persist across runs)
+    #[cfg(windows)]
     ctx.set_fonts(fonts());
+    #[cfg(target_os = "macos")]
+    crate::mac::fonts::install(ctx);
     apply_visuals(ctx, pref, ov, look);
 }
 
@@ -434,6 +479,14 @@ pub fn apply_visuals(ctx: &egui::Context, pref: &str, ov: &PaletteOverride, look
         "dark" => egui::ThemePreference::Dark,
         "light" => egui::ThemePreference::Light,
         _ => egui::ThemePreference::System,
+    };
+    // a preset's colours are for its own base: "Follow the system" on a light Mac must not put egui's black
+    // headings on the default preset's dark panels
+    #[cfg(target_os = "macos")]
+    let theme = match (theme, ov.mode.as_str()) {
+        (egui::ThemePreference::System, "dark") => egui::ThemePreference::Dark,
+        (egui::ThemePreference::System, "light") => egui::ThemePreference::Light,
+        (t, _) => t,
     };
     ctx.set_theme(theme);
     ctx.style_mut(|s| {
@@ -731,10 +784,60 @@ mod tests {
         }
     }
 
+    /// "Off" is on screen: an unticked box and a slider's rail stand off the panel in every theme, and the
+    /// buttons beside them stay as they were.
+    #[test]
+    fn an_unticked_box_shows_on_the_panel_of_every_theme() {
+        let c = |a: Color32, b: Color32| contrast([a.r(), a.g(), a.b()], [b.r(), b.g(), b.b()]);
+        let base = |mode: &str| PaletteOverride { mode: mode.into(), ..Default::default() };
+        let presets = PRESETS.iter().map(|n| preset(n).unwrap());
+        for ov in [base("dark"), base("light")].into_iter().chain(presets) {
+            for cozy in [true, false] {
+                let v = visuals(ov.mode != "light", &ov, cozy);
+                for w in [&v.widgets.inactive, &v.widgets.hovered] {
+                    assert!(c(w.bg_fill, v.panel_fill) >= 2.0, "{} {}: {:?} on {:?}", ov.preset, ov.mode, w.bg_fill, v.panel_fill);
+                    assert!(c(w.bg_fill, w.fg_stroke.color) >= 2.0, "{} {}: the tick on it", ov.preset, ov.mode);
+                }
+                if let Some(h) = ov.header {
+                    assert_eq!(v.widgets.inactive.weak_bg_fill, rgb(h), "{}: buttons", ov.preset);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn selected_text_reads_in_every_theme() {
+        let base = |mode: &str| PaletteOverride { mode: mode.into(), ..Default::default() };
+        for ov in [base("dark"), base("light")].into_iter().chain(PRESETS.iter().map(|n| preset(n).unwrap())) {
+            let v = visuals(ov.mode != "light", &ov, true);
+            let (t, sel, u) = (selected_text(&v), v.selection.bg_fill, v.extreme_bg_color);
+            let mix = |s: u8, u: u8| (s as u16 + u as u16 * (255 - sel.a()) as u16 / 255).min(255) as u8;
+            let bg = [mix(sel.r(), u.r()), mix(sel.g(), u.g()), mix(sel.b(), u.b())];
+            assert!(contrast([t.r(), t.g(), t.b()], bg) >= 4.4, "{} {}: {t:?} on {bg:?}", ov.preset, ov.mode);
+        }
+    }
+
+    /// A light Mac: "system" follows it, unless the colours are a preset made for one of the two.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn system_theme_is_followed_unless_a_preset_sets_its_own() {
+        use egui::Theme::{Dark, Light};
+        for (system, pref, mode, want) in [
+            (Light, "system", "", Light), (Dark, "system", "", Dark), (Light, "system", "system", Light), (Light, "system", "custom", Light),
+            (Light, "system", "dark", Dark), (Dark, "system", "light", Light), (Light, "dark", "", Dark), (Dark, "light", "dark", Light),
+        ] {
+            let ctx = egui::Context::default();
+            apply(&ctx, pref, &PaletteOverride { mode: mode.into(), ..Default::default() }, "cozy");
+            let _ = ctx.run(egui::RawInput { system_theme: Some(system), ..Default::default() }, |_| {});
+            assert_eq!(ctx.theme(), want, "{system:?} {pref} {mode}");
+        }
+    }
+
     /// The ordered-candidate lookup for both families must find a usable font even when the primary
     /// (Segoe UI / Consolas) file is missing - exercised against a temp dir standing in for
     /// `%WINDIR%\Fonts` with only a fallback name present.
     #[test]
+    #[cfg(windows)]
     fn fonts_never_empty_family() {
         let dir = std::env::temp_dir().join(format!("se-fonts-test-{}-{:?}", std::process::id(), std::thread::current().id()));
         let _ = std::fs::remove_dir_all(&dir);

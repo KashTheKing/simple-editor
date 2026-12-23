@@ -783,7 +783,7 @@ the user to review and run; each run is one undo step labelled `Assistant task: 
 | `timeline.place` | Mutate | asset_id, at, in, mode, out, track | Place an asset with a DropMode: place (free track), splice (ripple-insert), overwrite (on a clip body = replace edit keeping duration/effects), top (new track above). |
 | `timeline.reframe` | Mutate | clip_id, ratio | Auto-reframe using the clip's EXISTING tracked box only (no auto-detect). |
 | `timeline.replace` | Mutate | asset_id, clip_id | Swap a clip's asset, keeping duration/effects/transform. |
-| `timeline.ripple_trim` | Mutate | clip_id, edge, ripple, start | Trim one edge of a clip; ripple=true shifts downstream ripple-tracked clips (end edge) or just carries markers/cues (start edge). |
+| `timeline.ripple_trim` | Mutate | clip_id, edge, ripple, start | Trim one edge of a clip; ripple=true shifts downstream ripple-tracked clips (end edge) or just carries markers/cues (start edge). The linked clip stays as it is: when a clip gets shorter, trim its linked one first, without ripple. |
 | `timeline.roll` | Mutate | cut, right_clip_id | Move a shared cut; total length of the two clips is unchanged. |
 | `timeline.select_forward` | Read | backward, t, track | Clip ids from a time forward, or backward. |
 | `timeline.set_in_out` | Mutate | in, out | Sets in/out, snapped, clamped in<=out; one undo pushed only if changed. |

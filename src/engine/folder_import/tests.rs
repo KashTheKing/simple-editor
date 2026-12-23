@@ -78,7 +78,10 @@ fn unsupported_hidden_and_empty_are_skipped() {
     t.file("lib/Secret/c.wav");
     t.file("lib/h.wav");
     for p in ["lib/Secret", "lib/h.wav"] {
+        #[cfg(windows)]
         let st = std::process::Command::new("attrib").arg("+h").arg(t.0.join(p)).status().unwrap();
+        #[cfg(target_os = "macos")]
+        let st = std::process::Command::new("/usr/bin/chflags").arg("hidden").arg(t.0.join(p)).status().unwrap();
         assert!(st.success());
     }
     let s = scan(&t.0.join("lib"), &Options::default(), EXTS);
@@ -87,6 +90,21 @@ fn unsupported_hidden_and_empty_are_skipped() {
     assert_eq!(names(&s.bins[0]), ["a.wav"]);
     // notes.txt, cover.psd and Empty's readme.txt; hidden things are not counted
     assert_eq!(s.skipped, 3);
+}
+
+/// What Finder leaves in folders, and its packages: never walked into, never counted.
+#[cfg(target_os = "macos")]
+#[test]
+fn mac_leftovers_and_packages_are_skipped() {
+    let t = Tmp::new("mac");
+    for f in ["lib/a.wav", "lib/.DS_Store", "lib/._a.wav", "lib/Photos Library.photoslibrary/originals/x.jpg", "lib/Cut.fcpbundle/m.mov", "lib/v1.app take/b.wav"] {
+        t.file(f);
+    }
+    let s = scan(&t.0.join("lib"), &Options::default(), EXTS);
+    assert_eq!(s.bins.iter().map(|b| b.name.as_str()).collect::<Vec<_>>(), ["lib", "lib/v1.app take"]);
+    assert_eq!((names(&s.bins[0]).join(" ").as_str(), s.skipped), ("a.wav", 0));
+    let l = super::super::linked_bins::list_dir(&t.0.join("lib"), EXTS).unwrap();
+    assert_eq!((l.dirs, l.files.len()), (vec!["v1.app take".to_string()], 1));
 }
 
 #[test]

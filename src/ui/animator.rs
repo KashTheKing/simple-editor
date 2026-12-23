@@ -21,7 +21,7 @@
 
 use crate::model::*;
 use crate::theme::Palette;
-use crate::ui::menu;
+use crate::ui::{edit_start, menu, num, time_field};
 use eframe::egui::{self, pos2, vec2, Align2, Color32, CursorIcon, FontId, Pos2, Rect, Sense, Stroke, Ui};
 use std::cell::Cell;
 
@@ -270,7 +270,7 @@ fn flow_act(sel: Vec<(Id, usize)>, mode: Match) -> Act {
 /// Delete or Backspace, taken from the frame's input so the app's own Delete never also removes the clip.
 fn del_pressed(ui: &Ui) -> bool {
     use egui::{Key, Modifiers};
-    !ui.ctx().wants_keyboard_input()
+    !crate::ui::typing(ui.ctx())
         && ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Delete) | i.consume_key(Modifiers::NONE, Key::Backspace))
 }
 
@@ -685,7 +685,7 @@ fn side_pad(ui: &mut Ui, cur: Option<Dir>, only_lr: bool) -> Option<Dir> {
 fn ease_editor(ui: &mut Ui, id: egui::Id, e: Ease) -> (Option<Ease>, bool) {
     let accent = ui.visuals().selection.stroke.color;
     let (r, resp) = ui.allocate_exact_size(vec2(170.0, 130.0), Sense::click());
-    let resp = resp.on_hover_text("Ctrl+wheel zooms out and in, double-click resets the zoom");
+    let resp = resp.on_hover_text(crate::hotkeys::words("Ctrl+wheel zooms out and in, double-click resets the zoom"));
     let p = ui.painter_at(r);
     p.rect(r, 6.0, look::DEEP, Stroke::new(1.0, look::LINE), egui::StrokeKind::Inside);
     let plot = Rect::from_min_max(r.min + vec2(12.0, 26.0), r.max - vec2(34.0, 24.0));
@@ -1321,7 +1321,7 @@ fn zoom_bar(ui: &mut Ui, pal: &Palette, win: &mut Option<(f64, f64)>, fit: (f64,
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             ui.add_space(4.0);
             fitted = icon_button(ui, pal, ui.id().with("an_fit"), Glyph::Maximize, "Zoom to fit (F)", false).clicked();
-            if icon_button(ui, pal, ui.id().with("an_zin"), Glyph::Letter('+'), "Zoom in (Ctrl+wheel)", false).clicked() {
+            if icon_button(ui, pal, ui.id().with("an_zin"), Glyph::Letter('+'), crate::hotkeys::words("Zoom in (Ctrl+wheel)"), false).clicked() {
                 z *= 1.25;
             }
             ui.spacing_mut().slider_width = 110.0;
@@ -1498,7 +1498,7 @@ fn lanes_view(
             use crate::ui::tools::{icon_button, Glyph};
             for (t, g, tip) in [
                 (AnimTool::Select, Glyph::Cursor, "Select (V): click or drag a box to pick blocks, drag one to move it, an end to stretch it"),
-                (AnimTool::Cut, Glyph::Razor, "Cut (C): click a block to split it there (Ctrl+B splits the picked block at the playhead)"),
+                (AnimTool::Cut, Glyph::Razor, crate::hotkeys::words("Cut (C): click a block to split it there (Ctrl+B splits the picked block at the playhead)")),
                 (AnimTool::Path, Glyph::Pencil, "Path (D): draw in the Viewer and the selected clips travel your stroke, as a Path block from the playhead"),
             ] {
                 if icon_button(ui, pal, ui.id().with(("an_tool", t as u8)), g, tip, st.tool == t).clicked() {
@@ -1537,7 +1537,7 @@ fn lanes_view(
                 smooth_all = ui.add_enabled(rough, egui::Button::new("Smooth all")).on_hover_text(tip).clicked();
             }
             View::Speed => {
-                ui.label(egui::RichText::new("Drag points · double-click adds · Del removes").size(11.0).weak());
+                ui.label(egui::RichText::new(crate::hotkeys::words("Drag points · double-click adds · Del removes")).size(11.0).weak());
             }
         }
         fit = range_of(st.whole, project);
@@ -2284,10 +2284,10 @@ fn lanes_view(
                 let proc = b.is_proc();
                 let unbake = !proc && b.ctl.as_ref().is_some_and(|c| c.unbaked.is_some()) && project.can_unbake(id, i);
                 menu::context(&resp, |ui| {
-                    if menu::row(ui, None, "Copy", "Ctrl+C").clicked() {
+                    if menu::row(ui, None, "Copy", crate::hotkeys::words("Ctrl+C")).clicked() {
                         clip_cmd.set(Some(('c', (id, i))));
                     }
-                    if !st.block_clip.is_empty() && menu::row(ui, None, "Paste at Playhead", "Ctrl+V").clicked() {
+                    if !st.block_clip.is_empty() && menu::row(ui, None, "Paste at Playhead", crate::hotkeys::words("Ctrl+V")).clicked() {
                         clip_cmd.set(Some(('v', (id, i))));
                     }
                     ui.separator();
@@ -2320,7 +2320,7 @@ fn lanes_view(
                                 act = Some(loop_act(id, i, cur.0.max(2), !cur.1));
                             }
                         });
-                        if menu::row(ui, None, "Split at playhead", "Ctrl+B").clicked() {
+                        if menu::row(ui, None, "Split at playhead", crate::hotkeys::words("Ctrl+B")).clicked() {
                             let t = ph - c.start;
                             act = Some(Box::new(move |p, s, o| {
                                 s.multi.clear();
@@ -2500,7 +2500,7 @@ fn lanes_view(
         if let Some(w) = wheel_zoom(ui, &bg, lanes_rect, (t0, t1), true) {
             st.win = Some(w);
         }
-        if ui.rect_contains_pointer(lanes_rect) && ui.input(|i| i.key_pressed(egui::Key::F) || i.key_pressed(egui::Key::Home)) {
+        if ui.rect_contains_pointer(lanes_rect) && !crate::ui::typing(ui.ctx()) && ui.input(|i| i.key_pressed(egui::Key::F) || i.key_pressed(egui::Key::Home)) {
             st.win = None;
             st.y_held.clear();
         }
@@ -2594,7 +2594,7 @@ fn lanes_view(
         }
         // copy / cut / paste blocks, with the pointer over the lanes (else the keys are the timeline's)
         let mut cmd = clip_cmd.get();
-        if cmd.is_none() && view == View::Blocks && !ui.ctx().wants_keyboard_input() && ui.rect_contains_pointer(lanes_rect) {
+        if cmd.is_none() && view == View::Blocks && crate::ui::keyboard(ui.ctx()) != crate::ui::Keyboard::Text && ui.rect_contains_pointer(lanes_rect) {
             let (any, full) = (!picked(st).is_empty(), !st.block_clip.is_empty());
             let k = ui.input_mut(|i| {
                 let c = egui::Modifiers::COMMAND;
@@ -2856,6 +2856,8 @@ pub(crate) fn zoom_pan(win: (f64, f64), at: f64, zoom: f64, pan: f64) -> (f64, f
 fn wheel_zoom(ui: &Ui, resp: &egui::Response, rect: Rect, win: (f64, f64), ctrl_only: bool) -> Option<(f64, f64)> {
     let pos = ui.input(|i| i.pointer.hover_pos()).filter(|p| rect.contains(*p))?;
     let (sd, zd) = ui.input(|i| (i.smooth_scroll_delta, i.zoom_delta()));
+    #[cfg(target_os = "macos")] // a swipe: one direction at a time, and no zoom from momentum
+    let sd = crate::mac::keys::one_axis(ui.ctx(), sd);
     let at = win.0 + ((pos.x - rect.left()) / rect.width().max(1.0)) as f64 * (win.1 - win.0);
     let per_px = (win.1 - win.0) / rect.width().max(1.0) as f64;
     let mut zoom = 1.0 / zd as f64;
@@ -3793,13 +3795,13 @@ fn graph(
         if st.ctx_key.is_some() && menu::row(ui, None, "Set Value and Time…", "").clicked() {
             act = Some(KeyAct::Edit);
         }
-        if n > 0 && menu::row(ui, None, "Cut", "Ctrl+X").clicked() {
+        if n > 0 && menu::row(ui, None, "Cut", crate::hotkeys::words("Ctrl+X")).clicked() {
             act = Some(KeyAct::Cut);
         }
-        if n > 0 && menu::row(ui, None, "Copy", "Ctrl+C").clicked() {
+        if n > 0 && menu::row(ui, None, "Copy", crate::hotkeys::words("Ctrl+C")).clicked() {
             act = Some(KeyAct::Copy);
         }
-        if !st.key_copy.is_empty() && menu::row(ui, None, "Paste at Playhead", "Ctrl+V").clicked() {
+        if !st.key_copy.is_empty() && menu::row(ui, None, "Paste at Playhead", crate::hotkeys::words("Ctrl+V")).clicked() {
             act = Some(KeyAct::Paste);
         }
         ui.separator();
@@ -3812,7 +3814,7 @@ fn graph(
                     }
                 }
             });
-            if menu::row(ui, Some(crate::ui::tools::Glyph::Cross), "Delete", "Del").clicked() {
+            if menu::row(ui, Some(crate::ui::tools::Glyph::Cross), "Delete", crate::hotkeys::words("Del")).clicked() {
                 act = Some(KeyAct::Delete);
             }
             if n > 1 {
@@ -3856,6 +3858,7 @@ fn graph(
     // "Set Keyframe": type a key's exact value and time, applied as one undo step
     if let Some((eid, p, k, mut et, mut ev)) = st.key_edit.filter(|e| e.0 == id) {
         let (mut open, mut apply, mut cancel) = (true, false, false);
+        let fps = project.fps;
         egui::Window::new("Set Keyframe")
             .id(ui.id().with(("an-key-edit", id)))
             .collapsible(false)
@@ -3864,10 +3867,10 @@ fn graph(
             .show(ui.ctx(), |ui| {
                 egui::Grid::new("an-key-edit-grid").num_columns(2).show(ui, |ui| {
                     ui.label(prop_label(p));
-                    let a = ui.add(egui::DragValue::new(&mut ev).speed(0.1).suffix(unit(p)));
+                    let a = num(ui, &mut ev, |v| egui::DragValue::new(v).speed(0.1).suffix(unit(p)));
                     ui.end_row();
                     ui.label("Time");
-                    let b = ui.add(egui::DragValue::new(&mut et).speed(0.01).range(c.start..=c.start + c.duration).suffix(" s"));
+                    let b = time_field(ui, &mut et, fps, c.start..=c.start + c.duration);
                     ui.end_row();
                     apply = (a.lost_focus() || b.lost_focus()) && ui.input(|i| i.key_pressed(egui::Key::Enter));
                 });
@@ -3876,6 +3879,7 @@ fn graph(
                     cancel = ui.button("Cancel").clicked();
                 });
             });
+        crate::ui::esc_closes(ui.ctx(), &mut open);
         st.key_edit = (!apply && !cancel && open).then_some((eid, p, k, et, ev));
         if apply {
             undo(project);
@@ -4558,7 +4562,7 @@ fn span_section(ui: &mut Ui, project: &mut Project, undo: &mut dyn FnMut(&Projec
             });
             ui.end_row();
             field(ui, "Duration");
-            let r = ui.add(egui::DragValue::new(&mut e.cut_dur).range(0.1..=5.0).speed(0.02).suffix(" s"));
+            let r = num(ui, &mut e.cut_dur, |v| egui::DragValue::new(v).range(0.1..=5.0).speed(0.02).suffix(" s"));
             g.note(&r.on_hover_text("How long each transition it makes lasts"));
             ui.end_row();
             field(ui, "Ease");
@@ -4663,7 +4667,7 @@ fn phys_rows(ui: &mut Ui, g: Option<Gen>, keys: &[&str], ph: &mut Phys) -> (bool
             }
         };
         changed |= r.changed();
-        gesture |= r.drag_started() || (r.changed() && !r.dragged());
+        gesture |= edit_start(&r);
     }
     (changed, gesture)
 }
@@ -4720,7 +4724,7 @@ fn path_controls(
     let (mut dur, mut changed, mut gesture) = (was, false, false);
     let note = |r: &egui::Response, changed: &mut bool, gesture: &mut bool| {
         *changed |= r.changed();
-        *gesture |= r.drag_started() || (r.changed() && !r.dragged());
+        *gesture |= edit_start(r);
     };
     egui::Grid::new(("anim-path", id, i)).num_columns(2).spacing([12.0, 9.0]).min_col_width(70.0).show(ui, |ui| {
         field(ui, "Timing");
@@ -4733,7 +4737,7 @@ fn path_controls(
         }
         ui.end_row();
         let r = slider(ui, "Duration", &mut dur, 0.05, 10.0, " s");
-        gesture |= r.drag_started() || (r.changed() && !r.dragged());
+        gesture |= edit_start(&r);
         let r = slider(ui, "Smoothing", &mut path.smoothing, 0.0, 1.0, "")
             .on_hover_text("0: the points as you drew them. 1: a heavily smoothed curve. The two ends stay where they are");
         note(&r, &mut changed, &mut gesture);
@@ -4796,7 +4800,7 @@ fn proc_controls(
     let (mut dur, mut changed, mut gesture) = (was, false, false);
     let note = |r: &egui::Response, changed: &mut bool, gesture: &mut bool| {
         *changed |= r.changed();
-        *gesture |= r.drag_started() || (r.changed() && !r.dragged());
+        *gesture |= edit_start(r);
     };
     let mut bake = false;
     egui::Grid::new(("anim-proc", id, i)).num_columns(2).spacing([12.0, 9.0]).min_col_width(70.0).show(ui, |ui| {
@@ -4806,7 +4810,7 @@ fn proc_controls(
             .on_hover_text("Cycles per second. Making the block longer keeps this speed: the motion just lasts longer");
         note(&r, &mut changed, &mut gesture);
         let r = slider(ui, "Duration", &mut dur, 0.05, 30.0, " s");
-        gesture |= r.drag_started() || (r.changed() && !r.dragged());
+        gesture |= edit_start(&r);
         let (mut fi, mut fo) = (pc.fade_in * 100.0, pc.fade_out * 100.0);
         let r = slider(ui, "Fade In", &mut fi, 1.0, 100.0, "%")
             .on_hover_text("How long the motion takes to build up from the clip's placed position, as a share of the block");
@@ -4831,7 +4835,7 @@ fn proc_controls(
         ui.end_row();
         field(ui, "Seed");
         ui.horizontal(|ui| {
-            let r = ui.add(egui::DragValue::new(&mut pc.seed).speed(0.2)).on_hover_text("Another number, another pattern of the same motion");
+            let r = num(ui, &mut pc.seed, |v| egui::DragValue::new(v).speed(0.2)).on_hover_text("Another number, another pattern of the same motion");
             note(&r, &mut changed, &mut gesture);
             if chip(ui, false, "Randomise").on_hover_text("Pick a new seed").clicked() {
                 pc.seed = randomish(pc.seed);
@@ -4991,17 +4995,16 @@ fn block_controls(
         }
         let r = slider(ui, "Strength", &mut ctl.strength, 0.0, 2.0, "×");
         changed |= r.changed();
-        gesture |= r.drag_started() || (r.changed() && !r.dragged());
+        gesture |= edit_start(&r);
         let r = slider(ui, "Duration", &mut dur, 0.05, 10.0, " s");
-        gesture |= r.drag_started() || (r.changed() && !r.dragged());
+        gesture |= edit_start(&r);
         field(ui, "Loop");
         ui.horizontal(|ui| {
             let (mut n, mut back) = (ctl.cycles(), ctl.pingpong);
-            let r = ui
-                .add(egui::DragValue::new(&mut n).range(1..=50).speed(0.1).suffix("×"))
+            let r = num(ui, &mut n, |v| egui::DragValue::new(v).range(1..=50).speed(0.1).suffix("×"))
                 .on_hover_text("How many times the block plays (1 = once): it grows to that many times its length");
             let r2 = ui.checkbox(&mut back, "ping-pong").on_hover_text("Every other time runs backwards: there and back");
-            gesture |= r.drag_started() || ((r.changed() || r2.changed()) && !r.dragged());
+            gesture |= edit_start(&r) | edit_start(&r2);
             if r.changed() || r2.changed() {
                 // back and forth needs a way back
                 looped = Some((if back && n < 2 { 2 } else { n }, back));
@@ -5020,10 +5023,13 @@ fn block_controls(
                         "y" => "Y ".into(),
                         _ => format!("{} ", prop_label(p)),
                     };
-                    let r = ui.add(egui::DragValue::new(&mut v).speed(if pct { 0.5 } else { 1.0 }).max_decimals(1).prefix(name).suffix(unit(p))).on_hover_text(
+                    let r = num(ui, &mut v, |v| {
+                        egui::DragValue::new(v).speed(if pct { 0.5 } else { 1.0 }).max_decimals(1).prefix(name).suffix(unit(p))
+                    })
+                    .on_hover_text(
                         if to { "The target: where the block ends" } else { "The origin: where the block starts" },
                     );
-                    gesture |= r.drag_started() || (r.changed() && !r.dragged());
+                    gesture |= edit_start(&r);
                     if r.changed() {
                         let list = if to { &mut ctl.to } else { &mut ctl.from };
                         list.retain(|(q, _)| q != p);
@@ -5996,4 +6002,57 @@ mod tests {
         assert!((h.p.clip(1).unwrap().blocks[k.1].t - 0.0).abs() < 1e-9, "its start stays put");
     }
 
+    /// "Set Keyframe" takes the time as a timecode; Enter in it applies, one undo step.
+    #[test]
+    fn set_keyframe_takes_a_timecode() {
+        let mut h = H::new(1100.0);
+        h.p.fps = 30.0;
+        h.sel = vec![2];
+        h.st.view = View::Curves;
+        h.p.clip_mut(2).unwrap().opacity.key_at(1.0, 0.5);
+        h.frame();
+        h.st.key_edit = Some((2, "opacity", 0, 7.0, 50.0));
+        h.frame();
+        h.frame();
+        let at = h.text_at("00:00:07:00").expect("the key's time on the timeline");
+        h.press(at, egui::PointerButton::Primary);
+        for c in "00:00:08:15".chars() {
+            h.frame_with(vec![egui::Event::Text(c.to_string())], false);
+        }
+        assert_eq!(h.undos, 0);
+        let modifiers = egui::Modifiers::NONE;
+        let key = egui::Key::Enter;
+        h.frame_with(vec![egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers }], false);
+        let k = &h.p.clip(2).unwrap().opacity.keys[0];
+        assert!((k.t - 2.5).abs() < 1e-9 && (k.v - 0.5).abs() < 1e-9, "{k:?}");
+        assert_eq!((h.undos, h.st.key_edit), (1, None));
+    }
+
+    /// A number typed into a block's control is one undo step, not one per digit.
+    #[test]
+    fn a_typed_block_length_is_one_undo() {
+        struct S(Project, usize);
+        let mut p = Project::new();
+        p.tracks[0].clips.push(Clip::new(1, ClipKind::Video, "a", 0.0, 6.0));
+        p.apply_key_block(1, &find_block(&[], "Slide In Left").unwrap(), Some(0.0), None);
+        SEL.with(|s| s.set(Some((1, 0))));
+        let mut b = crate::ui::tests::Bench::new(S(p, 0), |s, ui| {
+            let pal = Palette::new(true, Color32::WHITE);
+            block_section(ui, &mut s.0, &pal, &mut |_| s.1 += 1);
+        });
+        let at = b.text_at("Duration");
+        let shown = b
+            .shapes
+            .iter()
+            .filter_map(|c| match &c.shape {
+                egui::Shape::Text(t) if t.galley.text().ends_with(" s") => Some(t.visual_bounding_rect().center()),
+                _ => None,
+            })
+            .find(|p| (p.y - at.y).abs() < 6.0)
+            .expect("the slider's number");
+        b.type_into(shown, "1.25");
+        assert!((b.st.0.clip(1).unwrap().blocks[0].dur - 1.25).abs() < 1e-9);
+        assert_eq!(b.st.1, 1);
+        SEL.with(|s| s.set(None));
+    }
 }

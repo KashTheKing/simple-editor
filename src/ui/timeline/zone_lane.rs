@@ -217,13 +217,19 @@ pub(super) fn draw(
             }
             DRAG.with(|d| *d.borrow_mut() = Some(drag));
         } else if drag.changed {
-            (c.undo)(&drag.before, "");
+            (c.undo)(&drag.before, "Move effect zone");
             out.edited = true;
         }
     }
 
     if add.is_some() || del.is_some() || retarget.is_some() || toggle.is_some() {
-        (c.undo)(c.project, "");
+        let label = match (add, del, retarget) {
+            (Some(_), ..) => "Add effect zone",
+            (_, Some(_), _) => "Delete effect zone",
+            (.., Some(_)) => "Effect zone track",
+            _ => "Toggle effect zone",
+        };
+        (c.undo)(c.project, label);
         if let Some(track) = add {
             let (t, d) = c.project.zone_range(*c.playhead, c.selection, track);
             let z = c.project.add_zone(t, d, track, Vec::new());

@@ -6,7 +6,8 @@ pub(super) fn draw(app: &mut App, ui: &mut egui::Ui, browser: bool) {
         let App { project, settings, library, media_browser, ytdlp_available, thumbs, undo, redo, palette, .. } = app;
         let lib = if browser { media_browser } else { library };
         let mut push = |p: &Project| push_undo_json(undo, redo, p.to_json());
-        let ytdlp = ytdlp_available.load(std::sync::atomic::Ordering::Relaxed);
+        // (a Mac always offers it: without yt-dlp the click asks to download it)
+        let ytdlp = ytdlp_available.load(std::sync::atomic::Ordering::Relaxed) || cfg!(target_os = "macos");
         library::show(ui, lib, project, settings, Some(thumbs), palette, ytdlp, &mut push)
     };
     if resp.edited {
@@ -113,6 +114,7 @@ pub(super) fn draw(app: &mut App, ui: &mut egui::Ui, browser: bool) {
     for (id, mode) in resp.proxy_mode {
         if let Some(a) = app.project.asset_mut(id) {
             a.proxy = mode;
+            crate::media::proxy::retry(&a.path);
         }
         app.proxy_scan_at = None;
     }
@@ -125,6 +127,7 @@ pub(super) fn draw(app: &mut App, ui: &mut egui::Ui, browser: bool) {
             s.player.release_files();
         }
         for src in resp.regen_proxy {
+            crate::media::proxy::retry(&src);
             // ws:html-layer: an alpha source lower than the proxy height has its proxy at its own height
             let h = app.settings.proxy_height;
             let h = app.project.assets.iter().find(|a| a.path == src).map_or(h, |a| crate::media::proxy::height_for(a, h));

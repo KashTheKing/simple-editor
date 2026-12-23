@@ -67,7 +67,7 @@ pub(super) fn social_tab(ui: &mut egui::Ui, st: &mut SocialUi, s: &mut Settings)
         st.found = None;
     }
     let mut mv = out.moved;
-    if mv.is_none() && ui.ctx().memory(|m| m.focused().is_none()) {
+    if mv.is_none() && !crate::ui::typing(ui.ctx()) {
         if let Some(i) = gidx.iter().position(|&g| s.social_profiles[g].id == st.sel) {
             if ui.input_mut(|i| i.consume_key(egui::Modifiers::ALT, egui::Key::ArrowUp)) && i > 0 {
                 mv = Some((i, i - 1));
@@ -202,7 +202,7 @@ pub(super) fn social_tab(ui: &mut egui::Ui, st: &mut SocialUi, s: &mut Settings)
         st.csel = i;
     }
     let mut cmv = co.moved;
-    if cmv.is_none() && !p.comment_list.is_empty() && ui.ctx().memory(|m| m.focused().is_none()) {
+    if cmv.is_none() && !p.comment_list.is_empty() && !crate::ui::typing(ui.ctx()) {
         let i = st.csel;
         if ui.input_mut(|k| k.consume_key(egui::Modifiers::ALT, egui::Key::ArrowUp)) && i > 0 {
             cmv = Some((i, i - 1));
@@ -301,7 +301,7 @@ pub(super) fn social_tab(ui: &mut egui::Ui, st: &mut SocialUi, s: &mut Settings)
     ui.add_space(6.0);
     ui.separator();
     ui.horizontal(|ui| {
-        if ui.button("Export profiles…").on_hover_text("Every profile, pictures included, in one file you can move to another PC").clicked() {
+        if ui.button("Export profiles…").on_hover_text(concat!("Every profile, pictures included, in one file you can move to another ", crate::paths::per_os!("PC", "computer"))).clicked() {
             if let Some(path) = rfd::FileDialog::new().add_filter("Social profiles", &["json"]).set_file_name("social-profiles.json").save_file() {
                 st.message = match serde_json::to_string_pretty(&s.social_profiles).map_err(|e| e.to_string()).and_then(|t| std::fs::write(&path, t).map_err(|e| e.to_string())) {
                     Ok(()) => format!("Saved {} profiles to {}", s.social_profiles.len(), path.display()),
@@ -371,6 +371,9 @@ fn updates_row(ui: &mut egui::Ui, st: &mut SocialUi, s: &Settings) -> bool {
         if ui.button("Open folder").clicked() {
             let dir = crate::ui::social::user_path().parent().map(|p| p.to_path_buf()).unwrap_or_default();
             let _ = std::fs::create_dir_all(&dir);
+            #[cfg(target_os = "macos")]
+            crate::mac::workspace::open(&dir.to_string_lossy());
+            #[cfg(windows)]
             let _ = std::process::Command::new("explorer").arg(&dir).spawn();
         }
     });
@@ -506,10 +509,10 @@ fn list_table(ui: &mut egui::Ui, id: &str, heads: &[&str], rows: &[Row], use_btn
         if use_btn && btn(ui, "Use", 40.0, !r.cols.last().is_some_and(|c| !c.0.is_empty()), "Use this profile in the guide preview") {
             out.make_active = Some(i);
         }
-        if btn(ui, "▲", 24.0, i > 0, "Move up (Alt+Up)") {
+        if btn(ui, "▲", 24.0, i > 0, crate::hotkeys::words("Move up (Alt+Up)")) {
             out.moved = Some((i, i - 1));
         }
-        if btn(ui, "▼", 24.0, i + 1 < n, "Move down (Alt+Down)") {
+        if btn(ui, "▼", 24.0, i + 1 < n, crate::hotkeys::words("Move down (Alt+Down)")) {
             out.moved = Some((i, i + 1));
         }
         if btn(ui, "✕", 24.0, true, "Delete") {

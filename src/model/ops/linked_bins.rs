@@ -10,7 +10,22 @@ fn same_dir(a: &str, b: &str) -> bool {
     a.trim_end_matches(['\\', '/']).eq_ignore_ascii_case(b.trim_end_matches(['\\', '/']))
 }
 
+/// The same by parts, so that a letter with its accent apart (`e` + `´`, as some disks give) still counts.
+#[cfg(not(windows))]
+fn under<'a>(path: &'a str, dir: &str) -> Option<&'a str> {
+    let mut rest = path;
+    for part in dir.trim_end_matches(crate::paths::seps(dir)).split(crate::paths::seps(dir)) {
+        let (head, tail) = rest.split_once(crate::paths::seps(path)).unwrap_or((rest, ""));
+        if !crate::paths::same(head, part) {
+            return None;
+        }
+        rest = tail;
+    }
+    Some(rest)
+}
+
 /// `path` is `dir` or below it (on a separator boundary - "C:\media" does not own "C:\mediaXYZ").
+#[cfg(windows)]
 fn under<'a>(path: &'a str, dir: &str) -> Option<&'a str> {
     let dir = dir.trim_end_matches(['\\', '/']);
     if path.len() < dir.len() || !path.is_char_boundary(dir.len()) || !path[..dir.len()].eq_ignore_ascii_case(dir) {
@@ -34,7 +49,8 @@ impl Project {
         if let Some(b) = self.linked_bins.iter().find(|b| same_dir(&b.path, &path)) {
             return b.bin.clone();
         }
-        let own = Path::new(&path).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        let path = if path.is_empty() && cfg!(not(windows)) { "/".to_string() } else { path }; // a Mac's whole disk
+        let own = crate::paths::of(&path).file_name().map(|n| n.to_string_lossy().into_owned()).filter(|n| !n.ends_with(':')).unwrap_or_default();
         let own = if own.is_empty() { path.trim_end_matches(['\\', '/']).replace(':', "") } else { own };
         let base = name.unwrap_or(&own).replace(['/', '\\'], "-").trim().to_string();
         let base = if base.is_empty() { "Linked".to_string() } else { base };
@@ -73,7 +89,7 @@ impl Project {
         let old = std::mem::replace(&mut b.path, new.clone());
         for a in &mut self.assets {
             if let Some(rest) = under(&a.path, &old).filter(|r| !r.is_empty()) {
-                let moved = Path::new(&new).join(rest);
+                let moved = if crate::paths::is_windows(&old) { Path::new(&new).join(&*crate::paths::of(rest)) } else { Path::new(&new).join(rest) };
                 if moved.exists() {
                     a.path = moved.to_string_lossy().into_owned();
                 }
@@ -91,16 +107,12 @@ impl Project {
     pub fn linked_bin_dir(&self, bin: &str) -> Option<PathBuf> {
         let b = self.linked_bin_of(bin)?;
         let rest = bin[b.bin.len()..].trim_start_matches('/');
-        let mut p = PathBuf::from(&b.path);
-        for seg in rest.split('/').filter(|s| !s.is_empty()) {
-            p.push(seg);
-        }
-        Some(p)
+        Some(crate::paths::join(&b.path, rest.split('/').filter(|s| !s.is_empty())))
     }
 
     /// The bin a file on disk belongs to, through the deepest linked folder that holds it.
     pub fn linked_bin_for_file(&self, file: &str) -> Option<String> {
-        let parent = Path::new(file).parent()?.to_string_lossy().into_owned();
+        let parent = crate::paths::parent(file)?;
         let (b, rest) = self
             .linked_bins
             .iter()
@@ -123,6 +135,20 @@ mod tests {
         assert_eq!(p.link_bin(r"D:\Other\Video Assets", None), "Video Assets 2");
         assert_eq!(p.link_bin(r"E:\", None), "E");
         assert!(p.folders.iter().any(|f| f == "Video Assets 2"));
+    }
+
+    /// A Mac's folders: the disk itself, a `\` that is part of a name, an accent the disk spells apart.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn mac_folders_link_and_map() {
+        let mut p = Project::new();
+        p.link_bin("/Volumes/T7/Caf\u{e9}/", None);
+        assert_eq!(p.linked_bins[0].bin, "Caf\u{e9}");
+        assert_eq!(p.linked_bin_for_file("/Volumes/T7/Cafe\u{301}/SFX/AC\\DC.wav").as_deref(), Some("Caf\u{e9}/SFX"));
+        assert_eq!(p.linked_bin_for_file("/Volumes/T7/Caf\u{e9}s/a.wav"), None);
+        assert_eq!(p.linked_bin_dir("Caf\u{e9}/SFX"), Some(PathBuf::from("/Volumes/T7/Caf\u{e9}/SFX")));
+        assert_eq!((p.link_bin("/", None).as_str(), p.linked_bins[1].path.as_str()), ("Linked", "/"));
+        assert_eq!(p.linked_bin_for_file("/a.wav").as_deref(), Some("Linked"));
     }
 
     #[test]

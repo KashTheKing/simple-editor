@@ -412,10 +412,10 @@ pub const TOOLS: &[ToolDef] = &[
     },
     ToolDef {
         name: "tts.speak",
-        desc: "Text to speech (job): writes a cached WAV and places it on the Voiceover track at `at` (default: the playhead), linked to the text clip `clip_id` when given. engine windows | kokoro | chatterbox (default: the Voiceover pane's pick); an add-on that is not installed falls back to a Windows voice and says so. voice = an id from tts.voices. Chatterbox: intensity (0.25-2, 0.5 neutral) and clone_ref (an audio file of a voice the user has permission to clone, 5-15 s).",
+        desc: concat!("Text to speech (job): writes a cached WAV and places it on the Voiceover track at `at` (default: the playhead), linked to the text clip `clip_id` when given. engine ", crate::paths::per_os!("windows | kokoro", "macos | kokoro"), " | chatterbox (default: the Voiceover pane's pick); an add-on that is not installed falls back to ", crate::paths::per_os!("a Windows voice", "a macOS voice"), " and says so. voice = an id from tts.voices. Chatterbox: intensity (0.25-2, 0.5 neutral) and clone_ref (an audio file of a voice the user has permission to clone, 5-15 s)."),
         args: &[
             "text:string:true:",
-            "engine:string:false:windows|kokoro|chatterbox",
+            concat!("engine:string:false:", crate::paths::per_os!("windows|kokoro", "macos|kokoro"), "|chatterbox"),
             "voice:string:false:an id from tts.voices",
             "speed:number:false:0.5-2, default the pane's",
             "pitch:number:false:semitones -12..12",

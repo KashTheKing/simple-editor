@@ -98,7 +98,12 @@ impl Project {
     /// via `shift_time` - the same-track collision guard against the *preceding* clip still applies.
     /// ponytail: a start-edge ripple trim never shoves the preceding clip out of the way either (that
     /// is Slide's job) - refuses (no-op) exactly like the plain path when it would collide upstream.
+    /// It refuses as `ripple_trim_linked` does when a clip of another track would come to lie over the next.
     pub fn ripple_trim(&mut self, id: Id, start_edge: bool, new_edge: f64, ripple: bool) -> bool {
+        self.ripple_trim_linked(&[id], start_edge, new_edge, ripple)
+    }
+
+    fn ripple_trim_one(&mut self, id: Id, start_edge: bool, new_edge: f64, ripple: bool) -> bool {
         let Some((ti, ci)) = self.find(id) else { return false };
         if self.locked_of(ti) {
             return false;
@@ -134,6 +139,31 @@ impl Project {
         }
         self.tidy();
         true
+    }
+
+    /// Trim the same edge of `ids` to `to`: `ripple_trim` of the first, and the clips linked to it follow as plain
+    /// trims into the room that made. All or nothing, also when what closes up behind the trim would come to lie
+    /// over a clip on a linked track that ends later (a sound left longer than its picture). Refused, nothing moved.
+    pub fn ripple_trim_linked(&mut self, ids: &[Id], start_edge: bool, to: f64, ripple: bool) -> bool {
+        let before = self.clone();
+        let was = self.overlaps();
+        let ok = ids.iter().enumerate().all(|(i, &id)| self.ripple_trim_one(id, start_edge, to, ripple && i == 0))
+            && self.overlaps().iter().all(|o| was.contains(o));
+        if !ok {
+            *self = before;
+        }
+        ok
+    }
+
+    /// Neighbours on one track that lie over each other, as (earlier, later) clip.
+    fn overlaps(&self) -> Vec<(Id, Id)> {
+        let mut out = Vec::new();
+        for t in &self.tracks {
+            let mut clips: Vec<&Clip> = t.clips.iter().collect();
+            clips.sort_by(|a, b| a.start.total_cmp(&b.start));
+            out.extend(clips.windows(2).filter(|w| w[0].end() > w[1].start + ABUT_EPS).map(|w| (w[0].id, w[1].id)));
+        }
+        out
     }
 
     /// Move the shared cut between `right` and its left neighbour on the same track, keeping the sum

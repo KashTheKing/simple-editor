@@ -126,7 +126,7 @@ fn finish_jobs(app: &mut App) {
             }
             Err(_) if job.quiet => continue,
             Err(e) if e.contains("exited at start") => {
-                format!("{}: Edge would not start - close the sign-in window (or any Edge using that profile) and try again", job.label)
+                format!("{}: {b} would not start - close the sign-in window (or any {b} using that profile) and try again", job.label, b = crate::engine::html::browser_label())
             }
             Err(e) => format!("{}: {e}", job.label),
         };
@@ -847,14 +847,15 @@ pub(super) fn windows(app: &mut App, ctx: &egui::Context) {
             }
         });
         ui.weak(
-            "The page is saved to this computer with its pictures, styles and fonts; its scripts are removed and nothing \
+            concat!("The page is saved to this computer with its pictures, styles and fonts; its scripts are removed and nothing \
              is fetched again later. It becomes a page under a browser layer, with a map of its links and buttons.\n\
-             Sign in opens a window of the page renderer the import uses (Microsoft Edge, part of Windows) with a \
+             Sign in opens a window of the page renderer the import uses ", crate::paths::per_os!("(Microsoft Edge, part of Windows)", "(a Chromium browser: Chrome, Edge, Brave)"), " with a \
              profile kept only for Simple Editor, whatever your own browser is: you sign in there yourself. Simple \
              Editor never asks for, reads or stores your password. A page imported as you shows your own view of the \
-             site (your name, your lists): it stays on this computer unless you share the project or the video.",
+             site (your name, your lists): it stays on this computer unless you share the project or the video."),
         );
     });
+    crate::ui::esc_closes(ctx, &mut open);
     if sign_in {
         let w = &app.browser.import;
         let url = if w.src.contains("://") { w.src.trim().to_string() } else { String::new() };
@@ -1295,7 +1296,7 @@ pub const TOOLS: &[ToolDef] = &[
     },
     ToolDef {
         name: "browser.import",
-        desc: "Import a real web page (action import, the default): `src` is an address (private Edge, signed out) or a saved .mhtml / .html file; stored here with scripts removed, as an HTML layer with a map of its links and buttons, placed under a browser layer at `at` unless place is false. A job: poll action jobs until pending is 0. signed_in uses the profile of action sign_in, a visible Edge window for the USER to sign in (the tool never sees a password).",
+        desc: concat!("Import a real web page (action import, the default): `src` is an address (", crate::paths::per_os!("private Edge", "private browser window"), ", signed out) or a saved .mhtml / .html file; stored here with scripts removed, as an HTML layer with a map of its links and buttons, placed under a browser layer at `at` unless place is false. A job: poll action jobs until pending is 0. signed_in uses the profile of action sign_in, ", crate::paths::per_os!("a visible Edge window", "a visible browser window"), " for the USER to sign in (the tool never sees a password)."),
         args: &[
             "action:string:false:import (default) | jobs | sign_in",
             "src:string:false:import: address or file path; sign_in: the page to open",
@@ -1333,7 +1334,7 @@ pub const TOOLS: &[ToolDef] = &[
     },
     ToolDef {
         name: "cursor.set",
-        desc: "Edit the fake mouse (timeline seconds). action: move_to (`target` element text, or x, y in project px from the frame's middle; arrives at `at` after `duration`; hover: hand + highlight; click); path (`points` [[t, x, y], ...] in page px from its centre; `mode` stops | glide); event (`kind` click | double | down | up | scroll | key | shape, `value`: 1 / -1, keys like Ctrl+L, Arrow | Hand | Text; `press` also dips the clip under the cursor); press (that dip alone; {clip_id}); tidy (remove jitter within `tolerance` px, `from`..`to`; {removed}); samples (`samples` [[t, x, y, down, wheel], ...] reduced as Record mouse does).",
+        desc: concat!("Edit the fake mouse (timeline seconds). action: move_to (`target` element text, or x, y in project px from the frame's middle; arrives at `at` after `duration`; hover: hand + highlight; click); path (`points` [[t, x, y], ...] in page px from its centre; `mode` stops | glide); event (`kind` click | double | down | up | scroll | key | shape, `value`: 1 / -1, keys like ", crate::paths::per_os!("Ctrl+L", "Cmd+L"), ", Arrow | Hand | Text; `press` also dips the clip under the cursor); press (that dip alone; {clip_id}); tidy (remove jitter within `tolerance` px, `from`..`to`; {removed}); samples (`samples` [[t, x, y, down, wheel], ...] reduced as Record mouse does)."),
         args: &[
             CLIP,
             "action:string:true:move_to | path | event | press | tidy | samples",

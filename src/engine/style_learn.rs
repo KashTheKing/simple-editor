@@ -362,7 +362,7 @@ fn counter() -> u64 {
 }
 
 fn ffmpeg() -> Result<PathBuf, String> {
-    ffpipe::ffmpeg_exe().ok_or("ffmpeg not found".into())
+    ffpipe::ffmpeg_exe().ok_or(ffpipe::missing("ffmpeg not found").into())
 }
 
 /// Every small RGB frame at `FPS` (read-only: ffmpeg only reads the file).
@@ -640,7 +640,7 @@ fn colour_words(c: &Colour) -> String {
 pub fn draft(m: &Measure, name: &str) -> Style {
     let lens: Vec<f64> = m.shots.iter().map(Shot::len).collect();
     let trans = transitions_of(m);
-    let file = Path::new(&m.file).file_name().map_or_else(|| m.file.clone(), |f| f.to_string_lossy().to_string());
+    let file = crate::paths::of(&m.file).file_name().map_or_else(|| m.file.clone(), |f| f.to_string_lossy().to_string());
     let rules = Rules {
         avg_shot: Some(r2(mean(&lens))),
         cut_on_beat: m.cut_on_beat.map(r2),

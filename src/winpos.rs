@@ -7,19 +7,35 @@
 //! that monitor (so a deliberate arrangement is never disturbed).
 
 use crate::settings::Settings;
-use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+use raw_window_handle::HasWindowHandle;
+#[cfg(windows)]
+use raw_window_handle::RawWindowHandle;
 use std::time::{Duration, Instant};
 use std::sync::atomic::{AtomicBool, Ordering};
+#[cfg(target_os = "macos")]
+use crate::mac::window::{self, POINT, RECT};
+#[cfg(windows)]
 use windows::Win32::Foundation::{HWND, POINT, RECT};
+#[cfg(windows)]
 use windows::core::BOOL;
+#[cfg(windows)]
 use windows::Win32::Foundation::LPARAM;
+#[cfg(windows)]
 use windows::Win32::Graphics::Dwm::{
     DwmSetWindowAttribute, DWMWA_BORDER_COLOR, DWMWA_CLOAK, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_DONOTROUND, DWMWCP_ROUND,
 };
+#[cfg(windows)]
 use windows::Win32::Graphics::Gdi::{GetMonitorInfoW, MonitorFromPoint, MONITORINFO, MONITOR_DEFAULTTONEAREST};
+#[cfg(windows)]
 use windows::Win32::UI::WindowsAndMessaging::{
     GetCursorPos, GetWindowRect, SetWindowPos, SWP_NOACTIVATE, SWP_NOOWNERZORDER, SWP_NOSIZE, SWP_NOZORDER,
 };
+
+/// The system's own window: an HWND, on macOS the NSWindow.
+#[cfg(windows)]
+pub type Handle = HWND;
+#[cfg(target_os = "macos")]
+pub type Handle = window::HWND;
 
 /// `SE_BACKGROUND=1`: automation runs (screenshots, docs, agents) open where the saved `window_rect`
 /// says and never take focus - no move to the cursor's monitor, no activation. Interactive launches
@@ -49,6 +65,7 @@ pub fn is_dev_build(exe: &std::path::Path) -> bool {
 /// How long a window rect must sit still before it's worth a settings.json write.
 const DEBOUNCE: Duration = Duration::from_millis(500);
 
+#[cfg(windows)]
 pub fn hwnd_of(handle: &impl HasWindowHandle) -> Option<HWND> {
     match handle.window_handle().ok()?.as_raw() {
         RawWindowHandle::Win32(h) => Some(HWND(h.hwnd.get() as *mut std::ffi::c_void)),
@@ -56,7 +73,16 @@ pub fn hwnd_of(handle: &impl HasWindowHandle) -> Option<HWND> {
     }
 }
 
+#[cfg(target_os = "macos")]
+pub fn hwnd_of(handle: &impl HasWindowHandle) -> Option<Handle> {
+    window::window_of(handle.window_handle().ok()?.as_raw())
+}
+
+#[cfg(target_os = "macos")]
+use window::work_area;
+
 /// Work area (excludes the taskbar) of the monitor containing `p`, in physical pixels.
+#[cfg(windows)]
 fn work_area(p: POINT) -> Option<RECT> {
     unsafe {
         let mon = MonitorFromPoint(p, MONITOR_DEFAULTTONEAREST);
@@ -66,6 +92,7 @@ fn work_area(p: POINT) -> Option<RECT> {
 }
 
 /// The rect can't sit inside the work area as a normal window.
+#[cfg_attr(target_os = "macos", allow(dead_code))]
 fn too_big(area: RECT, w: i32, h: i32) -> bool {
     w >= area.right - area.left || h >= area.bottom - area.top
 }
@@ -84,6 +111,7 @@ fn place(area: RECT, w: i32, h: i32) -> (i32, i32) {
 
 /// Move the window onto the monitor under the cursor (no-op when it is already there, or on any error).
 /// Call once, from `App::new` - before the first frame is painted, so there is no visible jump.
+#[cfg(windows)]
 pub fn place_on_cursor_monitor(handle: &impl HasWindowHandle) {
     let Some(hwnd) = hwnd_of(handle) else { return };
     unsafe {
@@ -107,10 +135,30 @@ pub fn place_on_cursor_monitor(handle: &impl HasWindowHandle) {
     }
 }
 
+#[cfg(target_os = "macos")]
+pub fn place_on_cursor_monitor(handle: &impl HasWindowHandle) {
+    let (Some(win), Some(area)) = (hwnd_of(handle), cursor().and_then(work_area)) else { return };
+    let Some(rect) = window::window_rect(&win) else { return };
+    // already on this monitor? leave the user's arrangement alone
+    if contains(area, POINT { x: (rect.left + rect.right) / 2, y: (rect.top + rect.bottom) / 2 }) {
+        return;
+    }
+    let (w, h) = (rect.right - rect.left, rect.bottom - rect.top);
+    let (w, h) = (w.min(area.right - area.left), h.min(area.bottom - area.top)); // a smaller screen
+    let (left, top) = place(area, w, h);
+    window::set_rect(&win, RECT { left, top, right: left + w, bottom: top + h });
+}
+
+#[cfg(target_os = "macos")]
+fn cursor() -> Option<POINT> {
+    crate::mac::input::cursor().map(|(x, y)| POINT { x: x as i32, y: y as i32 })
+}
+
 /// Seed a `ViewportBuilder`'s position/size from a saved window rect (`Settings::window_rect`), if any -
 /// replaces eframe's removed `persistence` feature for the window rect specifically. `rect` is
 /// `[x, y, w, h]` in physical pixels; a missing/degenerate rect (width or height <= 0) leaves the
 /// builder's own defaults untouched.
+#[cfg(windows)]
 pub fn apply_rect(vb: eframe::egui::ViewportBuilder, rect: Option<[i32; 4]>) -> eframe::egui::ViewportBuilder {
     match rect {
         Some([x, y, w, h]) if w > 0 && h > 0 => {
@@ -126,9 +174,50 @@ pub fn apply_rect(vb: eframe::egui::ViewportBuilder, rect: Option<[i32; 4]>) -> 
     }
 }
 
+/// `apply_rect` on macOS. `rect` is in desktop points (origin at the main display's top left, y down), the
+/// one unit that means the same on every display: a Retina display's pixels do not line up with its
+/// neighbour's. winit takes a logical position as just that. Made to fit the screen it is nearest to, clear of
+/// the menu bar and the Dock (a display since unplugged, a smaller one, a Dock that grew).
+#[cfg(target_os = "macos")]
+pub fn apply_rect(vb: eframe::egui::ViewportBuilder, rect: Option<[i32; 4]>) -> eframe::egui::ViewportBuilder {
+    let Some(r @ [x, y, w, h]) = rect.filter(|[_, _, w, h]| *w > 0 && *h > 0) else { return vb };
+    let at = |vb: eframe::egui::ViewportBuilder, [x, y, w, h]: [i32; 4]| {
+        vb.with_position([x as f32, y as f32]).with_inner_size([w as f32, h as f32])
+    };
+    match work_area(POINT { x: x + w / 2, y: y + h / 2 }) {
+        Some(area) => match window::fit(area, r) {
+            Some(r) => at(vb, r),
+            None => start_maximized(centred(vb, area)),
+        },
+        None => at(vb, r),
+    }
+}
+
+/// `vb` in the middle of `area`, no bigger than most of it: the frame a zoomed window comes back to.
+#[cfg(target_os = "macos")]
+fn centred(vb: eframe::egui::ViewportBuilder, area: RECT) -> eframe::egui::ViewportBuilder {
+    let (aw, ah) = (area.right - area.left, area.bottom - area.top);
+    let size = vb.inner_size.unwrap_or(eframe::egui::vec2(1400.0, 860.0));
+    let (w, h) = ((size.x as i32).min(aw * 9 / 10), (size.y as i32).min(ah * 9 / 10));
+    let (x, y) = place(area, w, h);
+    vb.with_position([x as f32, y as f32]).with_inner_size([w as f32, h as f32])
+}
+
 /// `Settings::start_maximized`: open maximised on the monitor under the mouse. The position only picks
 /// the monitor (a window maximises on the monitor it is created on); `place_on_cursor_monitor` then
 /// finds the window already there and leaves it alone.
+#[cfg(target_os = "macos")]
+pub fn maximized_on_cursor_monitor(vb: eframe::egui::ViewportBuilder) -> eframe::egui::ViewportBuilder {
+    match cursor().and_then(work_area) {
+        Some(a) => start_maximized(centred(vb, a)),
+        None => start_maximized(vb),
+    }
+}
+
+/// `Settings::start_maximized`: open maximised on the monitor under the mouse. The position only picks
+/// the monitor (a window maximises on the monitor it is created on); `place_on_cursor_monitor` then
+/// finds the window already there and leaves it alone.
+#[cfg(windows)]
 pub fn maximized_on_cursor_monitor(vb: eframe::egui::ViewportBuilder) -> eframe::egui::ViewportBuilder {
     let mut cursor = POINT::default();
     let area = if unsafe { GetCursorPos(&mut cursor) }.is_ok() { work_area(cursor) } else { None };
@@ -143,11 +232,18 @@ pub fn maximized_on_cursor_monitor(vb: eframe::egui::ViewportBuilder) -> eframe:
 /// `with_visible(false)` says - a blank white window before the first frame (the launch flash).
 static START_MAXIMIZED: AtomicBool = AtomicBool::new(false);
 
+/// `start_maximized` for a window that exists already (a document that turned out to need the player).
+#[cfg(target_os = "macos")]
+pub fn open_maximized() {
+    START_MAXIMIZED.store(true, Ordering::Relaxed);
+}
+
 fn start_maximized(vb: eframe::egui::ViewportBuilder) -> eframe::egui::ViewportBuilder {
     START_MAXIMIZED.store(true, Ordering::Relaxed);
     vb
 }
 
+#[cfg(windows)]
 fn cloak(handle: &impl HasWindowHandle, on: bool) -> bool {
     let Some(hwnd) = hwnd_of(handle) else { return false };
     let v: i32 = on.into(); // a Win32 BOOL
@@ -156,9 +252,18 @@ fn cloak(handle: &impl HasWindowHandle, on: bool) -> bool {
     }
 }
 
+/// AppKit has no cloak: fully transparent is the same to look at, and the window still draws.
+#[cfg(target_os = "macos")]
+fn cloak(handle: &impl HasWindowHandle, on: bool) -> bool {
+    let Some(win) = hwnd_of(handle) else { return false };
+    win.setAlphaValue(if on { 0.0 } else { 1.0 });
+    true
+}
+
 /// Windows 11's window frame: rounded corners (DWM clips the client to them and keeps its shadow) and the
 /// outline's colour (`None`: no outline). Windows 10 has neither attribute: the calls fail, it stays as is.
 /// True when DWM draws the outline (Windows 11, round corners: it draws none round a square window).
+#[cfg(windows)]
 pub fn style_frame(hwnd: HWND, round: bool, border: Option<[u8; 3]>) -> bool {
     const DWMWA_COLOR_NONE: u32 = 0xFFFF_FFFE;
     let corner = if round { DWMWCP_ROUND } else { DWMWCP_DONOTROUND };
@@ -175,6 +280,7 @@ pub fn style_frame(hwnd: HWND, round: bool, border: Option<[u8; 3]>) -> bool {
 /// whole UI frame - a debug build's 30+ ms frame per step is the lag of a dragged window. DWM moves the
 /// already-painted window by itself, so a pure move (`SWP_NOSIZE`) inside the loop is held back from
 /// winit and delivered once, when the loop ends; resizes pass through (they must repaint). Idempotent.
+#[cfg(windows)]
 pub fn smooth_moves(hwnd: HWND) {
     use windows::Win32::UI::WindowsAndMessaging::{SetWindowLongPtrW, GWLP_WNDPROC};
     // a window-procedure swap, not comctl32's SetWindowSubclass: this exe has no common-controls v6
@@ -192,13 +298,17 @@ pub fn smooth_moves(hwnd: HWND) {
     });
 }
 
+#[cfg(windows)]
 thread_local! {
     /// Per window (all on the UI thread): its own window procedure, and IN_LOOP / HELD.
     static MOVES: std::cell::RefCell<std::collections::HashMap<isize, (isize, usize)>> = Default::default();
 }
+#[cfg(windows)]
 const IN_LOOP: usize = 1;
+#[cfg(windows)]
 const HELD: usize = 2;
 
+#[cfg(windows)]
 unsafe extern "system" fn move_proc(
     h: HWND,
     msg: u32,
@@ -253,6 +363,7 @@ unsafe extern "system" fn move_proc(
 
 /// This thread's top-level window titled `title` (eframe hands out no handle for a child viewport; they
 /// all live on the UI thread). ponytail: by title, so two windows with one title share the first's frame.
+#[cfg(windows)]
 pub fn thread_window(title: &str) -> Option<HWND> {
     use windows::Win32::System::Threading::GetCurrentThreadId;
     use windows::Win32::UI::WindowsAndMessaging::{EnumThreadWindows, GetWindowTextW};
@@ -272,6 +383,11 @@ pub fn thread_window(title: &str) -> Option<HWND> {
         let _ = EnumThreadWindows(GetCurrentThreadId(), Some(each), LPARAM(&mut f as *mut Find as isize));
     }
     f.1
+}
+
+#[cfg(target_os = "macos")]
+pub fn thread_window(title: &str) -> Option<Handle> {
+    window::titled(title)
 }
 
 /// Showing the window without a flash: it opens hidden (`with_visible(false)`), and `step` - called at
@@ -295,6 +411,10 @@ impl Reveal {
         match self.stage {
             0 => {
                 self.cloaked = cloak(frame, true);
+                #[cfg(target_os = "macos")] // now, while it is hidden: on screen the zoom is animated
+                if let Some(w) = hwnd_of(frame).filter(|_| max) {
+                    window::zoom_hidden(&w);
+                }
                 if max {
                     ctx.send_viewport_cmd(ViewportCommand::Maximized(true));
                 }
@@ -351,6 +471,14 @@ pub fn tick(
     pending: &mut Option<(Instant, [i32; 4])>,
 ) -> Option<Instant> {
     let rect = ctx.input(|i| i.viewport().outer_rect)?;
+    // desktop points (`apply_rect`), whatever the UI zoom; a full screen window's rect is not one to come back to
+    #[cfg(target_os = "macos")]
+    let rect = rect * ctx.zoom_factor();
+    #[cfg(target_os = "macos")]
+    if ctx.input(|i| i.viewport().fullscreen == Some(true)) {
+        *pending = None;
+        return None;
+    }
     let cur = [rect.min.x as i32, rect.min.y as i32, rect.width() as i32, rect.height() as i32];
     match pending {
         Some((_, last)) if *last == cur => {}

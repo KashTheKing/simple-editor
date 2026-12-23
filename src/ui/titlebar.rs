@@ -4,19 +4,32 @@
 //! edges resize it. The OS move / size loops (`StartDrag`, `BeginResize`) keep Aero Snap and Win+arrows.
 
 use crate::theme::Palette;
+#[cfg_attr(target_os = "macos", allow(unused_imports))]
 use eframe::egui::{self, pos2, vec2, Align2, Color32, FontId, Rect, Response, Sense, Ui};
 
+#[cfg(target_os = "macos")]
+mod mac;
+#[cfg(target_os = "macos")]
+pub use mac::*;
+
+/// The bar and its window buttons: no Tab stops, so Tab, Enter starts at the menus and never minimises.
+const BAR: Sense = Sense::CLICK.union(Sense::DRAG);
+
 /// Segoe Fluent Icons / MDL2 Assets.
+#[cfg_attr(target_os = "macos", allow(dead_code))]
 pub const MINIMIZE: char = '\u{E921}';
+#[cfg_attr(target_os = "macos", allow(dead_code))]
 pub const MAXIMIZE: char = '\u{E922}';
+#[cfg_attr(target_os = "macos", allow(dead_code))]
 pub const RESTORE: char = '\u{E923}';
 pub const CLOSE: char = '\u{E8BB}';
 /// The caption buttons' size.
 pub const BUTTON: egui::Vec2 = vec2(46.0, 32.0);
 
 /// The bar's empty area. Call it before the bar's own widgets, so they sit on top of it.
+#[cfg(windows)]
 pub fn drag_area(ui: &mut Ui, rect: Rect, maximized: bool) {
-    let bar = ui.interact(rect, ui.id().with("titlebar"), Sense::click_and_drag());
+    let bar = ui.interact(rect, ui.id().with("titlebar"), BAR);
     if bar.drag_started() {
         ui.ctx().send_viewport_cmd(egui::ViewportCommand::StartDrag);
     }
@@ -26,6 +39,7 @@ pub fn drag_area(ui: &mut Ui, rect: Rect, maximized: bool) {
 }
 
 /// Minimise, maximise / restore and close at `bar`'s top right. Returns the rect they cover.
+#[cfg(windows)]
 pub fn caption_buttons(ui: &mut Ui, pal: &Palette, bar: Rect, maximized: bool) -> Rect {
     let ctx = ui.ctx().clone();
     let close = Rect::from_min_size(pos2(bar.right() - BUTTON.x, bar.top()), BUTTON);
@@ -67,17 +81,36 @@ pub fn icon_button(ui: &mut Ui, pal: &Palette, id: egui::Id, g: crate::ui::tools
 /// A button that opens a panel (Performance): `open` (the panel on screen, `App::pane_drawn`) fills it
 /// with the accent, and its click toggles the panel (`App::toggle_panel`). The bar's icon button shape.
 pub fn panel_toggle_button(ui: &mut Ui, pal: &Palette, id: egui::Id, g: crate::ui::tools::Glyph, tip: &str, open: bool) -> Response {
-    let (rect, _) = ui.allocate_exact_size(vec2(ICON_W, BUTTON.y), Sense::hover());
+    bar_button(ui, pal, id, g, "", tip, open)
+}
+
+/// `panel_toggle_button` with `name` under the icon while `ui::always_show()` and the bar has the room: this name's
+/// and `after`, what comes next in the row (the page tabs leave the icons theirs: `layout_ctl::page_switcher`).
+pub fn named_button(ui: &mut Ui, pal: &Palette, id: egui::Id, g: crate::ui::tools::Glyph, name: &str, after: f32, open: bool) -> Response {
+    let fits = ui.available_width() >= crate::ui::tools::caption_w(ui, name) + 10.0 + after;
+    bar_button(ui, pal, id, g, if crate::ui::always_show() && fits { name } else { "" }, name, open)
+}
+
+fn bar_button(ui: &mut Ui, pal: &Palette, id: egui::Id, g: crate::ui::tools::Glyph, name: &str, tip: &str, open: bool) -> Response {
+    let w = if name.is_empty() { ICON_W } else { (crate::ui::tools::caption_w(ui, name) + 10.0).max(ICON_W) };
+    let (rect, _) = ui.allocate_exact_size(vec2(w, BUTTON.y), Sense::hover());
     let r = ui.interact(rect, id, Sense::click());
     let fg = toggle_fill(ui, pal, rect, &r, open);
-    crate::ui::tools::draw_glyph(ui.painter(), rect, g, fg);
+    let icon = if name.is_empty() { rect } else { caption_icon(rect) };
+    crate::ui::tools::draw_glyph(ui.painter(), icon, g, fg);
+    crate::ui::tools::caption(ui.painter(), rect, name, fg);
     r.on_hover_text(tip)
+}
+
+/// Where a bar button's icon goes with its name under it.
+pub fn caption_icon(rect: Rect) -> Rect {
+    rect.with_max_y(rect.bottom() - 11.0)
 }
 
 /// A bar button's fill: the accent while `on` (its panel open), the hover fill under the pointer.
 /// Returns the colour to draw its content in.
 pub fn toggle_fill(ui: &Ui, pal: &Palette, rect: Rect, r: &Response, on: bool) -> Color32 {
-    if on {
+    let fg = if on {
         let fill = if r.hovered() { pal.accent.gamma_multiply(0.85) } else { pal.accent };
         ui.painter().rect_filled(rect, 0.0, fill);
         crate::ui::tools::on_accent(pal.accent)
@@ -86,15 +119,18 @@ pub fn toggle_fill(ui: &Ui, pal: &Palette, rect: Rect, r: &Response, on: bool) -
             ui.painter().rect_filled(rect, 0.0, ui.visuals().widgets.hovered.weak_bg_fill);
         }
         pal.text
-    }
+    };
+    crate::ui::tools::focus_ring(ui.painter(), rect, 0.0, r, pal.accent, on);
+    fg
 }
 
 /// The width of a bar icon button.
 pub const ICON_W: f32 = 40.0;
 
 /// Window buttons: square, the close one red under the pointer.
+#[cfg(windows)]
 fn caption_button(ui: &mut Ui, pal: &Palette, rect: Rect, c: char, close: bool, tip: &str) -> Response {
-    let r = ui.interact(rect, ui.id().with(("caption", c)), Sense::click()).on_hover_text(tip);
+    let r = ui.interact(rect, ui.id().with(("caption", c)), Sense::CLICK).on_hover_text(tip);
     let mut fg = pal.text;
     if r.hovered() {
         let fill = if close { Color32::from_rgb(0xC4, 0x2B, 0x1C) } else { ui.visuals().widgets.hovered.weak_bg_fill };
@@ -108,6 +144,7 @@ fn caption_button(ui: &mut Ui, pal: &Palette, rect: Rect, c: char, close: bool, 
 }
 
 /// Grab an edge to resize (an undecorated window has no frame of its own). Not while maximized.
+#[cfg(windows)]
 pub fn resize_edges(ctx: &egui::Context, full: Rect) {
     use egui::{CursorIcon as C, ResizeDirection as D};
     let Some(p) = ctx.input(|i| i.pointer.hover_pos()) else { return };
@@ -132,12 +169,14 @@ pub fn resize_edges(ctx: &egui::Context, full: Rect) {
 
 /// Round window corners: not maximized or fullscreen (they meet the screen's edges there), and not in
 /// the sharp look (corner radius 2, or a rounding of 0-2).
+#[cfg_attr(target_os = "macos", allow(dead_code))] // the system rounds and outlines there
 pub fn rounded(sharp: bool, maximized: bool, fullscreen: bool) -> bool {
     !(sharp || maximized || fullscreen)
 }
 
 /// The 1 px outline in the theme's border colour: only on a window that is neither maximized nor
 /// fullscreen.
+#[cfg_attr(target_os = "macos", allow(dead_code))] // the system rounds and outlines there
 pub fn outlined(maximized: bool, fullscreen: bool) -> bool {
     !(maximized || fullscreen)
 }
@@ -146,6 +185,7 @@ pub fn outlined(maximized: bool, fullscreen: bool) -> bool {
 /// an undecorated *maximized* window's client area at the monitor's work area even in full screen - the
 /// taskbar's strip stays uncovered, unpainted (white) and outlined. So a maximized window is restored
 /// first, and maximized again on the way out.
+#[cfg(windows)]
 pub fn set_fullscreen(ctx: &egui::Context, on: bool) {
     use egui::ViewportCommand as V;
     let id = egui::Id::new(("fullscreen-was-maximized", ctx.viewport_id()));
@@ -177,7 +217,8 @@ pub fn palette(ctx: &egui::Context) -> Palette {
 /// The window's corners and outline from the theme and its state (call once a frame, in its viewport);
 /// the OS is told only when they change (theme switched, maximized, restored, full screen). `hwnd` is
 /// asked for only then.
-pub fn frame_style(ctx: &egui::Context, hwnd: impl FnOnce() -> Option<windows::Win32::Foundation::HWND>) {
+#[cfg(windows)]
+pub fn frame_style(ctx: &egui::Context, hwnd: impl FnOnce() -> Option<crate::winpos::Handle>) {
     let sharp = ctx.style().visuals.window_corner_radius.nw <= 2;
     let (max, full) = ctx.input(|i| (i.viewport().maximized.unwrap_or(false), i.viewport().fullscreen.unwrap_or(false)));
     let b = palette(ctx).border;
@@ -186,6 +227,7 @@ pub fn frame_style(ctx: &egui::Context, hwnd: impl FnOnce() -> Option<windows::W
     let mut native = ctx.data(|d| d.get_temp::<((bool, Option<[u8; 3]>), bool)>(id)).filter(|(w, _)| *w == want).map(|(_, n)| n);
     if native.is_none() {
         if let Some(h) = hwnd() {
+            #[cfg(windows)] // (macOS: the window server moves a dragged window by itself)
             crate::winpos::smooth_moves(h);
             let n = crate::winpos::style_frame(h, want.0, want.1);
             ctx.data_mut(|d| d.insert_temp(id, (want, n)));
@@ -207,6 +249,7 @@ pub fn corners(ctx: &egui::Context, handle: &impl raw_window_handle::HasWindowHa
 
 /// Every other Simple Editor window (a popped-out pane, a screen window, the HTML editor, the recorder):
 /// undecorated, drawn by `window`.
+#[cfg(windows)]
 pub fn viewport(title: impl Into<String>) -> egui::ViewportBuilder {
     egui::ViewportBuilder::default().with_title(title).with_decorations(false)
 }
@@ -215,6 +258,7 @@ pub fn viewport(title: impl Into<String>) -> egui::ViewportBuilder {
 /// editor's (icon, `title` - the viewport's own title - and the window buttons; the empty bar drags and
 /// double-click maximizes), its corners and outline, and edges that resize. Close asks that viewport to
 /// close (`close_requested`), so each window keeps what its close did before (a pane docks back).
+#[cfg(windows)]
 pub fn window(ctx: &egui::Context, title: &str) {
     let pal = palette(ctx);
     let (max, full) = ctx.input(|i| (i.viewport().maximized.unwrap_or(false), i.viewport().fullscreen.unwrap_or(false)));
@@ -260,6 +304,7 @@ fn decode_icon(ctx: &egui::Context) -> Option<egui::TextureHandle> {
 }
 
 /// Paint `icon` 16 px tall, left-centred at `at`.
+#[cfg(windows)]
 pub fn paint_icon(ui: &Ui, icon: &egui::TextureHandle, at: egui::Pos2) {
     let r = Rect::from_min_size(at - vec2(0.0, 8.0), vec2(16.0, 16.0));
     ui.painter().image(icon.id(), r, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
@@ -348,6 +393,66 @@ mod tests {
         }
     }
 
+    /// Tab skips the bar and its window buttons: the first stop is File, and Enter there minimises nothing.
+    #[test]
+    fn tab_starts_at_the_menus() {
+        let ctx = egui::Context::default();
+        crate::theme::apply(&ctx, "dark", &Default::default(), "cozy");
+        let pal = pal();
+        let key = |key| Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers: Default::default() };
+        let rings = std::cell::Cell::new(false);
+        let mut run = |events: Vec<Event>| {
+            let (mut file, mut clicked) = (false, false);
+            let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(800.0, 600.0))), events, ..Default::default() };
+            let out = ctx.run(raw, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    let bar = Rect::from_min_size(pos2(0.0, 0.0), vec2(800.0, BUTTON.y));
+                    drag_area(ui, bar, false);
+                    caption_buttons(ui, &pal, bar, false);
+                    let r = ui.button("File");
+                    panel_toggle_button(ui, &pal, egui::Id::new("perf"), crate::ui::tools::Glyph::Perf, "Performance", false);
+                    (file, clicked) = (r.has_focus(), clicked || r.clicked());
+                });
+            });
+            let ring = out.shapes.iter().any(|c| matches!(&c.shape, egui::Shape::Rect(r) if r.stroke.width == 1.5));
+            assert!(!(file && ring), "the ring is the hand-drawn buttons' own");
+            rings.set(ring);
+            (file, clicked, out.viewport_output.get(&ViewportId::ROOT).map(|v| v.commands.clone()).unwrap_or_default())
+        };
+        run(vec![]);
+        run(vec![key(egui::Key::Tab)]);
+        assert!(run(vec![]).0, "the first Tab is on File");
+        let (_, clicked, cmds) = run(vec![key(egui::Key::Enter)]);
+        assert!(clicked && cmds.is_empty(), "{cmds:?}");
+        run(vec![key(egui::Key::Tab)]);
+        run(vec![]);
+        assert!(rings.get(), "the next one is Performance, and it shows");
+    }
+
+    /// "Keep controls visible" names the bar's icon buttons under the icon: as tall as ever, and only where the
+    /// page tabs leave the room.
+    #[test]
+    fn bar_buttons_are_named_when_asked_and_there_is_room() {
+        let ctx = egui::Context::default();
+        crate::theme::apply(&ctx, "dark", &Default::default(), "cozy");
+        let pal = pal();
+        let run = |width: f32| {
+            let mut r = Rect::NOTHING;
+            let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(width, 600.0))), ..Default::default() };
+            let out = ctx.run(raw, |ctx| {
+                egui::CentralPanel::default().frame(egui::Frame::NONE).show(ctx, |ui| {
+                    r = named_button(ui, &pal, egui::Id::new("b"), crate::ui::tools::Glyph::Perf, "Performance", 120.0, false).rect;
+                });
+            });
+            (r.size(), out.shapes.iter().any(|c| matches!(&c.shape, egui::Shape::Text(t) if t.galley.text() == "Performance")))
+        };
+        assert_eq!(run(800.0), (vec2(ICON_W, BUTTON.y), false), "off: the icon alone");
+        crate::ui::set_always_show(true);
+        let (size, named) = run(800.0);
+        assert!(named && size.y == BUTTON.y && size.x > ICON_W && size.x < 80.0, "{size:?}");
+        assert_eq!(run(150.0), (vec2(ICON_W, BUTTON.y), false), "no room: as it was");
+    }
+
     #[test]
     fn the_outline_shows_only_on_a_restored_window() {
         assert!(outlined(false, false));
@@ -363,6 +468,7 @@ mod tests {
         assert!(!rounded(false, false, true), "fullscreen");
     }
 
+    #[cfg(windows)] // (macOS: the system's traffic lights)
     #[test]
     fn caption_buttons_minimize_maximize_restore_and_close() {
         let y = BUTTON.y / 2.0;

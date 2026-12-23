@@ -2,7 +2,7 @@
 name = "simple-editor"
 version = "1.4.0"
 edition = "2021"
-description = "Simple Editor — a tiny, fast video trimmer/editor for Windows"
+description = "Simple Editor — a tiny, fast video trimmer/editor for Windows and macOS"
 default-run = "simple-editor"
 
 [[bin]]
@@ -21,11 +21,16 @@ png = "0.18"
 miniz_oxide = "0.8"
 cpal = "0.18"
 rfd = "0.17"
-winreg = "0.56"
 fontdb = "0.24"
 ab_glyph = "0.2"
 egui_tiles = { version = "0.14", features = ["serde"] }
 raw-window-handle = "0.6"
+# already in the build (eframe -> egui-winit -> arboard, same features): read a picture / a file list off the
+# clipboard for the Assistant's paste
+arboard = { version = "3.6", default-features = false, features = ["image-data"] }
+
+[target.'cfg(windows)'.dependencies]
+winreg = "0.56"
 windows = { version = "0.62", features = [
     "Win32_Foundation",
     "Win32_System_Com",
@@ -74,9 +79,32 @@ windows = { version = "0.62", features = [
     "Win32_System_WinRT_Direct3D11",
     "Win32_System_WinRT_Graphics_Capture",
 ] }
-# already in the build (eframe -> egui-winit -> arboard, same features): read a picture / a file list off the
-# clipboard for the Assistant's paste
-arboard = { version = "3.6", default-features = false, features = ["image-data"] }
+
+# The macOS half (feat/mac-port): Apple's frameworks through objc2, the binding eframe / cpal / rfd / arboard
+# already pull in. What the `windows` crate is to the Windows build; none of it is in the Windows exe.
+[target.'cfg(target_os = "macos")'.dependencies]
+# already in the build (eframe): named here for its launch options (`mac::launch`)
+winit = { version = "0.30", default-features = false }
+libc = "0.2"
+objc2 = "0.6"
+block2 = "0.6"
+dispatch2 = "0.3"
+objc2-foundation = "0.3"
+objc2-app-kit = "0.3"
+objc2-core-foundation = "0.3"
+objc2-core-graphics = "0.3"
+objc2-core-media = "0.3"
+objc2-core-video = { version = "0.3", features = ["objc2-io-surface"] }
+objc2-core-audio = "0.3"
+objc2-core-audio-types = "0.3"
+objc2-io-surface = "0.3"
+objc2-av-foundation = { version = "0.3", features = ["objc2-core-media"] }
+objc2-avf-audio = "0.3"
+objc2-video-toolbox = "0.3"
+objc2-screen-capture-kit = "0.3"
+objc2-image-io = "0.3"
+objc2-security = "0.3"
+objc2-uniform-type-identifiers = "0.3"
 
 [profile.release]
 # size-diet: gated on bench_4k_preview/1000-clip/selftest-export perf (<=10% regression) — see
@@ -109,9 +137,9 @@ opt-level = 3
 [profile.dev.package.emath]
 debug-assertions = false
 
-[build-dependencies]
+[target.'cfg(windows)'.build-dependencies]
 winresource = "0.1"
 
-[dev-dependencies]
+[target.'cfg(windows)'.dev-dependencies]
 # tests only: a hidden WGL context so user shaders are compiled by the real driver in `cargo test`
 windows = { version = "0.62", features = ["Win32_Graphics_OpenGL", "Win32_System_LibraryLoader"] }

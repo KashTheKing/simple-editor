@@ -143,6 +143,69 @@ fn relocate_assets_falls_back_to_project_dir() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// A project made on the other system: everything in it that moved along is found, sub-folders first.
+#[test]
+fn a_project_from_the_other_system_finds_what_moved_with_it() {
+    let dir = std::env::temp_dir().join(format!("se-foreign-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    for f in ["media/a.mp4", "a.mp4", "looks/warm.cube", "SFX/hit.wav", "b.png", "page/card.html"] {
+        std::fs::create_dir_all(dir.join(f).parent().unwrap()).unwrap();
+        std::fs::write(dir.join(f), b"x").unwrap();
+    }
+    let there = |p: &str| if cfg!(windows) { format!("/Users/k/Trip/{p}") } else { format!(r"D:\Trip\{}", p.replace('/', "\\")) };
+    let mut p = Project::new();
+    p.version = Project::VERSION;
+    for f in ["media/a.mp4", "gone/b.png", "nowhere.mov"] {
+        p.add_asset(asset(&there(f)));
+    }
+    p.assets[0].html = Some(crate::model::HtmlSource { file: there("page/card.html"), ..Default::default() });
+    p.media_io.insert(there("media/a.mp4"), crate::media::io_override::MediaIo { rotate: Some(90), ..Default::default() });
+    p.linked_bins.push(crate::model::LinkedBin { bin: "SFX".into(), path: there("SFX") });
+    p.linked_folders.push(there("SFX"));
+    let aid = p.assets[0].id;
+    let clip = p.insert_asset_clips(aid, 0.0, None)[0];
+    p.clip_mut(clip).unwrap().name = "C: is where it was".into();
+    // the review's DL2: text that reads like a path is somebody's text
+    let title = p.add_text_clip(0.0, 2.0);
+    p.clip_mut(title).unwrap().text.as_mut().unwrap().text = there("SFX");
+    p.clip_mut(title).unwrap().name = there("SFX");
+    p.add_marker(1.0, &there("media/a.mp4"));
+    p.add_cue(0.0, 1.0, &there("b.png"));
+    p.notes.push(crate::model::Note { title: there("SFX"), body: there("looks/warm.cube"), ..Default::default() });
+    let page = "<title>T</title>\n<meta name=\"se:field\" content=\"say | text | hi\">\n<meta name=\"se:field\" content=\"pic | image | \">";
+    let fields = ["say", "pic"].map(|n| (n.to_string(), there("b.png"))).into();
+    p.assets[1].html = Some(crate::model::HtmlSource { src: page.into(), fields, ..Default::default() });
+    let mut look = crate::model::Effect::new(crate::model::EffectKind::Lut);
+    look.lut = there("looks/warm.cube");
+    p.clip_mut(clip).unwrap().effects.push(look);
+    let mut wipe: crate::model::Transition = serde_json::from_str(&format!(r#"{{"id":77,"right":{clip},"kind":"Shader","duration":1.0,"edge":"In"}}"#)).unwrap();
+    wipe.shader = crate::engine::shaderlib::with_image("// @name Gradient\nvoid main() {}\n", &there("b.png"));
+    p.tracks[0].transitions.push(wipe);
+    let missing = relocate_assets(&mut p, Some(&dir));
+    let at = |p: &str| p.split('/').fold(dir.clone(), |d, x| d.join(x)).to_string_lossy().into_owned();
+    assert_eq!(missing, vec![there("nowhere.mov")]);
+    assert_eq!((p.assets[0].path.clone(), p.assets[1].path.clone()), (at("media/a.mp4"), at("b.png")));
+    assert_eq!(p.assets[0].html.as_ref().unwrap().file, at("page/card.html"));
+    assert_eq!(p.media_io_of(&at("media/a.mp4")).rotate, Some(90), "the override follows its file");
+    assert_eq!(p.linked_bins[0].path, at("SFX"));
+    assert_eq!(p.linked_folders, [at("SFX")]);
+    let mut only = Project::new();
+    only.linked_folders.push(there("SFX"));
+    relocate_assets(&mut only, Some(&dir));
+    assert_eq!(only.linked_folders, [at("SFX")], "also when no media tells where the project comes from");
+    assert_eq!(p.clip(clip).unwrap().name, "C: is where it was");
+    let c = p.clip(title).unwrap();
+    assert_eq!((c.text.as_ref().unwrap().text.clone(), c.name.clone()), (there("SFX"), there("SFX")));
+    assert_eq!((p.markers[0].name.clone(), p.subtitles[0].text.clone()), (there("media/a.mp4"), there("b.png")));
+    assert_eq!((p.notes[0].title.clone(), p.notes[0].body.clone()), (there("SFX"), there("looks/warm.cube")));
+    let f = &p.assets[1].html.as_ref().unwrap().fields;
+    assert_eq!((f["say"].clone(), f["pic"].clone()), (there("b.png"), at("b.png")), "a text field, a picture field");
+    assert_eq!(p.clip(clip).unwrap().effects[0].lut, at("looks/warm.cube"));
+    let t = p.tracks.iter().flat_map(|t| &t.transitions).find(|t| !t.shader.is_empty()).unwrap();
+    assert_eq!(crate::engine::shaderlib::parse_meta(&t.shader).image, at("b.png"));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 #[test]
 fn converted_path_never_hits_the_source_or_an_existing_file() {
     let dir = std::env::temp_dir().join(format!("se-conv-{}", std::process::id()));
@@ -392,6 +455,11 @@ fn write_image_scales_and_writes() {
     let frame = effect_thumb_source("", 64, 48, Backend::Ffmpeg);
     for (name, quality) in [("shot.png", 100), ("shot.jpg", 80), ("shot.webp", 80)] {
         let out = dir.join(name);
+        #[cfg(target_os = "macos")] // Homebrew's ffmpeg writes no WebP; the app's own download does
+        if let Err(e) = crate::mac::programs::with("libwebp", name).and(Ok(())).or(if name.ends_with("webp") { Err("no libwebp here") } else { Ok(()) }) {
+            println!("write_image test: {name} skipped, {e}");
+            continue;
+        }
         let opts = frame_ui::FrameExport {
             out: out.clone(),
             size: (128, 96), // upscaled by ffmpeg, like a 2x frame export
@@ -437,7 +505,7 @@ fn round3_actions_are_bound() {
         (Action::AddMask, "Ctrl+Shift+M"),
         (Action::ExportFrame, "Ctrl+Shift+F"),
     ] {
-        assert_eq!(h.text(a), text, "{a:?}");
+        assert_eq!(h.chord(a), text, "{a:?}");
     }
 }
 
@@ -543,7 +611,8 @@ fn assert_no_idle_repaint_export_idle() {
     for a in [Action::QuickExport, Action::RenderSelection, Action::BakeSelection, Action::ExportMarkers] {
         assert_eq!(Action::from_id(a.id()), Some(a));
     }
-    assert_eq!(crate::hotkeys::Hotkeys::defaults().text(Action::QuickExport), "Ctrl+M");
+    let key = if cfg!(target_os = "macos") { "Ctrl+Enter" } else { "Ctrl+M" }; // ⌘M minimises
+    assert_eq!(crate::hotkeys::Hotkeys::defaults().chord(Action::QuickExport), key);
 }
 
 // ---- ws:command-palette ----
@@ -807,4 +876,187 @@ fn the_in_out_loop_follows_the_marks() {
     assert_eq!(app.player.loop_range(), Some((1.0, 3.0)), "someone else's loop stays");
     *crate::settings::TEST_DIR.lock().unwrap_or_else(|e| e.into_inner()) = None;
     let _ = std::fs::remove_dir_all(&scratch);
+}
+
+// ---- ux-keys ----
+/// An editor without a window, in a scratch profile named after the test.
+pub(super) fn test_app(name: &str) -> App {
+    let scratch = std::env::temp_dir().join(format!("se-{name}-{}", std::process::id()));
+    *crate::settings::TEST_DIR.lock().unwrap_or_else(|e| e.into_inner()) = Some(scratch);
+    let app = App::build(&egui::Context::default(), None, None);
+    *crate::settings::TEST_DIR.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    app
+}
+
+fn toasts(app: &App) -> Vec<&str> {
+    app.toasts.iter().map(|t| t.msg.as_str()).collect()
+}
+
+/// Entering a name field leaves a step that changed nothing: Undo steps over those, but never over a layout step.
+#[test]
+fn skip_unchanged_drops_the_empty_steps_on_top() {
+    let (mut undo, mut redo) = (Vec::new(), Vec::new());
+    let mut p = Project::new();
+    push_undo_json(&mut undo, &mut redo, p.clone());
+    p.add_text_clip(0.0, 5.0);
+    for _ in 0..2 {
+        push_undo_json(&mut undo, &mut redo, p.clone());
+    }
+    let mut live = p.clone();
+    live.audio_only_preview = !live.audio_only_preview; // a view setting, not an edit
+    skip_unchanged(&mut undo, &live);
+    assert_eq!(undo.len(), 1, "the edit under them stays");
+    push_undo_json(&mut undo, &mut redo, p.to_json()); // the same as text
+    skip_unchanged(&mut undo, &live);
+    assert_eq!(undo.len(), 1);
+    push_undo_json(&mut undo, &mut redo, p.clone());
+    push_undo_json(&mut undo, &mut redo, LAYOUT_STEP.to_owned());
+    skip_unchanged(&mut undo, &live);
+    assert_eq!(undo.len(), 3);
+}
+
+/// The name typed for one project's export is not offered for the next one's: it would write over that file.
+#[test]
+fn a_new_project_gets_its_own_export_name() {
+    let mut app = test_app("export-name");
+    (app.export_ui.out_name, app.export_ui.out_name_auto) = ("trip-final".into(), "trip_edit".into());
+    app.set_project(Project::new(), None);
+    assert_eq!(app.export_ui.out_name, app.export_ui.out_name_auto, "the suggestion again");
+}
+
+/// An Action's step is named after it, Undo and Redo say that name in one toast, and a step that changed nothing does
+/// not swallow an Undo.
+#[test]
+fn undo_and_redo_say_what_they_did() {
+    let mut app = test_app("undo-says");
+    app.act(Action::AddText);
+    let id = app.selection[0];
+    assert_eq!(app.undo.last().unwrap().label, "Add Text Clip");
+    app.push_undo(); // an Inspector edit: named by what it changed
+    app.project.clip_mut(id).unwrap().opacity.value = 0.5;
+    app.after_edit();
+    app.push_undo(); // a name field entered and left
+    app.toasts.clear();
+    assert_eq!(app.undo_name(), "Edit project");
+    app.act(Action::Undo);
+    assert_eq!(toasts(&app), ["Undid Change opacity"]);
+    assert_eq!(app.project.clip(id).unwrap().opacity.value, 1.0);
+    app.act(Action::Undo);
+    assert_eq!(toasts(&app), ["Undid Add Text Clip"], "one toast, reused");
+    assert!(app.project.clip(id).is_none());
+    assert_eq!(app.redo_name(), "Add Text Clip");
+    app.act(Action::Redo);
+    app.act(Action::Redo);
+    assert_eq!(toasts(&app), ["Redid Change opacity"]);
+    assert_eq!(app.undo.len(), 2);
+    // nothing but empty steps left
+    app.undo.clear();
+    app.push_undo();
+    app.act(Action::Undo);
+    assert!(toasts(&app).contains(&"Nothing to undo"));
+}
+
+/// Two clips with linked sound, side by side on magnetic V1 and on A1; picture and sound of the first, then the second.
+fn two_linked_clips(app: &mut App) -> [Id; 4] {
+    let mut a = asset("/x/a.mp4");
+    (a.duration, a.audio_streams) = (30.0, vec![Default::default()]);
+    let aid = app.project.add_asset(a);
+    let mut ids = Vec::new();
+    for t in [0.0, 10.0] {
+        let pair = app.project.insert_asset_clips(aid, t, None);
+        for &id in &pair {
+            let c = app.project.clip_mut(id).unwrap();
+            (c.start, c.duration) = (t, 10.0);
+        }
+        ids.extend(pair);
+    }
+    app.project.tracks[0].magnetic = true;
+    ids.try_into().unwrap()
+}
+
+fn spans(p: &Project, ids: &[Id]) -> Vec<(f64, f64)> {
+    ids.iter().map(|&i| p.clip(i).map(|c| (c.start, c.end())).unwrap()).collect()
+}
+
+/// The review's DL1 on the other ways in: a dynamic trim takes the linked sound along, and neither it nor an agent's
+/// trim closes a gap up over a sound that ends later.
+#[test]
+fn a_dynamic_trim_never_lays_sound_over_sound() {
+    use crate::model::ops::trim::{EditPoint, Side};
+    let mut app = test_app("dyn-trim");
+    let ids = two_linked_clips(&mut app);
+    let track = app.project.track_of(ids[0]).unwrap();
+    let whole = spans(&app.project, &ids);
+    let point = |t: f64| Some(EditPoint { track, t, side: Side::Left });
+    let tool = |app: &mut App, name: &str, args: serde_json::Value| (crate::mcp::tools::find(name).unwrap().run)(app, &args);
+
+    // picture alone (the only thing these two do): refused, and it says why
+    for (name, args) in [
+        ("timeline.ripple_trim", json!({"clip_id": ids[0], "start": false, "edge": 5.0, "ripple": true})),
+        ("timeline.extend", json!({"track": track, "t": 10.0, "side": "Left", "to": 5.0})),
+    ] {
+        let e = tool(&mut app, name, args).err().unwrap_or_else(|| panic!("{name} left {:?}", spans(&app.project, &ids)));
+        assert!(e.contains("linked"), "{name}: {e}");
+        assert_eq!(spans(&app.project, &ids), whole, "{name}: nothing moved");
+    }
+    // the way the message names: the sound first, without ripple
+    let before = app.project.clone();
+    assert!(tool(&mut app, "timeline.ripple_trim", json!({"clip_id": ids[1], "start": false, "edge": 5.0})).is_ok());
+    assert!(tool(&mut app, "timeline.ripple_trim", json!({"clip_id": ids[0], "start": false, "edge": 5.0, "ripple": true})).is_ok());
+    assert_eq!(spans(&app.project, &ids), [(0.0, 5.0), (0.0, 5.0), (5.0, 15.0), (5.0, 15.0)]);
+    app.project = before.clone();
+
+    // the shuttle stops at 5 s, and the same through the tool
+    app.timeline.edit_point = point(10.0);
+    assert!(tool(&mut app, "timeline.dynamic_trim", json!({"edit_point_side": "left", "dt": -5.0})).is_ok());
+    let by_tool = std::mem::replace(&mut app.project, before).to_json();
+    (app.timeline.edit_point, app.playhead) = (point(10.0), 5.0);
+    monitor::commit_dynamic_trim(&mut app);
+    assert_eq!(spans(&app.project, &ids), [(0.0, 5.0), (0.0, 5.0), (5.0, 15.0), (5.0, 15.0)]);
+    assert_eq!(app.timeline.edit_point.unwrap().t, 5.0);
+    assert_eq!(app.project.to_json(), by_tool);
+
+    // a sound longer than its picture has no room: refused, and said
+    app.project.clip_mut(ids[1]).unwrap().link = 0;
+    let l_cut = spans(&app.project, &ids);
+    (app.timeline.edit_point, app.playhead) = (point(5.0), 3.0);
+    let said = app.toasts.len();
+    monitor::commit_dynamic_trim(&mut app);
+    assert_eq!(spans(&app.project, &ids), l_cut);
+    assert_eq!(app.toasts.len(), said + 1, "{:?}", toasts(&app));
+    let e = tool(&mut app, "timeline.dynamic_trim", json!({"edit_point_side": "left", "dt": -2.0})).err();
+    assert!(e.is_some() && spans(&app.project, &ids) == l_cut);
+}
+
+/// A voiceover take that can't start, or ends by itself, is over in the app too: no REC over nothing. What was
+/// recorded is placed, and why it ended is said.
+#[test]
+fn a_take_that_ends_by_itself_is_taken_in() {
+    use crate::engine::capture::Capture;
+    let (mut app, ctx) = (test_app("vo-ends"), egui::Context::default());
+    let out = std::env::temp_dir().join(format!("se-vo-ends-{}.wav", std::process::id()));
+    let start = |app: &mut App| {
+        let p = Progress::new();
+        app.voice_rec = Some((Capture::for_test(p.clone()), out.clone(), (3.0, false)));
+        p
+    };
+    let p = start(&mut app);
+    app.poll_voiceover();
+    assert!(app.voice_rec.is_some() && app.toasts.is_empty(), "it runs");
+    p.finish(Some("the microphone is off".into()));
+    app.poll_voiceover();
+    app.poll_recordings(&ctx);
+    assert!(app.voice_rec.is_none() && app.pending_recordings.is_empty());
+    assert_eq!(toasts(&app), ["the microphone is off"]);
+
+    app.toasts.clear();
+    let p = start(&mut app);
+    p.set(0.0, "The microphone was disconnected: the take ends at 1:02");
+    p.finish(None);
+    app.poll_voiceover();
+    assert!(app.voice_rec.is_none());
+    assert_eq!((app.pending_recordings.len(), app.pending_recordings[0].at), (1, Some(3.0)), "what there is gets placed");
+    if cfg!(target_os = "macos") {
+        assert_eq!(toasts(&app), ["The microphone was disconnected: the take ends at 1:02"]);
+    }
 }

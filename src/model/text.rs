@@ -111,7 +111,10 @@ impl Default for TextStyle {
     fn default() -> Self {
         Self {
             text: "Text".into(),
+            #[cfg(windows)]
             font: "Segoe UI".into(),
+            #[cfg(target_os = "macos")]
+            font: crate::engine::text::mac::DEFAULT_FAMILY.into(),
             size: text_size_default(),
             bold: false,
             italic: false,

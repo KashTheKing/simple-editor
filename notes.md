@@ -7,6 +7,46 @@ Newest at the top. No required format — a bullet or a short paragraph is fine.
 
 ---
 
+- **mac-port (2026-12-23): what bit us, so it doesn't again.** The map is ARCHITECTURE.md "Platforms", the rules agents.md
+  "Working on macOS", per-area detail `plans/mac-port/reports/`.
+  **Decode**: AVFoundation's 48 kHz converter runs one sample late and drops the last 17, so `media/resample.rs` does it;
+  after a read error open the file again and read in short pieces; every process shares one media engine, so a start-up
+  time taken during a full test run says nothing. ffmpeg 9 skips AAC priming twice in
+  .m4a (1024 samples early). **ffmpeg**: Homebrew's plain one has no `zscale` (HDR export) and no `libwebp`; ask
+  `mac::programs::with(..)`, never the first `ffmpeg` on PATH. VideoToolbox takes `-q:v` on Apple silicon only, and its
+  H.264 ends above 4096 px a side (HEVC there). An app started from Finder has a bare PATH: `mac::shellpath`.
+  **Sound**: cpal sets the DEVICE to our sample rate, for every program, and refuses one that can't; `mac::audio_out` lets
+  the system convert. **egui / AppKit**: `Response::has_focus()` is false while the window is not the active one, so a typed
+  value was lost in a background run: ask `ui.memory(|m| m.has_focus(id))`. Never `ctx.set_fonts` on a running context (it
+  compares, and so reads, every mapped font file): `mac::fonts::install`. SF's default is its 28 pt headline shape; 8 bytes
+  of our private mapping select size 17. winit owns the app delegate and panics on another one: methods are added to its
+  class before launch. eframe shows its window itself after the first paint, so background runs had to be made on
+  winit's window class. **Shaders**: `gl_` is a reserved prefix and
+  Apple's compiler enforces it. **Build**: keep `MACOSX_DEPLOYMENT_TARGET` at 11.0 for release builds (at 12 or more,
+  stripped macro crates don't load on macOS 27); Info.plist still demands 13. Every ad-hoc build is a new app to macOS's
+  privacy settings and asks again. **CoreML**: BiRefNet took 166 s a frame and 17 GB of swap (CPU: 8 to 20 s), SAM 2 9 to
+  11 GB against 3.7 on the CPU for at best twice the speed (used from 32 GB of memory up); only MODNet clearly gains (25 ms
+  against 150).
+  **Tests**: AppKit wants the main thread: `mac::main_test::child`. Two tests sharing a temp file, or a fixture made by
+  twelve at once, looked like player bugs. **Found on Windows too, by reading, not fixed there**: a light system with the
+  default settings draws black headings on dark panels, the saved UI scale is not applied at start, `reverse_chunk` can
+  stop at a keyframe 1 or 2 frames from a chunk's end, and the Premiere importer reads Adobe's key numbers as Windows key
+  codes (`keymaps/import_mac.rs` has the right table).
+  **One number, one time field**: every value box is `ui::num`, every time `ui::time_field`, one undo step per visit;
+  `ui::typing(ctx)` is the "keyboard taken" gate, not `wants_keyboard_input()`.
+  For a chord ask `ui::keyboard(ctx).keeps(&ks)`: text boxes keep everything, sliders and widgets with keys of their own
+  everything without Ctrl, a button Space / Enter / arrows. A click-only widget that reads keys must call `ui::owns_keys(&r)`
+  each frame, or the shortcuts (polled before the panes) take them.
+- **Leaving** (close, quit, log-out, another project) goes through `ui/app/close_ctl.rs`; a question about it replaces the one
+  that is up. A new `egui::Window` with `.open(..)` needs `ui::esc_closes` (a test looks), which is also how ⌘W closes it.
+  A typed number lands first (`ui::commit_typed`, `mac_ctl::leaving`).
+- **One owner per player setting**: `health_ctl::reconcile` pushes `App::playback_want` every frame. A setter called from
+  another hook is undone in the same frame (the memory-pressure cache was): change what `playback_want` says.
+- **Displays that sleep leave CoreGraphics' "active" list**, so `mac::screen::displays` reads the online one and
+  `screens_ctl` waits a few looks before it folds a window back.
+- **`Project::ripple_trim` refuses an overlap it would make on any track**, so shortening a linked clip alone goes sound
+  first, without ripple, then picture with it (`library/skills/pacing.md`).
+
 - **bg-removal (2026-11-19): background removal add-on, and its matte cache format.** `engine::bgremove` +
   `tools/se-matte` (ONNX Runtime 1.22 DirectML build via `ort =2.0.0-rc.10` `load-dynamic`; MODNet = Fast,
   BiRefNet lite = Best; RobustVideoMatting is GPL-3, not used). **Cache format (for unifying with SAM 2 later):**

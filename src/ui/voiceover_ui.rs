@@ -40,7 +40,7 @@ pub struct VoResponse {
 
 /// A voiceover recording's file name: what `capture_ui::voice_options` writes (`voice-<time>.wav`).
 pub fn is_take_file(path: &str) -> bool {
-    let name = Path::new(path).file_name().map(|n| n.to_string_lossy().to_lowercase()).unwrap_or_default();
+    let name = crate::paths::of(path).file_name().map(|n| n.to_string_lossy().to_lowercase()).unwrap_or_default();
     name.starts_with("voice-") && name.ends_with(".wav")
 }
 
@@ -98,7 +98,12 @@ pub fn show(
         egui::Grid::new("vo_opts").num_columns(2).spacing([12.0, 6.0]).show(ui, |ui| {
             ui.label("Input");
             let opts: Vec<(&str, &str)> = devices.iter().map(|(n, _)| (n.as_str(), n.as_str())).collect();
-            combo(ui, "vo_dev", &mut settings.voice_device, &opts, Some(190.0));
+            // (as wide as the pane allows: a wider one would push everything below past the edge too)
+            let w = ui.available_width().min(190.0);
+            ui.vertical(|ui| {
+                ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Truncate);
+                combo(ui, "vo_dev", &mut settings.voice_device, &opts, Some(w));
+            });
             ui.end_row();
             ui.label("Channels");
             ui.horizontal(|ui| {
@@ -215,6 +220,31 @@ mod tests {
             let (r, repaint) = run(&mut st, rec, &takes);
             assert!(r.start.is_none() && !r.stop && !r.retake && r.seek.is_none() && r.delete.is_none());
             assert!(!repaint, "idle Voiceover pane requested a repaint (recording: {rec})");
+        }
+    }
+
+    /// A long input name in a narrow pane ends at the pane's edge, and so does everything under it (the Speech
+    /// section gets the width this leaves it).
+    #[test]
+    fn a_long_input_name_never_widens_the_pane() {
+        let ctx = egui::Context::default();
+        ctx.set_fonts(crate::theme::test_fonts());
+        let palette = Palette::new(false, egui::Color32::BLUE);
+        let mut s = Settings::default();
+        s.voice_device = "MacBook Pro Microphone (Built-in, with a long name)".into();
+        let devices = vec![(s.voice_device.clone(), false)];
+        for w in [160.0f32, 200.0, 250.0] {
+            for _ in 0..3 {
+                let mut used = 0.0;
+                let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(w, 500.0))), ..Default::default() };
+                let _ = ctx.run(input, |ctx| {
+                    egui::CentralPanel::default().frame(egui::Frame::NONE).show(ctx, |ui| {
+                        show(ui, &mut CaptureUi::default(), &mut s, &devices, false, 1.5, &[], &palette);
+                        used = ui.min_rect().right();
+                    });
+                });
+                assert!(used <= w + 0.5, "{used} of {w} pt");
+            }
         }
     }
 }

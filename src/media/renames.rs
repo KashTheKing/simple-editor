@@ -41,7 +41,7 @@ pub fn record(p: &Path, from: &Path, to: &Path) {
 pub fn apply(project: &mut crate::model::Project, log: &[Rename]) -> usize {
     let mut n = 0;
     for (k, r) in log.iter().enumerate() {
-        let hits: Vec<usize> = (0..project.assets.len()).filter(|&i| project.assets[i].path.eq_ignore_ascii_case(&r.from)).collect();
+        let hits: Vec<usize> = (0..project.assets.len()).filter(|&i| crate::paths::same(&project.assets[i].path, &r.from)).collect();
         if hits.is_empty() || Path::new(&r.from).exists() {
             continue;
         }

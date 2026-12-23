@@ -1,0 +1,122 @@
+# The app builds and its tests pass on both systems, for every push and pull request that touches Rust: whoever writes
+# the change can usually compile only one of them. A tag or a manual run also makes the macOS disk image.
+name: CI
+
+on:
+  push:
+    branches: ['**']
+    paths:
+      - 'src/**'
+      - 'assets/**'
+      - 'library/**'
+      - 'examples/**'
+      - 'tools/se-html/src/proto.rs'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - 'build.rs'
+      - 'scripts/bundle-mac.sh'
+      - '.github/workflows/ci.yml'
+    tags: ['v*']
+  pull_request:
+    paths:
+      - 'src/**'
+      - 'assets/**'
+      - 'library/**'
+      - 'examples/**'
+      - 'tools/se-html/src/proto.rs'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - 'build.rs'
+      - 'scripts/bundle-mac.sh'
+      - '.github/workflows/ci.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# one run per branch of a repository, the newest (a push and its pull request count as one; a fork's branch of the same
+# name is another one, as is a tag); tags always finish
+concurrency:
+  group: ci-${{ github.event.pull_request.head.repo.full_name || github.repository }}-${{ github.ref_type }}-${{ github.head_ref || github.ref_name }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+
+env:
+  RUSTUP_TOOLCHAIN: '1.89' # agents.md, "Toolchain constraints"
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_DEV_DEBUG: '0' # smaller and faster; a failed test still names its line
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  SE_QUIET: '1' # no sound, no first-run questions
+  SE_BACKGROUND: '1'
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install 1.89 --profile minimal
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            target
+          key: rust-1.89-${{ matrix.os }}-${{ hashFiles('Cargo.lock', 'Cargo.toml') }}
+          restore-keys: rust-1.89-${{ matrix.os }}-
+      # the guard that matters most comes first, by itself: a red mark here means the other system does not compile
+      - name: Check
+        run: cargo check --locked
+      - name: Build the tests
+        run: cargo test --locked --no-run
+      - name: FFmpeg
+        run: |
+          if [ "$RUNNER_OS" = macOS ]; then
+            brew install --quiet ffmpeg-full && echo "$(brew --prefix ffmpeg-full)/bin" >> "$GITHUB_PATH" # plain ffmpeg has no zscale: no HDR
+          else
+            choco install ffmpeg --no-progress -y
+          fi
+      - name: Test
+        run: |
+          if [ "$RUNNER_OS" = macOS ]; then # a profile of its own (Windows keeps the runner's)
+            export APPDATA="$RUNNER_TEMP/appdata" LOCALAPPDATA="$RUNNER_TEMP/localappdata"
+            mkdir -p "$APPDATA" "$LOCALAPPDATA"
+          fi
+          cargo test --locked -- --skip bench
+      # the app's own crate is rebuilt every time: caching it would only fill the 10 GB
+      - name: Trim the cache
+        if: always()
+        run: rm -rf target/debug/deps/*simple_editor* target/debug/simple-editor* target/debug/incremental
+
+  # An ad-hoc signed disk image to try, not a release: scripts/release.sh with SIGN_ID and NOTARY_PROFILE, on a Mac that has
+  # the certificate, makes the one to publish.
+  mac-bundle:
+    if: startsWith(github.ref, 'refs/tags/') || github.event_name == 'workflow_dispatch'
+    runs-on: macos-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install 1.89 --profile minimal --target aarch64-apple-darwin,x86_64-apple-darwin
+      - run: scripts/bundle-mac.sh --release --arch universal --dmg
+      - name: It starts
+        run: |
+          mkdir -p "$RUNNER_TEMP/p"
+          export APPDATA="$RUNNER_TEMP/p" LOCALAPPDATA="$RUNNER_TEMP/p"
+          "dist/Simple Editor.app/Contents/MacOS/simple-editor" --screenshot "$RUNNER_TEMP/first.ppm" --size 1600x900 &
+          for _ in $(seq 60); do [ -s "$RUNNER_TEMP/first.ppm" ] && break; sleep 1; done
+          kill $! 2> /dev/null || true
+          [ -s "$RUNNER_TEMP/first.ppm" ]
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SimpleEditor-macos
+          path: dist/*.dmg
+          compression-level: 0
+          if-no-files-found: error

@@ -247,6 +247,7 @@ impl Source {
 /// `Settings::cache_dir()/library`: the cached `index.json`, thumbnails and item files.
 /// The add-on manifests this build was made with: used when the library has none (not published yet, a
 /// 404) or can't be reached, so an add-on still installs from its own download addresses.
+#[cfg(windows)]
 const BUNDLED: &[(&str, &str)] = &[
     ("bin/bgremove.json", include_str!("../../library/bin/bgremove.json")),
     ("bin/deepfilter.json", include_str!("../../library/bin/deepfilter.json")),
@@ -255,8 +256,48 @@ const BUNDLED: &[(&str, &str)] = &[
     ("bin/sam2.json", include_str!("../../library/bin/sam2.json")),
 ];
 
+/// The add-ons with a macOS download (`mac::addons`): one file per kind of Mac. bgremove, demucs, sam2 and
+/// se-html join when their helpers are published for macOS; until then installing one says so.
+#[cfg(target_os = "macos")]
+const BUNDLED_MAC: &[(&str, &str)] = &[
+    (crate::mac_manifest!("deepfilter"), crate::mac_manifest_text!("deepfilter")),
+    (crate::mac_manifest!("enhancer"), crate::mac_manifest_text!("enhancer")),
+    (crate::mac_manifest!("ffmpeg"), crate::mac_manifest_text!("ffmpeg")),
+    (crate::mac_manifest!("yt-dlp"), crate::mac_manifest_text!("yt-dlp")),
+];
+
+/// The manifest built into the app.
+#[cfg(target_os = "macos")]
+pub fn bundled(rel: &str) -> Option<&'static str> {
+    BUNDLED_MAC.iter().find(|(r, _)| *r == rel).map(|(_, t)| *t)
+}
+
+/// An add-on's manifest, as the Windows twin reads it. An add-on that has none anywhere is not made for macOS
+/// yet, and one that asks for a newer macOS says so here, before anything downloads.
+#[cfg(target_os = "macos")]
+pub fn manifest(src: &Source, rel: &str) -> Result<String, String> {
+    use crate::mac::addons;
+    let text = match src {
+        Source::Dir(d) => std::fs::read_to_string(d.join(rel)).ok(),
+        Source::Url(_) => {
+            let url = src.url(rel).ok_or("no library address")?;
+            let dest = cache_root().join(rel);
+            match crate::engine::blitz::curl(&url, &dest, 30) {
+                Ok(()) => std::fs::read_to_string(&dest).ok().filter(|t| t.trim_start().starts_with('{')),
+                // no network is not "no such add-on" (unless we carry it ourselves)
+                Err(e) if bundled(rel).is_none() && !e.contains("404") => return Err(e),
+                Err(_) => None,
+            }
+        }
+    };
+    let text = text.or_else(|| bundled(rel).map(String::from)).ok_or(addons::NOT_YET)?;
+    addons::supported(&text)?;
+    Ok(text)
+}
+
 /// An add-on's manifest (`bin/<name>.json`): from a folder library as is; from the online library, falling
 /// back to the copy built into the app when the library doesn't have it.
+#[cfg(windows)]
 pub fn manifest(src: &Source, rel: &str) -> Result<String, String> {
     match src {
         Source::Dir(d) => std::fs::read_to_string(d.join(rel)).map_err(|e| format!("{}: {e}", d.join(rel).display())),
@@ -277,7 +318,7 @@ pub fn cache_root() -> PathBuf {
 /// `curl.exe` `url` into `dest` through `<dest>.part` + rename, so a reader never sees half a file.
 /// Blocking: background threads only.
 fn curl_get(url: &str, dest: &Path) -> Result<(), String> {
-    let curl = crate::media::ffpipe::find_exe("curl.exe", "").ok_or("curl.exe not found")?;
+    let curl = crate::media::ffpipe::find_exe("curl.exe", "").ok_or(crate::media::ffpipe::missing("curl.exe not found"))?;
     if let Some(d) = dest.parent() {
         std::fs::create_dir_all(d).map_err(|e| format!("{}: {e}", d.display()))?;
     }

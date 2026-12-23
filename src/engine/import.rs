@@ -97,6 +97,8 @@ pub fn import_file(path: &std::path::Path) -> Result<ImportReport, String> {
         return Ok(b.finish());
     }
     let text = decode(&bytes);
+    #[cfg(target_os = "macos")]
+    let text = crate::paths::composed(&text); // (Mac editors write names with their accents apart)
     if text.contains("<mlt") && !text.contains("<xmeml") {
         mlt::read_mlt(&text, &mut b)?; // ws:parity-editing: Shotcut projects
     } else if text.contains("<xmeml") {
@@ -196,7 +198,12 @@ impl Build {
 
 /// Look for the file next to the imported timeline, then one level of sub-folders.
 fn relink(dir: &Path, path: &str) -> Option<PathBuf> {
-    let name = Path::new(path).file_name()?;
+    #[cfg(not(windows))]
+    if let Some(p) = crate::paths::beside(dir, path).filter(|p| p.is_file()) {
+        return Some(p); // the sub-folders it had, below the imported file
+    }
+    let stored = crate::paths::of(path);
+    let name = stored.file_name()?;
     let direct = dir.join(name);
     if direct.is_file() {
         return Some(direct);
@@ -861,7 +868,7 @@ fn read_edl(text: &str, b: &mut Build) {
             continue;
         }
         let name = source_name(e);
-        let title = Path::new(&name).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or(name);
+        let title = crate::paths::of(&name).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or(name);
         let mut ids = Vec::new();
         if video {
             let ti = track_slot(&mut b.project, TrackKind::Video, 0);
@@ -1194,7 +1201,29 @@ fn unescape(s: &str) -> String {
     o
 }
 
+/// The same on a Mac: `file://localhost/Volumes/T7/v.mp4` and `file:///Users/k/v.mp4` are paths as they stand
+/// (what Premiere, Resolve and Final Cut write there), a server's share is the volume it is mounted as, and an
+/// address made on Windows stays the Windows path it names, to be found again by its name.
+#[cfg(not(windows))]
+fn from_pathurl(url: &str) -> String {
+    let u = percent_decode(url.trim());
+    let path = match u.strip_prefix("file://") {
+        None => u,
+        Some(r) if r.starts_with('/') => r.to_string(),
+        Some(r) => match r.strip_prefix("localhost").filter(|p| p.starts_with('/')) {
+            Some(p) => p.to_string(),
+            None => {
+                let mounted = r.split_once('/').map(|(_, share)| format!("/Volumes/{share}")).filter(|p| Path::new(p).exists());
+                return mounted.unwrap_or_else(|| format!("//{r}").replace('/', "\\"));
+            }
+        },
+    };
+    let bare = path.trim_start_matches('/');
+    if crate::paths::is_windows(bare) { bare.replace('/', "\\") } else { path }
+}
+
 /// `file://localhost/C:/a%20b/v.mp4` → `C:\a b\v.mp4`; `file://nas/share/v.mp4` → `\\nas\share\v.mp4`.
+#[cfg(windows)]
 fn from_pathurl(url: &str) -> String {
     let u = url.trim();
     let Some(rest) = u.strip_prefix("file://") else { return percent_decode(u).replace('/', "\\") };
@@ -1700,6 +1729,79 @@ mod tests {
         assert_eq!(channels("A2"), (false, vec![1]));
         assert_eq!(channels("B"), (true, vec![0]));
         assert_eq!(channels("V"), (true, vec![]));
+    }
+
+    /// The paths Premiere, Resolve and Final Cut write on a Mac.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn pathurls_of_a_mac() {
+        assert_eq!(from_pathurl("file://localhost/Users/k/My%20Movies/a%20%26%20b.mp4"), "/Users/k/My Movies/a & b.mp4");
+        assert_eq!(from_pathurl("file:///Volumes/T7%20Disk/v.mov"), "/Volumes/T7 Disk/v.mov");
+        assert_eq!(from_pathurl("file:///Users/k/Cafe%CC%81.mov"), "/Users/k/Cafe\u{301}.mov", "as the disk spells it");
+        assert_eq!(from_pathurl("file:///Users/k/AC%5CDC.mov"), r"/Users/k/AC\DC.mov");
+        assert_eq!(from_pathurl("/Users/k/plain.mov"), "/Users/k/plain.mov");
+        assert_eq!(from_pathurl("file:///C%3A/x/y.mp4"), r"C:\x\y.mp4", "Premiere on Windows encodes the colon");
+        assert_eq!(from_pathurl("plain.mov"), "plain.mov");
+    }
+
+    /// Timelines whose media moved: found by the sub-folders it had, then by name, whatever the system and
+    /// however the accent is written; what is written back opens again.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn xml_edl_and_mlt_cross_between_the_systems() {
+        let dir = std::env::temp_dir().join(format!("se-cross-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("media/day 1")).unwrap();
+        let clip = dir.join("media/day 1/Caf\u{e9} \u{26}.mp4");
+        std::fs::write(&clip, b"x").unwrap();
+        let item = |url: &str| {
+            format!(
+                r#"<?xml version="1.0"?><!DOCTYPE xmeml><xmeml version="5"><sequence><name>S</name><rate><timebase>25</timebase><ntsc>FALSE</ntsc></rate>
+<media><video><track><clipitem id="c1"><name>x</name><start>0</start><end>25</end><in>0</in><out>25</out><file id="f1"><name>x</name><pathurl>{url}</pathurl>
+<rate><timebase>25</timebase></rate><duration>250</duration><media><video><samplecharacteristics><width>640</width><height>360</height></samplecharacteristics></video></media></file>
+</clipitem></track></video></media></sequence></xmeml>"#
+            )
+        };
+        let here = clip.to_string_lossy().replace(' ', "%20").replace('&', "%26").replace('\u{e9}', "e%CC%81"); // NFD, as Final Cut writes it
+        for (url, how) in [
+            (format!("file://localhost{here}"), "where it is"),
+            ("file://localhost/C%3a/Shoot/media/day%201/Caf%C3%A9%20%26.mp4".into(), "from Windows"),
+            ("file:///Volumes/Gone/media/day%201/Cafe%CC%81%20%26.mp4".into(), "from another Mac"),
+            ("file://nas/shoot/media/day%201/Caf%C3%A9%20%26.mp4".into(), "from a server"),
+        ] {
+            let f = dir.join("in.xml");
+            std::fs::write(&f, item(&url)).unwrap();
+            let r = import_file(&f).unwrap();
+            assert_eq!((r.clips, r.missing_media), (1, 0), "{how}: {}", r.to_markdown());
+            let p = &r.project.assets[0].path;
+            assert!(p.starts_with('/') && crate::paths::same(p, &clip.to_string_lossy()), "{how}: {p}");
+            assert_eq!(r.project.assets[0].name(), "Caf\u{e9} &.mp4", "{how}");
+            // and out again: the file it names is there
+            let out = crate::engine::xmeml::export_xmeml(&r.project);
+            let url = out.split("<pathurl>").nth(1).unwrap().split("</pathurl>").next().unwrap();
+            assert!(url.starts_with("file://localhost/") && url.is_ascii() && Path::new(&from_pathurl(url)).is_file(), "{url}");
+        }
+        // EDL: a bare name and a Windows path both land on the file in the sub-folder
+        std::fs::write(dir.join("media/b.mov"), b"x").unwrap();
+        for name in ["b.mov", r"E:\Shoot\media\b.mov"] {
+            let f = dir.join("in.edl");
+            std::fs::write(&f, format!("TITLE: Cafe\u{301}\nFCM: NON-DROP FRAME\n\n001  B V C 01:00:00:00 01:00:02:00 00:00:00:00 00:00:02:00\n* FROM CLIP NAME: {name}\n")).unwrap();
+            let r = import_file(&f).unwrap();
+            assert_eq!(r.project.assets[0].path, dir.join("media/b.mov").to_string_lossy(), "{name}: {}", r.to_markdown());
+            assert_eq!(r.project.name, "Caf\u{e9}");
+        }
+        // Shotcut on Windows: drive paths are absolute, whatever root the file names
+        let f = dir.join("in.mlt");
+        std::fs::write(
+            &f,
+            r#"<?xml version="1.0"?><mlt root="C:/Shoot"><profile width="640" height="360" frame_rate_num="25" frame_rate_den="1"/>
+<producer id="a" in="0" out="49"><property name="mlt_service">avformat</property><property name="resource">C:/Shoot/media/b.mov</property><property name="length">50</property></producer>
+<playlist id="p0"><entry producer="a" in="0" out="49"/></playlist><tractor id="t"><track producer="p0"/></tractor></mlt>"#,
+        )
+        .unwrap();
+        let r = import_file(&f).unwrap();
+        assert_eq!(r.project.assets[0].path, dir.join("media/b.mov").to_string_lossy(), "{}", r.to_markdown());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// A placeholder holds the library row until the probe lands; adopting it rebuilds the clip that

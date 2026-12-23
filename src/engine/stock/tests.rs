@@ -366,3 +366,44 @@ fn stock_live_download_and_import_into_a_scratch_project() {
     assert!(url.starts_with("https://archive.org/download/"), "{url}");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// A key reaches the site and nobody else: it is not among curl's arguments, which every account of a Mac can read.
+#[test]
+fn keys_stay_off_curls_command_line() {
+    use std::io::{Read, Write};
+    // one request at a time, held while the process list is looked at: (what arrived, curl's own arguments)
+    let serve = |ask: &dyn Fn(u16)| -> (String, String) {
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = l.local_addr().unwrap().port();
+        std::thread::scope(|s| {
+            let t = s.spawn(move || {
+                let (mut c, _) = l.accept().unwrap();
+                let mut b = [0u8; 4096];
+                let n = c.read(&mut b).unwrap();
+                let ps = std::process::Command::new("ps").args(["-axo", "args"]).output().map(|o| String::from_utf8_lossy(&o.stdout).into_owned());
+                let _ = c.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 4\r\nConnection: close\r\n\r\nbody");
+                let port = format!(":{port}/");
+                let args = ps.unwrap_or_default().lines().filter(|l| l.contains("curl") && (l.contains(&port) || l.contains("--config"))).collect::<Vec<_>>().join("\n");
+                (String::from_utf8_lossy(&b[..n]).into_owned(), args)
+            });
+            ask(port);
+            t.join().unwrap()
+        })
+    };
+    let req = |port| Request { url: format!("http://127.0.0.1:{port}/v1?key=SECRET1&q=a%20b"), headers: vec!["Authorization: Token SECRET2 \"\\x".into(), "X-Two: 2".into()] };
+    let (got, args) = serve(&|port| assert_eq!(get(&req(port), 20).unwrap(), b"body"));
+    assert!(got.starts_with("GET /v1?key=SECRET1&q=a%20b HTTP"), "{got}");
+    assert!(got.contains("\nAuthorization: Token SECRET2 \"\\x\r") && got.contains("\nX-Two: 2\r"), "{got}");
+    assert!(!args.contains("SECRET"), "{args}");
+    let to = std::env::temp_dir().join(format!("se-curl-{}.bin", std::process::id()));
+    let (got, args) = serve(&|port| download(&req(port), &to, 4, &crate::engine::export::Progress::new()).unwrap());
+    assert_eq!(std::fs::read(&to).unwrap(), b"body");
+    let _ = std::fs::remove_file(&to);
+    assert!(got.contains("SECRET2") && !args.contains("SECRET"), "{args}");
+    // the GIF sites' keys are in the address (https only: here it ends at the handshake)
+    let (_, args) = serve(&|port| drop(crate::engine::references::http_get(&format!("https://127.0.0.1:{port}/?api_key=SECRET3"))));
+    assert!(!args.contains("SECRET"), "{args}");
+    if cfg!(target_os = "macos") {
+        assert!(args.contains("--config"), "curl was seen: {args}");
+    }
+}

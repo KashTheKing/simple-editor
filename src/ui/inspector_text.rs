@@ -23,7 +23,7 @@ use crate::settings::TextPreset;
 use crate::theme::Palette;
 use crate::ui::inspector::luau_highlight;
 use crate::ui::Gesture;
-use crate::ui::{fill, prop_field, prop_field_val, prop_label, prop_value, PROP_VAL_W};
+use crate::ui::{fill, num, prop_field, prop_field_val, prop_label, prop_value, PROP_VAL_W};
 use eframe::egui::{self, DragValue, Grid};
 
 /// Test-only: remember a widget rect so headless tests can click the real button (mirrors
@@ -117,7 +117,7 @@ pub(super) fn text_preset_fields(ui: &mut egui::Ui, p: &mut TextPreset, fonts: &
 fn expr_edit_row(ui: &mut egui::Ui, a: &mut Animated, g: &mut Gesture) {
     if let Animated { link: AnimLink::Expr(src), link_err, .. } = a {
         ui.horizontal(|ui| {
-            ui.add_space(crate::ui::PROP_LABEL_W + ui.spacing().item_spacing.x);
+            ui.add_space(crate::ui::prop_label_w(ui) + ui.spacing().item_spacing.x);
             let mut layouter = |ui: &egui::Ui, buf: &dyn egui::TextBuffer, wrap_width: f32| {
                 let mut job = luau_highlight(ui, buf.as_str());
                 job.wrap.max_width = wrap_width;
@@ -138,7 +138,7 @@ fn expr_edit_row(ui: &mut egui::Ui, a: &mut Animated, g: &mut Gesture) {
     }
 }
 
-/// A keyframable text row's value box (`ui::prop_value`): a DragValue over `a` in its stored unit, "Mixed"
+/// A keyframable text row's value box (`ui::prop_value`): a `num` over `a` in its stored unit, "Mixed"
 /// while the selected clips differ (until it is changed).
 #[allow(clippy::too_many_arguments)]
 fn anim_value(
@@ -153,11 +153,9 @@ fn anim_value(
 ) -> egui::Response {
     prop_value(ui, a, lt, palette, g, label, &[], |ui, a| {
         let mut v = a.at(lt);
-        let mut d = dv(&mut v).clamp_existing_to_range(false);
-        if mixed {
-            d = d.custom_formatter(|_, _| MIXED.to_string());
-        }
-        let r = fill(ui, d);
+        let r = fill(ui, |ui: &mut egui::Ui| {
+            num(ui, &mut v, |v| mixed_dv(dv(v).clamp_existing_to_range(false), mixed))
+        });
         if r.changed() {
             a.set_at(lt, v);
         }
@@ -229,8 +227,28 @@ pub(super) fn section(
         }
         None
     } else {
-        let text_out = egui::TextEdit::multiline(&mut style.text).id_salt("inspector_text_body").show(ui);
-        g.note_text(&text_out.response);
+        // a title that was just added: its placeholder is selected, so typing replaces it (Esc leaves the box).
+        // Nobody clicked, so its undo step waits for the first key
+        let asked = crate::ui::take_focus_new_text();
+        let waits = ui.make_persistent_id("inspector_text_waits");
+        if asked {
+            let body = ui.make_persistent_id(egui::Id::new("inspector_text_body")); // as `id_salt` makes it
+            crate::ui::preview::focus_all(ui.ctx(), body, &style.text);
+            ui.data_mut(|d| d.insert_temp(waits, true));
+        }
+        let text_out = crate::ui::readable_selection(ui, true, |ui| egui::TextEdit::multiline(&mut style.text).id_salt("inspector_text_body").show(ui));
+        if asked {
+            text_out.response.scroll_to_me(None);
+        }
+        if ui.data(|d| d.get_temp::<bool>(waits)).unwrap_or(false) {
+            g.start |= text_out.response.changed();
+            g.changed |= text_out.response.changed();
+            if text_out.response.changed() || !ui.memory(|m| m.has_focus(text_out.response.id)) {
+                ui.data_mut(|d| d.remove::<bool>(waits));
+            }
+        } else {
+            g.note_text(&text_out.response);
+        }
         if text_out.response.changed() {
             if let Some(before) = text_before {
                 style.remap_spans(&before);
@@ -301,10 +319,11 @@ pub(super) fn section(
         mixed_note(ui, mixed!(shadow_color));
     });
     prop_field(ui, "Shadow x/y/blur", |ui| {
-        g.note(&ui.add(mixed_dv(DragValue::new(&mut style.shadow_x).range(-200.0..=200.0), mixed!(shadow_x))));
-        g.note(&ui.add(mixed_dv(DragValue::new(&mut style.shadow_y).range(-200.0..=200.0), mixed!(shadow_y))));
-        let blur = DragValue::new(&mut style.shadow_blur).range(0.0..=50.0).speed(0.1);
-        g.note(&ui.add(mixed_dv(blur, mixed!(shadow_blur))));
+        g.note(&num(ui, &mut style.shadow_x, |v| mixed_dv(DragValue::new(v).range(-200.0..=200.0), mixed!(shadow_x))));
+        g.note(&num(ui, &mut style.shadow_y, |v| mixed_dv(DragValue::new(v).range(-200.0..=200.0), mixed!(shadow_y))));
+        g.note(&num(ui, &mut style.shadow_blur, |v| {
+            mixed_dv(DragValue::new(v).range(0.0..=50.0).speed(0.1), mixed!(shadow_blur))
+        }));
     });
     let mut align_set = false;
     prop_field(ui, "Align", |ui| {
@@ -321,7 +340,11 @@ pub(super) fn section(
     let r = prop_field_val(
         ui,
         "Line spacing",
-        mixed_dv(DragValue::new(&mut style.line_spacing).range(0.5..=3.0).speed(0.01), mixed!(line_spacing)),
+        |ui: &mut egui::Ui| {
+            num(ui, &mut style.line_spacing, |v| {
+                mixed_dv(DragValue::new(v).range(0.5..=3.0).speed(0.01), mixed!(line_spacing))
+            })
+        },
     );
     g.note(&r);
     prop_field(ui, "Letter spacing", |ui| {
@@ -355,7 +378,11 @@ pub(super) fn section(
     let r = prop_field_val(
         ui,
         "Corner radius",
-        mixed_dv(DragValue::new(&mut style.box_radius).range(0.0..=200.0).speed(0.5), mixed!(box_radius)),
+        |ui: &mut egui::Ui| {
+            num(ui, &mut style.box_radius, |v| {
+                mixed_dv(DragValue::new(v).range(0.0..=200.0).speed(0.5), mixed!(box_radius))
+            })
+        },
     );
     g.note(&r);
     // ---- ws:text-titles: reveal (typewriter) + wave (per-glyph bob) ----
@@ -465,6 +492,7 @@ pub(super) fn section(
                 }
             });
         });
+        crate::ui::esc_closes(ui.ctx(), &mut open);
         if apply {
             undo(project);
             set_span(style, a, b, &preset);

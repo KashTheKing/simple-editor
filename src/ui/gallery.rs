@@ -2107,7 +2107,7 @@ pub fn show(
             .drain(..)
             .map(|n| {
                 let short = if tab == GalleryTab::Luts {
-                    std::path::Path::new(&n).file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or(n.clone())
+                    crate::paths::of(&n).file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or(n.clone())
                 } else {
                     n.clone()
                 };
@@ -2246,7 +2246,7 @@ pub fn show(
                     }
                     GalleryTab::Luts => {
                         let thumb = thumbnail(&ThumbSource::Lut(std::path::PathBuf::from(name)));
-                        let short = std::path::Path::new(name)
+                        let short = crate::paths::of(name)
                             .file_stem()
                             .map(|s| s.to_string_lossy().into_owned())
                             .unwrap_or_else(|| name.clone());

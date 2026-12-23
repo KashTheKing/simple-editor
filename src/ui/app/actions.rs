@@ -3,7 +3,6 @@ use super::*;
 
 impl App {
     pub(super) fn act(&mut self, a: Action) {
-        use Action::*;
         // single source of truth for the centralized guards (export running, empty timeline, no
         // copied attributes) - mirrors what ui.action already does via App::enabled, so every
         // dispatch path (hotkey, menu, MCP) gets the identical toasted behavior.
@@ -11,6 +10,14 @@ impl App {
             self.toast(reason);
             return;
         }
+        let top = feedback::undo_top(&self.undo);
+        self.run_action(a);
+        name_step(&mut self.undo, top, a);
+    }
+
+    /// `act` past its guard.
+    fn run_action(&mut self, a: Action) {
+        use Action::*;
         // ---- ws:registries-schema-hooks ----
         // A later workstream's new Action variant is handled by its own ACT_HANDLERS entry instead of
         // an edit to this match (which every wave-1+ workstream would otherwise share and conflict
@@ -44,6 +51,8 @@ impl App {
             ImportFolder => self.act_import_folder(),
             Settings => self.settings_ui.open = !self.settings_ui.open,
             Undo => {
+                skip_unchanged(&mut self.undo, &self.project);
+                let name = self.undo_name();
                 if let Some(entry) = self.undo.pop() {
                     if entry.json == LAYOUT_STEP {
                         self.layout.undo();
@@ -57,7 +66,7 @@ impl App {
                             let cur = std::mem::replace(&mut self.project, p);
                             self.redo.push(UndoEntry {
                                 json: cur.into(),
-                                label: entry.label.clone(),
+                                label: name.clone(),
                                 category: HistoryCategory::Editing,
                                 at: redo_at,
                             });
@@ -65,9 +74,13 @@ impl App {
                             timeline_tabs::after_restore(self, was);
                         }
                     }
+                    self.toast_step(format!("Undid {name}"));
+                } else {
+                    self.toast("Nothing to undo"); // only steps that changed nothing
                 }
             }
             Redo => {
+                let name = self.redo_name();
                 if let Some(entry) = self.redo.pop() {
                     if entry.json == LAYOUT_STEP {
                         self.layout.redo();
@@ -81,7 +94,7 @@ impl App {
                             let cur = std::mem::replace(&mut self.project, p);
                             self.undo.push(UndoEntry {
                                 json: cur.into(),
-                                label: entry.label.clone(),
+                                label: name.clone(),
                                 category: HistoryCategory::Editing,
                                 at: undo_at,
                             });
@@ -89,6 +102,7 @@ impl App {
                             timeline_tabs::after_restore(self, was);
                         }
                     }
+                    self.toast_step(format!("Redid {name}"));
                 }
             }
             PlayPause => {
@@ -218,10 +232,16 @@ impl App {
                 let id = self.project.add_text_clip(self.playhead, 5.0);
                 self.selection = vec![id];
                 self.after_edit();
+                crate::ui::focus_new_text(); // what is typed next is the title (dropped if no Inspector draws)
             }
             ZoomIn => self.timeline.zoom_by(1.25, None),
             ZoomOut => self.timeline.zoom_by(0.8, None),
             ZoomFit => self.timeline.zoom_to_fit(self.project.view_len(), self.timeline.lanes_rect.width()),
+            LinkToggle | ToggleEnabled | NudgeLeft | NudgeRight | NudgeLeft10 | NudgeRight10
+                if self.selection.is_empty() =>
+            {
+                self.toast("Select a clip first")
+            }
             LinkToggle => {
                 if !self.selection.is_empty() {
                     self.push_undo();
@@ -250,6 +270,8 @@ impl App {
                     if self.project.move_clips(&ids, dt, 0, None) {
                         push_undo_json(&mut self.undo, &mut self.redo, snap);
                         self.after_edit();
+                    } else {
+                        self.toast("No room to move");
                     }
                 }
             }
@@ -618,6 +640,16 @@ impl App {
         }
     }
 
+    /// The step Undo would take back, by name ("" when there is none).
+    pub(super) fn undo_name(&mut self) -> String {
+        self.history.label_for(&self.undo, self.undo.len().wrapping_sub(1), &self.project)
+    }
+
+    /// The step Redo would bring back.
+    pub(super) fn redo_name(&mut self) -> String {
+        self.history.redo_label(&self.redo, &self.project)
+    }
+
     pub(super) fn toggle_pane(&mut self, p: Pane) {
         self.layout.toggle(p);
         self.layout_dirty = true;
@@ -685,6 +717,7 @@ impl App {
         }
         self.selection = vec![id];
         self.after_edit();
+        crate::ui::focus_new_text();
         id
     }
 
@@ -1045,6 +1078,16 @@ impl App {
     }
 }
 
+/// Name the step `a` pushed, unless it named it itself (`before`: the top of the stack before `a` ran).
+fn name_step(undo: &mut [UndoEntry], before: feedback::UndoTop, a: Action) {
+    if matches!(a, Action::Undo | Action::Redo) || feedback::undo_top(undo) == before {
+        return;
+    }
+    if let Some(e) = undo.last_mut().filter(|e| e.label.is_empty()) {
+        e.label = a.label().trim_end_matches('…').to_string();
+    }
+}
+
 // ---- ws:forgiveness ----
 #[cfg(test)]
 mod tests {
@@ -1071,5 +1114,16 @@ mod tests {
             body.contains(r#"self.toast_undo(format!("Deleted {n} clip{s}"), Action::Undo)"#),
             "Delete must toast a button whose action is Action::Undo, so clicking it restores the clips"
         );
+    }
+    /// Both ways to add a title hand the keyboard to its Text box. The box itself: `inspector_text`'s tests.
+    #[test]
+    fn a_new_title_takes_the_typing() {
+        let src = include_str!("actions.rs");
+        for (start, end) in [("            AddText => {", "            ZoomIn =>"), ("fn add_text(&mut self", "/// The Draw tool")] {
+            let at = src.find(start).unwrap();
+            let body = &src[at..at + src[at..].find(end).unwrap()];
+            let (sel, focus) = (body.find("self.selection = vec![id]"), body.find("crate::ui::focus_new_text()"));
+            assert!(sel.is_some() && sel < focus, "{start}: {body}");
+        }
     }
 }

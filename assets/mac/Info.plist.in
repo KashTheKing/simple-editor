@@ -1,0 +1,221 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- scripts/bundle-mac.sh fills in @ID@, @VERSION@ (from Cargo.toml) and @YEAR@. The file types are the ones the app
+     opens (src/shell_keys.rs, src/player/folder.rs, src/ui/library.rs): src/mac/bundle_tests.rs compares them. -->
+<plist version="1.0">
+<dict>
+	<key>CFBundleDevelopmentRegion</key><string>en</string>
+	<key>CFBundleExecutable</key><string>simple-editor</string>
+	<key>CFBundleIconFile</key><string>AppIcon</string>
+	<key>CFBundleIdentifier</key><string>@ID@</string>
+	<key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
+	<key>CFBundleName</key><string>Simple Editor</string>
+	<key>CFBundleDisplayName</key><string>Simple Editor</string>
+	<key>CFBundlePackageType</key><string>APPL</string>
+	<key>CFBundleShortVersionString</key><string>@VERSION@</string>
+	<key>CFBundleVersion</key><string>@VERSION@</string>
+	<key>CFBundleSupportedPlatforms</key><array><string>MacOSX</string></array>
+	<key>LSMinimumSystemVersion</key><string>13.0</string>
+	<key>LSApplicationCategoryType</key><string>public.app-category.video</string>
+	<key>NSHumanReadableCopyright</key><string>Copyright © @YEAR@ KashTheKing. MIT License.</string>
+	<key>NSPrincipalClass</key><string>NSApplication</string>
+	<key>NSHighResolutionCapable</key><true/>
+	<key>NSSupportsAutomaticGraphicsSwitching</key><true/>
+
+	<!-- Not here on purpose: LSFileQuarantineEnabled (downloaded add-ons would be refused) and
+	     LSMultipleInstancesProhibited (each player is its own process). -->
+
+	<!-- Without its sentence macOS ends the app the first time it asks. -->
+	<key>NSCameraUsageDescription</key><string>Records your camera when you turn it on.</string>
+	<key>NSMicrophoneUsageDescription</key><string>Records your voice when you press Record.</string>
+	<key>NSAudioCaptureUsageDescription</key><string>Records the sound of this Mac or of an app when you choose it.</string>
+	<key>NSLocalNetworkUsageDescription</key><string>Plays cameras and streams on your network.</string>
+	<!-- These have a default text; ours says why. -->
+	<key>NSDesktopFolderUsageDescription</key><string>Opens and saves your media and projects.</string>
+	<key>NSDocumentsFolderUsageDescription</key><string>Opens and saves your media and projects.</string>
+	<key>NSDownloadsFolderUsageDescription</key><string>Opens your media and imports the pages the browser extension saves.</string>
+	<key>NSRemovableVolumesUsageDescription</key><string>Opens and saves your media and projects.</string>
+	<key>NSNetworkVolumesUsageDescription</key><string>Opens and saves your media and projects.</string>
+
+	<key>UTExportedTypeDeclarations</key>
+	<array>
+		<dict>
+			<key>UTTypeIdentifier</key><string>com.kashtheking.simple-editor.project</string>
+			<key>UTTypeDescription</key><string>Simple Editor Project</string>
+			<key>UTTypeIconFile</key><string>Document</string>
+			<key>UTTypeConformsTo</key><array><string>public.json</string><string>public.content</string></array>
+			<key>UTTypeTagSpecification</key><dict><key>public.filename-extension</key><array><string>sedit</string></array></dict>
+		</dict>
+		<dict>
+			<key>UTTypeIdentifier</key><string>com.kashtheking.simple-editor.template</string>
+			<key>UTTypeDescription</key><string>Simple Editor Template</string>
+			<key>UTTypeIconFile</key><string>Document</string>
+			<key>UTTypeConformsTo</key><array><string>public.data</string><string>public.content</string></array>
+			<key>UTTypeTagSpecification</key><dict><key>public.filename-extension</key><array><string>setemplate</string></array></dict>
+		</dict>
+		<!-- imported from the app's own menus: named for Finder, never opened from it -->
+		<dict>
+			<key>UTTypeIdentifier</key><string>com.kashtheking.simple-editor.theme</string>
+			<key>UTTypeDescription</key><string>Simple Editor Theme</string>
+			<key>UTTypeConformsTo</key><array><string>public.json</string></array>
+			<key>UTTypeTagSpecification</key><dict><key>public.filename-extension</key><array><string>sedit-theme</string></array></dict>
+		</dict>
+		<dict>
+			<key>UTTypeIdentifier</key><string>com.kashtheking.simple-editor.layout</string>
+			<key>UTTypeDescription</key><string>Simple Editor Layout</string>
+			<key>UTTypeConformsTo</key><array><string>public.json</string></array>
+			<key>UTTypeTagSpecification</key><dict><key>public.filename-extension</key><array><string>sedit-layout</string></array></dict>
+		</dict>
+		<dict>
+			<key>UTTypeIdentifier</key><string>com.kashtheking.simple-editor.textstyle</string>
+			<key>UTTypeDescription</key><string>Simple Editor Text Style</string>
+			<key>UTTypeConformsTo</key><array><string>public.json</string></array>
+			<key>UTTypeTagSpecification</key><dict><key>public.filename-extension</key><array><string>sedit-textstyle</string></array></dict>
+		</dict>
+	</array>
+
+	<!-- Formats macOS has no name for (or not on every version). Another app's declaration, or the system's, wins. -->
+	<key>UTImportedTypeDeclarations</key>
+	<array>
+		<dict>
+			<key>UTTypeIdentifier</key><string>org.matroska.mkv</string>
+			<key>UTTypeDescription</key><string>Matroska Video</string>
+			<key>UTTypeConformsTo</key><array><string>public.movie</string></array>
+			<key>UTTypeTagSpecification</key><dict><key>public.filename-extension</key><array><string>mkv</string></array></dict>
+		</dict>
+		<dict>
+			<key>UTTypeIdentifier</key><string>org.matroska.mka</string>
+			<key>UTTypeDescription</key><string>Matroska Audio</string>
+			<key>UTTypeConformsTo</key><array><string>public.audio</string></array>
+			<key>UTTypeTagSpecification</key><dict><key>public.filename-extension</key><array><string>mka</string></array></dict>
+		</dict>
+		<dict>
+			<key>UTTypeIdentifier</key><string>org.webmproject.webm</string>
+			<key>UTTypeDescription</key><string>WebM Video</string>
+			<key>UTTypeConformsTo</key><array><string>public.movie</string></array>
+			<key>UTTypeTagSpecification</key><dict><key>public.filename-extension</key><array><string>webm</string></array></dict>
+		</dict>
+		<dict>
+			<key>UTTypeIdentifier</key><string>com.microsoft.windows-media-wmv</string>
+			<key>UTTypeDescription</key><string>Windows Media Video</string>
+			<key>UTTypeConformsTo</key><array><string>public.movie</string></array>
+			<key>UTTypeTagSpecification</key><dict><key>public.filename-extension</key><array><string>wmv</string></array></dict>
+		</dict>
+		<dict>
+			<key>UTTypeIdentifier</key><string>com.microsoft.advanced-systems-format</string>
+			<key>UTTypeDescription</key><string>Advanced Systems Format</string>
+			<key>UTTypeConformsTo</key><array><string>public.movie</string></array>
+			<key>UTTypeTagSpecification</key><dict><key>public.filename-extension</key><array><string>asf</string></array></dict>
+		</dict>
+		<dict>
+			<key>UTTypeIdentifier</key><string>com.microsoft.windows-media-wma</string>
+			<key>UTTypeDescription</key><string>Windows Media Audio</string>
+			<key>UTTypeConformsTo</key><array><string>public.audio</string></array>
+			<key>UTTypeTagSpecification</key><dict><key>public.filename-extension</key><array><string>wma</string></array></dict>
+		</dict>
+		<dict>
+			<key>UTTypeIdentifier</key><string>com.adobe.flash.video</string>
+			<key>UTTypeDescription</key><string>Flash Video</string>
+			<key>UTTypeConformsTo</key><array><string>public.movie</string></array>
+			<key>UTTypeTagSpecification</key><dict><key>public.filename-extension</key><array><string>flv</string><string>f4v</string></array></dict>
+		</dict>
+		<dict>
+			<key>UTTypeIdentifier</key><string>org.xiph.ogv</string>
+			<key>UTTypeDescription</key><string>Ogg Video</string>
+			<key>UTTypeConformsTo</key><array><string>public.movie</string></array>
+			<key>UTTypeTagSpecification</key><dict><key>public.filename-extension</key><array><string>ogv</string></array></dict>
+		</dict>
+		<dict>
+			<key>UTTypeIdentifier</key><string>org.xiph.ogg-audio</string>
+			<key>UTTypeDescription</key><string>Ogg Audio</string>
+			<key>UTTypeConformsTo</key><array><string>public.audio</string></array>
+			<key>UTTypeTagSpecification</key><dict><key>public.filename-extension</key><array><string>ogg</string><string>opus</string></array></dict>
+		</dict>
+		<dict>
+			<key>UTTypeIdentifier</key><string>org.xiph.flac</string>
+			<key>UTTypeDescription</key><string>FLAC Audio</string>
+			<key>UTTypeConformsTo</key><array><string>public.audio</string></array>
+			<key>UTTypeTagSpecification</key><dict><key>public.filename-extension</key><array><string>flac</string></array></dict>
+		</dict>
+		<dict>
+			<key>UTTypeIdentifier</key><string>org.smpte.mxf</string>
+			<key>UTTypeDescription</key><string>MXF Video</string>
+			<key>UTTypeConformsTo</key><array><string>public.movie</string></array>
+			<key>UTTypeTagSpecification</key><dict><key>public.filename-extension</key><array><string>mxf</string></array></dict>
+		</dict>
+		<dict>
+			<key>UTTypeIdentifier</key><string>com.kashtheking.simple-editor.vob</string>
+			<key>UTTypeDescription</key><string>DVD Video</string>
+			<key>UTTypeConformsTo</key><array><string>public.movie</string></array>
+			<key>UTTypeTagSpecification</key><dict><key>public.filename-extension</key><array><string>vob</string></array></dict>
+		</dict>
+		<dict>
+			<key>UTTypeIdentifier</key><string>com.kashtheking.simple-editor.divx</string>
+			<key>UTTypeDescription</key><string>DivX Video</string>
+			<key>UTTypeConformsTo</key><array><string>public.movie</string></array>
+			<key>UTTypeTagSpecification</key><dict><key>public.filename-extension</key><array><string>divx</string></array></dict>
+		</dict>
+	</array>
+
+	<key>CFBundleDocumentTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleTypeName</key><string>Simple Editor Project</string>
+			<key>CFBundleTypeIconFile</key><string>Document</string>
+			<key>CFBundleTypeRole</key><string>Editor</string>
+			<key>LSHandlerRank</key><string>Owner</string>
+			<key>LSItemContentTypes</key><array><string>com.kashtheking.simple-editor.project</string></array>
+		</dict>
+		<dict>
+			<key>CFBundleTypeName</key><string>Simple Editor Template</string>
+			<key>CFBundleTypeIconFile</key><string>Document</string>
+			<key>CFBundleTypeRole</key><string>Editor</string>
+			<key>LSHandlerRank</key><string>Owner</string>
+			<key>LSItemContentTypes</key><array><string>com.kashtheking.simple-editor.template</string></array>
+		</dict>
+		<!-- Alternate: in the Open With menu, never taking a format over from the player the user has -->
+		<dict>
+			<key>CFBundleTypeName</key><string>Video</string>
+			<key>CFBundleTypeRole</key><string>Viewer</string>
+			<key>LSHandlerRank</key><string>Alternate</string>
+			<key>LSItemContentTypes</key>
+			<array>
+				<string>public.movie</string>
+				<string>com.compuserve.gif</string>
+				<string>com.microsoft.advanced-systems-format</string> <!-- no movie to macOS -->
+			</array>
+		</dict>
+		<dict>
+			<key>CFBundleTypeName</key><string>Audio</string>
+			<key>CFBundleTypeRole</key><string>Viewer</string>
+			<key>LSHandlerRank</key><string>Alternate</string>
+			<key>LSItemContentTypes</key>
+			<array>
+				<string>public.audio</string>
+			</array>
+		</dict>
+		<dict>
+			<key>CFBundleTypeName</key><string>Image</string>
+			<key>CFBundleTypeRole</key><string>Viewer</string>
+			<key>LSHandlerRank</key><string>Alternate</string>
+			<key>LSItemContentTypes</key>
+			<array>
+				<string>public.png</string>
+				<string>public.jpeg</string>
+				<string>public.tiff</string>
+				<string>com.microsoft.bmp</string>
+				<string>org.webmproject.webp</string>
+				<string>public.avif</string>
+				<string>public.svg-image</string>
+			</array>
+		</dict>
+		<!-- a folder of media can be dropped on the Dock icon -->
+		<dict>
+			<key>CFBundleTypeName</key><string>Folder</string>
+			<key>CFBundleTypeRole</key><string>Viewer</string>
+			<key>LSHandlerRank</key><string>None</string>
+			<key>LSItemContentTypes</key><array><string>public.folder</string></array>
+		</dict>
+	</array>
+</dict>
+</plist>

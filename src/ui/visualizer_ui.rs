@@ -342,6 +342,8 @@ pub fn camera_gesture(
     let lt = cl.local(playhead);
     let ei = camera_effect(project, id)?;
     let (shift, ctrl, scroll) = ui.input(|i| (i.modifiers.shift, i.modifiers.command, i.raw_scroll_delta.y));
+    #[cfg(target_os = "macos")] // the camera stops with the fingers
+    let scroll = if resp.hovered() { crate::mac::keys::one_axis(ui.ctx(), egui::vec2(0.0, scroll)).y } else { scroll };
     let scroll = if resp.hovered() && !ctrl { scroll } else { 0.0 };
     if resp.hovered() {
         ui.ctx().set_cursor_icon(if resp.dragged() { egui::CursorIcon::Grabbing } else { egui::CursorIcon::Grab });

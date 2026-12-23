@@ -164,7 +164,7 @@ pub(super) fn base_of(h: &HtmlSource) -> String {
     if h.file.is_empty() {
         return String::new();
     }
-    Path::new(&h.file).parent().map(|d| d.to_string_lossy().into_owned()).unwrap_or_default()
+    crate::paths::of(&h.file).parent().map(|d| d.to_string_lossy().into_owned()).unwrap_or_default()
 }
 
 fn spec_of(p: &Project, aid: Id, h: &HtmlSource) -> html::Spec {
@@ -739,6 +739,9 @@ fn save_extension(app: &mut App) {
     let r = std::fs::create_dir_all(&dir).and_then(|_| files.iter().try_for_each(|(n, c)| std::fs::write(dir.join(n), c)));
     match r {
         Ok(()) => {
+            #[cfg(target_os = "macos")]
+            crate::mac::workspace::open(&dir.to_string_lossy());
+            #[cfg(windows)]
             let _ = std::process::Command::new("explorer").arg(&dir).spawn();
             app.html.web.status = format!("Extension saved to {} - load that folder in {}'s extensions page (Developer mode, Load unpacked).", dir.display(), app.html.web.browser.as_ref().map_or("your browser", |b| b.name.as_str()));
         }
@@ -892,6 +895,7 @@ fn file_for(app: &mut App, clip: Id) -> Result<PathBuf, String> {
 
 /// VS Code when it is installed (or the program in `Settings.html_editor`), else Notepad.
 /// ponytail: a path in settings.json, no Settings UI - add a picker if people ask for another editor.
+#[cfg(windows)]
 fn open_in_editor(path: &Path, custom: &str) -> String {
     let local = std::env::var_os("LOCALAPPDATA").map(PathBuf::from).unwrap_or_default();
     let pf = std::env::var_os("ProgramFiles").map(PathBuf::from).unwrap_or_default();
@@ -907,6 +911,26 @@ fn open_in_editor(path: &Path, custom: &str) -> String {
     match std::process::Command::new(&exe).arg(path).spawn() {
         Ok(_) => format!("Opened {} in {what} - save it there and the clip updates", path.display()),
         Err(e) => format!("Couldn't start {}: {e}", exe.display()),
+    }
+}
+
+/// The same on a Mac: VS Code wherever it is installed, else TextEdit. `custom` is an app or a program.
+#[cfg(target_os = "macos")]
+fn open_in_editor(path: &Path, custom: &str) -> String {
+    use crate::mac::workspace::{app_with_id, open_with};
+    let custom = Path::new(custom.trim());
+    let (r, what) = if custom.as_os_str().is_empty() {
+        let code = app_with_id("com.microsoft.VSCode");
+        let what = if code.is_some() { "VS Code" } else { "TextEdit" };
+        (open_with(&code.unwrap_or_else(|| "/System/Applications/TextEdit.app".into()), &path.to_string_lossy()), what)
+    } else if custom.is_dir() {
+        (open_with(custom, &path.to_string_lossy()), "your code editor")
+    } else {
+        (std::process::Command::new(custom).arg(path).spawn().map(drop).map_err(|e| e.to_string()), "your code editor")
+    };
+    match r {
+        Ok(()) => format!("Opened {} in {what} - save it there and the clip updates", path.display()),
+        Err(e) => format!("Couldn't start {}: {e}", if custom.as_os_str().is_empty() { what.into() } else { custom.display().to_string() }),
     }
 }
 

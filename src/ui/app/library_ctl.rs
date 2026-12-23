@@ -533,6 +533,7 @@ pub(super) fn windows(app: &mut App, ctx: &egui::Context) {
                 ui.add(egui::Label::new(egui::RichText::new(text.as_str()).monospace()).selectable(true));
             });
         });
+    crate::ui::esc_closes(ctx, &mut open);
     if !open {
         app.online.view = None;
     }

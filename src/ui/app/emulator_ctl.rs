@@ -142,6 +142,9 @@ fn screenshot_to_file(app: &mut App, p: &Prefs) {
         Ok(f) => f,
         Err(e) => return app.toast(e),
     };
+    #[cfg(target_os = "macos")]
+    let dir = std::env::home_dir().unwrap_or_else(std::env::temp_dir).join("Pictures").join("Simple Editor");
+    #[cfg(windows)]
     let dir = std::env::var_os("USERPROFILE").map(std::path::PathBuf::from).unwrap_or_default().join("Pictures").join("Simple Editor");
     let file = dir.join(format!("{} - {} {} {}.png", app.project.name, p.platform, p.device, if p.land { "landscape" } else { "portrait" }));
     let r = std::fs::create_dir_all(&dir).map_err(|e| e.to_string()).and_then(|_| std::fs::write(&file, crate::mcp::png_encode(&out)).map_err(|e| e.to_string()));
@@ -159,7 +162,7 @@ fn export_device(app: &mut App, p: &Prefs) -> Result<(Arc<crate::engine::export:
         return Err("Nothing to export - the timeline is empty".into());
     }
     if app.ffmpeg_missing() {
-        return Err("ffmpeg.exe not found".into());
+        return Err(crate::media::ffpipe::missing("ffmpeg.exe not found").into());
     }
     if app.export.is_some() || !app.bake_jobs.is_empty() {
         return Err("An export is running - try again when it finishes".into());

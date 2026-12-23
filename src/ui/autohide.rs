@@ -96,6 +96,8 @@ impl AutoHide {
     }
 
     pub fn step(&mut self, i: Input) -> Output {
+        // "Keep controls visible": as if a menu were open, all the time (a click on the video plays / pauses)
+        let i = Input { hold: i.hold || crate::ui::always_show(), ..i };
         let dismissed = i.dismiss && i.pointer_in && !i.hold && self.shown;
         if dismissed {
             self.dismissed = true;
@@ -222,6 +224,24 @@ mod tests {
         let mut h = AutoHide::default();
         let o = h.step(Input { now: 0.0, pointer_in: true, hold: true, dismiss: true, ..Default::default() });
         assert!(!o.dismissed && h.shown());
+    }
+
+    /// "Keep controls visible": up whatever the pointer does, asking for no repaint, and a click on the video
+    /// is never spent on hiding them.
+    #[test]
+    fn keep_controls_visible_holds_them_up() {
+        crate::ui::set_always_show(true);
+        let mut h = AutoHide::hidden();
+        h.step(at(0.0, false, false));
+        for (now, pointer_in) in [(FADE, false), (10.0, false), (11.0, true), (30.0, true)] {
+            let o = h.step(at(now, pointer_in, false));
+            assert_eq!((o.opacity, o.repaint_in, o.hide_cursor), (1.0, None, false), "at {now}");
+        }
+        let o = h.step(Input { now: 31.0, pointer_in: true, moved: true, dismiss: true, ..Default::default() });
+        assert!(!o.dismissed && h.shown());
+        crate::ui::set_always_show(false);
+        h.step(at(40.0, false, false));
+        assert!(!h.shown(), "off: gone with the pointer, as before");
     }
 
     #[test]

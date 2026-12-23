@@ -64,7 +64,10 @@ fn spawn_prune(budget: Option<u64>, protect: Protect) {
         return;
     }
     let _ = std::thread::Builder::new().name("cache-prune".into()).spawn(move || {
+        #[cfg(target_os = "macos")]
+        crate::media::bg::lower_thread();
         // SAFETY: lowers the priority of this thread only.
+        #[cfg(windows)]
         unsafe {
             use windows::Win32::System::Threading::*;
             let _ = SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_LOWEST);
@@ -139,7 +142,7 @@ pub(super) fn clear(app: &mut App) {
     app.thumbs.clear();
     let dir = Settings::cache_dir();
     std::thread::spawn(move || {
-        let _ = std::fs::remove_dir_all(&dir);
+        cache_lru::remove_tree(&dir);
     });
     app.toast(format!("Cleared caches - {:.1} MB freed", freed as f64 / 1e6));
 }
@@ -185,7 +188,7 @@ pub(super) fn change_folder(app: &mut App, new: &str, mv: bool, delete_old: bool
     } else {
         if delete_old {
             std::thread::spawn(move || {
-                let _ = std::fs::remove_dir_all(&old);
+                cache_lru::remove_tree(&old);
             });
         }
         format!("Cache folder is now {}", target.display())

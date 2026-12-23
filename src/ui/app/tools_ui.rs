@@ -40,7 +40,7 @@ pub const TOOLS: &[ToolDef] = &[
                 .map(|&a| {
                     json!({
                         "id": a.id(), "label": a.label(),
-                        "chord": app.hotkeys.text(a),
+                        "chord": app.hotkeys.spoken(a),
                         "enabled": app.enabled(a).is_ok(),
                     })
                 })

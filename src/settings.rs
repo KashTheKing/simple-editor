@@ -122,7 +122,10 @@ impl Default for TextPreset {
     fn default() -> Self {
         Self {
             name: String::new(),
+            #[cfg(windows)]
             font: "Segoe UI".into(),
+            #[cfg(target_os = "macos")]
+            font: crate::engine::text::mac::DEFAULT_FAMILY.into(),
             size: 72.0,
             bold: false,
             italic: false,
@@ -197,6 +200,13 @@ static SAVE_DONE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::n
 pub const APP_DIR: &str = if cfg!(debug_assertions) { "SimpleEditor-Dev" } else { "SimpleEditor" };
 /// The window / taskbar identity, separate per build for the same reason.
 pub const APP_ID: &str = if cfg!(debug_assertions) { "SimpleEditorDev" } else { "SimpleEditor" };
+
+/// `~/Library/<name>`: where macOS keeps what Windows has under %APPDATA% ("Application Support") and, for
+/// caches, %LOCALAPPDATA% ("Caches"). Those two variables still win when set (tests point them at a scratch
+/// folder). Windows: none.
+fn os_library(name: &str) -> Option<PathBuf> {
+    cfg!(target_os = "macos").then(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join("Library").join(name))).flatten()
+}
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default)]
@@ -402,6 +412,8 @@ pub struct Settings {
     /// `env!("CARGO_PKG_VERSION")` last seen at startup - compared on the next launch to gate the
     /// What's New window (a version bump opens it once).
     pub last_seen_version: String,
+    /// The graphics card the preview last ran on: a different one is said once.
+    pub last_gpu: String,
     // ---- ws:split-god-files ----
     // ---- ws:audio-analysis ----
     /// Default ducking depth in dB, editable per-call in the Duck section / `audio.duck`'s `depth_db`.
@@ -839,6 +851,10 @@ pub struct Settings {
     // ---- ws:parity-color-pipeline ----
     /// Bit depth and light model of the GPU compositor (Settings ▸ Performance ▸ Processing mode).
     pub processing_mode: ProcessingMode,
+    // ---- usability ----
+    /// Keep controls visible: hover-only controls and the full-screen bars stay up, icon buttons show their
+    /// names. Read through `ui::always_show`; whoever changes it calls `ui::set_always_show`.
+    pub keep_controls: bool,
 }
 
 // ---- ws:parity-color-pipeline ----
@@ -977,13 +993,19 @@ impl Default for Settings {
             capture_cursor: true,
             capture_preview: true,
             capture_scale: 100,
+            #[cfg(windows)]
             capture_encoder: "x264".into(),
+            #[cfg(target_os = "macos")] // every Mac has one, and x264 at a Retina screen's size is a fan at full speed
+            capture_encoder: "gpu".into(),
             capture_tracks: crate::engine::capture::default_tracks(),
             capture_bin: "Recordings".into(),
             capture_auto_import: true,
             capture_name: "screen-{time}".into(),
             capture_hide: false,
+            #[cfg(windows)]
             capture_stop_hotkey: "Ctrl+Shift+F9".into(),
+            #[cfg(target_os = "macos")] // beside the system's own ⌘⇧3 / 4 / 5, and no fn key
+            capture_stop_hotkey: "Cmd+Shift+9".into(),
             capture_folds: BTreeMap::new(),
             capture_on_blur: false,
             capture_dir: String::new(),
@@ -1025,6 +1047,7 @@ impl Default for Settings {
             window_rect: None,
             start_maximized: true,
             last_seen_version: String::new(),
+            last_gpu: String::new(),
             // ---- ws:split-god-files ----
             // ---- ws:audio-analysis ----
             duck_depth_db: -12.0,
@@ -1246,6 +1269,7 @@ impl Default for Settings {
             shuttle_buttons: crate::engine::shuttle::default_buttons(),
             stream_urls: Vec::new(),
             processing_mode: ProcessingMode::Fast8, // ws:parity-color-pipeline
+            keep_controls: false,                   // usability
         }
     }
 }
@@ -1319,7 +1343,7 @@ impl Settings {
         if let Some(d) = TEST_DIR.lock().unwrap_or_else(|e| e.into_inner()).clone() {
             return d;
         }
-        let base = std::env::var_os("APPDATA").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("."));
+        let base = std::env::var_os("APPDATA").map(PathBuf::from).or_else(|| os_library("Application Support")).unwrap_or_else(|| PathBuf::from("."));
         base.join(APP_DIR)
     }
     /// A dev build's first launch: copy the release's settings.json over once, so it starts set up like
@@ -1329,7 +1353,7 @@ impl Settings {
             return;
         }
         let dev = Self::path();
-        let Some(base) = std::env::var_os("APPDATA").map(PathBuf::from) else { return };
+        let Some(base) = std::env::var_os("APPDATA").map(PathBuf::from).or_else(|| os_library("Application Support")) else { return };
         let release = base.join("SimpleEditor").join("settings.json");
         if !dev.exists() && release.is_file() {
             let _ = std::fs::create_dir_all(Self::dir());
@@ -1344,7 +1368,7 @@ impl Settings {
     }
     /// %LOCALAPPDATA%\SimpleEditor\cache
     pub fn default_cache_dir() -> PathBuf {
-        let base = std::env::var_os("LOCALAPPDATA").map(PathBuf::from).unwrap_or_else(Self::dir);
+        let base = std::env::var_os("LOCALAPPDATA").map(PathBuf::from).or_else(|| os_library("Caches")).unwrap_or_else(Self::dir);
         base.join(APP_DIR).join("cache")
     }
     /// Point `cache_dir()` at `folder` ("" = the default) from now on, for this whole process.
@@ -1356,7 +1380,8 @@ impl Settings {
     /// %LOCALAPPDATA%\SimpleEditor\autosave (rolling per-project backups; see `ui::app::autosave`).
     /// Deliberately under %LOCALAPPDATA%, not the roaming %APPDATA% `dir()` - these can be multi-MB.
     pub fn autosave_dir() -> PathBuf {
-        let base = std::env::var_os("LOCALAPPDATA").map(PathBuf::from).unwrap_or_else(Self::dir);
+        // (macOS may empty ~/Library/Caches: backups never go there)
+        let base = std::env::var_os("LOCALAPPDATA").map(PathBuf::from).or_else(|| os_library("Application Support")).unwrap_or_else(Self::dir);
         base.join(APP_DIR).join("autosave")
     }
     pub fn path() -> PathBuf {
@@ -1666,7 +1691,7 @@ mod tests {
     fn window_rect_and_version_round_trip() {
         let old: Settings = serde_json::from_str("{}").unwrap();
         assert_eq!(old.window_rect, None, "no persistence feature yet = never moved");
-        assert!(old.last_seen_version.is_empty(), "empty = always show What's New once on first launch");
+        assert!(old.last_seen_version.is_empty(), "empty = nothing seen yet");
         let mut s = Settings::default();
         s.window_rect = Some([10, 20, 1400, 860]);
         s.last_seen_version = "0.2.0".into();

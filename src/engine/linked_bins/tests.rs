@@ -159,13 +159,13 @@ fn a_missing_root_reads_offline_and_comes_back() {
     let (here, there) = (t.path(), gone.to_string_lossy().into_owned());
     cache.set_roots([here.as_str(), there.as_str()].into_iter());
     assert_eq!(cache.online(&there), None, "unknown until checked");
-    assert!(cache.poll());
+    cache.poll(); // (the watcher's own first pass may have been quicker)
     assert_eq!(cache.online(&there), Some(false));
     assert_eq!(cache.online(&here), Some(true));
     assert_eq!(cache.listing_now(&gone), State::Missing);
     std::fs::create_dir_all(&gone).unwrap();
     std::fs::write(gone.join("a.mp4"), b"x").unwrap();
-    assert!(cache.poll());
+    cache.poll();
     assert_eq!(cache.online(&there), Some(true));
     assert_eq!(ready(cache.listing_now(&gone)).files.len(), 1, "read again once it is back");
 }

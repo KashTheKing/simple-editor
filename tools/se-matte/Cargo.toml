@@ -16,6 +16,10 @@ publish = false
 [dependencies]
 ort = { version = "=2.0.0-rc.10", default-features = false, features = ["std", "load-dynamic", "directml"] }
 
+# macOS: CoreML, in every macOS build of ONNX Runtime ("directml" is compiled out there)
+[target.'cfg(target_os = "macos")'.dependencies]
+ort = { version = "=2.0.0-rc.10", default-features = false, features = ["coreml"] }
+
 [profile.dev]
 opt-level = 3
 debug = false

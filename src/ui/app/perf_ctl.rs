@@ -180,7 +180,7 @@ fn bench(app: &mut App, args: &Value) -> Result<Value, String> {
 }
 
 fn file_name(p: &str) -> String {
-    Path::new(p).file_name().map_or_else(|| p.to_string(), |n| n.to_string_lossy().into_owned())
+    crate::paths::of(p).file_name().map_or_else(|| p.to_string(), |n| n.to_string_lossy().into_owned())
 }
 
 fn timecode(t: f64) -> String {
@@ -242,6 +242,8 @@ pub(super) fn project_rows(app: &App) -> (Vec<Row>, Vec<Row>) {
         };
         let proxy = if ready {
             "proxy ready"
+        } else if crate::media::proxy::failed(&a.path) {
+            "proxy failed"
         } else if a.proxy == Some(true) {
             "proxy queued"
         } else {
@@ -428,7 +430,8 @@ pub(super) fn act(app: &mut App, a: Action) -> bool {
 pub(super) fn button(app: &mut App, ui: &mut egui::Ui) {
     let id = egui::Id::new("se-perf-button");
     let open = app.pane_drawn(Pane::Performance);
-    if crate::ui::titlebar::panel_toggle_button(ui, &app.palette, id, tools::Glyph::Perf, "Performance", open).clicked() {
+    // (after it: Script Editor, Jobs and a little of the project's name)
+    if crate::ui::titlebar::named_button(ui, &app.palette, id, tools::Glyph::Perf, "Performance", 120.0, open).clicked() {
         app.toggle_panel(Pane::Performance);
     }
 }

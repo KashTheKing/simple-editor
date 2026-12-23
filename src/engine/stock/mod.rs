@@ -512,7 +512,7 @@ impl std::fmt::Display for NetError {
 }
 
 fn curl_exe() -> Result<PathBuf, NetError> {
-    crate::media::ffpipe::find_exe("curl.exe", "").ok_or(NetError::Failed("curl.exe not found".into()))
+    crate::media::ffpipe::find_exe("curl.exe", "").ok_or(NetError::Failed(crate::media::ffpipe::missing("curl.exe not found").into()))
 }
 
 /// curl's exit codes for "no network": 5 (resolve proxy), 6 (resolve host), 7 (connect).
@@ -520,19 +520,31 @@ fn is_offline(code: Option<i32>) -> bool {
     matches!(code, Some(5) | Some(6) | Some(7))
 }
 
+/// Start curl (`c`, with its other options) on `req`. The address and the headers go to its stdin, not on its command
+/// line: a key is in one of them, and on a Mac every account can read the arguments of every program.
+pub(crate) fn start_curl(c: &mut std::process::Command, req: &Request) -> std::io::Result<std::process::Child> {
+    let quoted = |s: &str| s.replace(|c: char| c.is_control(), "").replace('\\', "\\\\").replace('"', "\\\"");
+    let mut said = format!("url = \"{}\"\n", quoted(&req.url));
+    for h in &req.headers {
+        said.push_str(&format!("header = \"{}\"\n", quoted(h)));
+    }
+    let mut child = c.args(["--config", "-"]).stdin(std::process::Stdio::piped()).spawn()?;
+    if let Some(mut to) = child.stdin.take() {
+        let _ = std::io::Write::write_all(&mut to, said.as_bytes()); // (a curl that is gone already says why itself)
+    }
+    Ok(child)
+}
+
 /// GET `req` and return the body. Blocking: background threads only.
 pub fn get(req: &Request, max_secs: u32) -> Result<Vec<u8>, NetError> {
     let curl = curl_exe()?;
     let mut c = crate::media::ffpipe::command(&curl);
     c.args(["--fail", "--location", "--silent", "--show-error", "--max-time", &max_secs.to_string(), "-A"])
-        .arg(user_agent());
-    for h in &req.headers {
-        c.arg("-H").arg(h);
-    }
-    let out = c
-        .arg(&req.url)
-        .stdin(std::process::Stdio::null())
-        .output()
+        .arg(user_agent())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped());
+    let out = start_curl(&mut c, req)
+        .and_then(|child| child.wait_with_output())
         .map_err(|e| NetError::Failed(format!("curl: {e}")))?;
     if !out.status.success() {
         if is_offline(out.status.code()) {
@@ -557,18 +569,8 @@ pub fn download(req: &Request, dest: &Path, expect: u64, prog: &crate::engine::e
     let _ = std::fs::remove_file(&tmp);
     let mut c = crate::media::ffpipe::command(&curl);
     c.args(["--fail", "--location", "--silent", "--show-error", "--max-time", "3600", "-A"]).arg(user_agent());
-    for h in &req.headers {
-        c.arg("-H").arg(h);
-    }
-    let mut child = c
-        .arg("-o")
-        .arg(&tmp)
-        .arg(&req.url)
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::piped())
-        .spawn()
-        .map_err(|e| format!("curl: {e}"))?;
+    c.arg("-o").arg(&tmp).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::piped());
+    let mut child = start_curl(&mut c, req).map_err(|e| format!("curl: {e}"))?;
     let tail = crate::engine::export::stderr_tail(&mut child);
     let status = loop {
         if prog.is_cancelled() {

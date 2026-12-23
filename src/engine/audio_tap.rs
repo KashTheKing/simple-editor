@@ -97,7 +97,8 @@ impl Drop for AudioTap {
     }
 }
 
-/// Microphone names (WASAPI friendly names - the same strings dshow lists).
+/// Microphone names (WASAPI friendly names - the same strings dshow lists; CoreAudio's on macOS, which are
+/// avfoundation's).
 pub fn input_names() -> Vec<String> {
     use cpal::traits::{DeviceTrait, HostTrait};
     let host = cpal::default_host();
@@ -120,6 +121,13 @@ fn run(source: &TapSource, out: Option<PathBuf>, st: &TapState, stop: &Receiver<
     use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
     if let TapSource::App(pid) = source {
         return app_audio::run(*pid, out, st, stop);
+    }
+    #[cfg(target_os = "macos")]
+    match source {
+        TapSource::System => return app_audio::run_system(out, st, stop),
+        // a meter never asks for the microphone; a recording does, and waits for the answer
+        TapSource::Mic(_) if out.is_none() && mic_access() == crate::mac::access::Access::NotAsked => return Ok(()),
+        _ => crate::mac::access::need(crate::mac::access::Kind::Mic)?,
     }
     let host = cpal::default_host();
     let (device, cfg) = match source {
@@ -226,6 +234,11 @@ fn run(source: &TapSource, out: Option<PathBuf>, st: &TapState, stop: &Receiver<
     Ok(())
 }
 
+#[cfg(target_os = "macos")]
+fn mic_access() -> crate::mac::access::Access {
+    crate::mac::access::of(crate::mac::access::Kind::Mic)
+}
+
 /// Silent frames to insert before a packet captured `at` seconds after the first one, when `have`
 /// frames are already out. Jitter under 20 ms is left alone (packets are ~10 ms apart).
 pub(crate) fn gap_frames(at: f64, rate: u32, have: u64) -> u64 {
@@ -238,7 +251,13 @@ pub(crate) fn gap_frames(at: f64, rate: u32, have: u64) -> u64 {
     }
 }
 
+#[cfg(windows)]
 mod app_audio;
+#[cfg(target_os = "macos")]
+#[path = "audio_tap/process_tap.rs"]
+mod app_audio;
+#[cfg(all(test, target_os = "macos"))]
+pub(crate) use app_audio::tests::TONE;
 
 #[cfg(test)]
 mod tests {
@@ -255,6 +274,7 @@ mod tests {
 
     /// One application's sound (this test process, silent): activation, the stream and the file work.
     #[test]
+    #[cfg_attr(target_os = "macos", ignore = "macOS lists only apps with a window: `process_tap::tests` has its twins")]
     fn app_audio_tap_runs() {
         let out = std::env::temp_dir().join(format!("se-app-tap-{}.f32", std::process::id()));
         let tap = AudioTap::start(TapSource::App(std::process::id()), Some(out.clone()));

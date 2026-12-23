@@ -107,6 +107,11 @@ pub fn read(bytes: &[u8]) -> Result<Vec<Entry>, String> {
         if name.ends_with('/') {
             continue; // a folder
         }
+        // what Finder's Compress adds beside the files
+        #[cfg(target_os = "macos")]
+        if name.starts_with("__MACOSX/") || name.ends_with(".DS_Store") {
+            continue;
+        }
         if flags & 1 != 0 {
             return Err(format!("{name}: encrypted zip entries are not supported"));
         }

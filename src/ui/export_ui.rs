@@ -26,7 +26,7 @@ use crate::model::Project;
 use crate::settings::{ExportPresetRef, Settings};
 use crate::ui::brand_icons;
 use crate::ui::tools::{draw_glyph, Glyph};
-use crate::ui::{combo, duration_text, encoder_options, menu, mmss, ENCODER_PRESETS};
+use crate::ui::{combo, duration_text, encoder_options, menu, mmss, num, timecode, ENCODER_PRESETS};
 use eframe::egui::{self, Color32, CornerRadius, Stroke, StrokeKind};
 use std::path::{Path, PathBuf};
 
@@ -92,7 +92,11 @@ pub fn seq_ext(state: &ExportUi) -> Option<&'static str> {
     export::sequence_ext(default_ext(state))
 }
 
+#[cfg(windows)]
 const ALPHA_CODECS: [(&str, &str); 3] = [("", "ProRes 4444"), ("png", "PNG"), ("qtrle", "Animation")];
+#[cfg(target_os = "macos")]
+const ALPHA_CODECS: [(&str, &str); 4] =
+    [("", "ProRes 4444"), (export::HEVC_ALPHA, "HEVC with alpha"), ("png", "PNG"), ("qtrle", "Animation")];
 
 /// The inline preset form: a new preset from the current settings (`editing` None) or an edit of the
 /// user preset called `editing` (name, icon, colour).
@@ -542,7 +546,7 @@ pub fn body(
             save |= presets_ui(ui, state, main.unwrap_or(project), settings);
             ui.add_space(6.0);
             ui.separator();
-            edited |= crate::ui::inspector::project_section(ui, project, settings, undo);
+            edited |= crate::ui::inspector::project_section(ui, project, settings, None, undo);
             edited |= crate::ui::inspector::rescale_prompt(ui, project, undo);
             save |= project_extras(ui, state, main.unwrap_or(project), settings);
             ui.separator();
@@ -993,9 +997,9 @@ fn video_section(ui: &mut egui::Ui, state: &mut ExportUi, project: &Project, set
                 size_changed |= combo(ui, "export_res", &mut state.preset, &RES_PRESETS, Some(90.0));
                 if state.preset == "custom" {
                     let (mut cw, mut ch) = state.custom;
-                    size_changed |= ui.add(egui::DragValue::new(&mut cw).range(16..=8192)).changed();
+                    size_changed |= num(ui, &mut cw, |v| egui::DragValue::new(v).range(16..=8192)).changed();
                     ui.label("×");
-                    size_changed |= ui.add(egui::DragValue::new(&mut ch).range(16..=8192)).changed();
+                    size_changed |= num(ui, &mut ch, |v| egui::DragValue::new(v).range(16..=8192)).changed();
                     state.custom = (cw, ch);
                 } else {
                     ui.weak(format!("{w}×{h}"));
@@ -1026,7 +1030,7 @@ fn video_section(ui: &mut egui::Ui, state: &mut ExportUi, project: &Project, set
             if seq_ext(state).is_some() {
                 ui.label("Frame step").on_hover_text("1 = every frame, 2 = every second frame, and so on.");
                 let mut n = state.every.max(1);
-                if ui.add(egui::DragValue::new(&mut n).range(1..=1000)).changed() {
+                if num(ui, &mut n, |v| egui::DragValue::new(v).range(1..=1000)).changed() {
                     state.every = n;
                 }
                 ui.end_row();
@@ -1116,7 +1120,7 @@ fn fps_row(ui: &mut egui::Ui, state: &mut ExportUi, project_fps: f64) -> bool {
         }
     });
     if custom {
-        ui.add(egui::DragValue::new(&mut state.fps).range(1.0..=240.0).speed(0.1).suffix(" fps"));
+        num(ui, &mut state.fps, |v| egui::DragValue::new(v).range(1.0..=240.0).speed(0.1).suffix(" fps"));
     }
     state.fps != before
 }
@@ -1175,6 +1179,14 @@ pub fn export_keywords(on: bool, rows: &[(String, String)]) -> Vec<String> {
     rows.iter().find(|(k, _)| k.trim() == "keywords").map(|(_, v)| crate::engine::tags::split_keywords(v)).unwrap_or_default()
 }
 
+/// The In/Out range checkbox: above Advanced while there is a range, greyed inside it otherwise.
+fn range_box(ui: &mut egui::Ui, state: &mut ExportUi, on: bool) {
+    let r = ui.add_enabled(on, egui::Checkbox::new(&mut state.range, "Export In/Out range only"));
+    mark(ui, "range", r.rect);
+    r.on_disabled_hover_text("Set In/Out points on the timeline first (I / O)")
+        .on_hover_text("Only the part between the In and Out points is written.");
+}
+
 /// Advanced: range, metadata, background, burn-ins, scaler / encoder / preset, smart render, GPU note.
 fn advanced_section(
     ui: &mut egui::Ui,
@@ -1189,13 +1201,22 @@ fn advanced_section(
     if !has_range {
         state.range = false;
     }
+    // with In or Out set it is in sight, and says what it covers
+    if let Some((a, b)) = export_range(project, true) {
+        ui.horizontal_wrapped(|ui| {
+            range_box(ui, state, true);
+            ui.weak(format!("{} - {}", timecode(a, project.fps), timecode(b, project.fps)));
+        });
+    } else if has_range {
+        range_box(ui, state, true);
+    }
     let size = preset_size(project.width, project.height, &state.preset, state.custom);
     let mut body_save = false;
     save |= section(ui, &mut folds, "advanced", "Advanced", false, |ui| {
         // ---- ws:export-deliver: range ----
-        ui.add_enabled(has_range, egui::Checkbox::new(&mut state.range, "Export In/Out range only"))
-            .on_disabled_hover_text("Set In/Out points on the timeline first (I / O)")
-            .on_hover_text("Only the part between the In and Out points is written.");
+        if !has_range {
+            range_box(ui, state, false);
+        }
         // ---- ws:parity-editing ----
         let n = export::chapters_from_markers(project).len();
         body_save |= ui
@@ -1283,7 +1304,7 @@ fn advanced_section(
                 "auto = your graphics card's hardware encoder when there is one (fast), else x264 (software).",
             );
             let opts: Vec<(&str, &str)> = std::iter::once(("auto", "auto"))
-                .chain(encoder_options(encoders).into_iter().map(|e| (e, e)))
+                .chain(encoder_options(encoders).into_iter().map(|e| (e, crate::ui::encoder_label(e))))
                 .collect();
             body_save |= combo(ui, "export_encoder", &mut settings.encoder, &opts, None);
             ui.end_row();
@@ -1347,7 +1368,7 @@ fn out_folder(state: &ExportUi, project: &Project) -> Option<PathBuf> {
     state
         .out_dir
         .clone()
-        .or_else(|| project.source_video.as_ref().and_then(|p| Path::new(p).parent().map(Path::to_path_buf)))
+        .or_else(|| project.source_video.as_ref().and_then(|p| crate::paths::folder(p)))
 }
 
 /// A row label in the output bar: slightly grey, plain text (no hover, no text selection).
@@ -1408,11 +1429,12 @@ fn output_bar(
         let fps = out_fps(state.fps, project).unwrap_or(project.fps);
         parts.push(estimated_time(w, h, fps, export_dur, settings.export_mpx_rate));
     }
-    ui.horizontal(|ui| {
+    // (wrapped: a long line made the bar wider than the pane, and cut the folder button below)
+    ui.horizontal_wrapped(|ui| {
         let preset = state.tile.clone().unwrap_or_else(|| "Custom settings".into());
         ui.label(egui::RichText::new(preset).strong());
         ui.label(egui::RichText::new(parts.join(" · ")).strong()).on_hover_text(
-            "The size and time are estimates - the real ones depend on the footage and this PC. The time gets closer after each export.",
+            concat!("The size and time are estimates - the real ones depend on the footage and ", crate::paths::per_os!("this PC", "this Mac"), ". The time gets closer after each export."),
         );
     });
     // ---- ws:forum-export: social apps re-encode every upload ----
@@ -1476,6 +1498,7 @@ fn output_bar(
                 Some(d) => format!("Saves in {}\nClick to pick another folder.", d.display()),
                 None => "Pick the folder (or choose one when you export).".into(),
             });
+            mark(ui, "export_folder", r.rect);
             if r.clicked() {
                 let mut d = rfd::FileDialog::new().set_title("Export folder");
                 if let Some(dir) = &folder {
@@ -1581,9 +1604,10 @@ fn target_size_row(ui: &mut egui::Ui, settings: &mut Settings) -> bool {
             changed = true;
         }
         if on {
-            changed |= ui
-                .add(egui::DragValue::new(&mut settings.export_target_mb).range(1.0..=100_000.0).speed(1.0).suffix(" MB"))
-                .changed();
+            changed |= num(ui, &mut settings.export_target_mb, |v| {
+                egui::DragValue::new(v).range(1.0..=100_000.0).speed(1.0).suffix(" MB")
+            })
+            .changed();
         }
     });
     ui.end_row();
@@ -1812,6 +1836,29 @@ mod tests {
         p.in_point = Some(1.0);
         p.out_point = Some(3.0);
         p
+    }
+
+    /// With In / Out set the range checkbox and its times are in sight with Advanced closed.
+    #[test]
+    fn the_range_shows_above_advanced() {
+        let mut b = crate::ui::tests::Bench::new(
+            (ranged_project(), ExportUi::default(), Settings::default()),
+            |(p, st, settings), ui| {
+                body(ui, st, p, None, settings, &[], false, &mut |_| {});
+            },
+        );
+        let at = |b: &crate::ui::tests::Bench<(Project, ExportUi, Settings)>| {
+            b.ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::new(("export_ui", "range".to_string()))))
+        };
+        b.set_height(3000.0);
+        let r = at(&b).expect("drawn with Advanced closed");
+        let times = b.text_at("00:00:01:00 - 00:00:03:00");
+        assert!((times.y - r.center().y).abs() < 6.0 && times.x > r.right(), "its times beside it");
+        assert!(r.top() < b.text_at("Advanced").y);
+        assert!(!b.st.1.range);
+        b.click(r.left_center() + egui::vec2(8.0, 0.0));
+        assert!(b.st.1.range);
+        assert_eq!(export_span(&b.st.0, &b.st.1), Some((1.0, 3.0)));
     }
 
     /// The 4 tiles + the sections + the range box lay out across 2 headless frames, and a tile
@@ -2131,6 +2178,24 @@ mod tests {
             let live = ctx.data(|d| d.get_temp::<bool>(egui::Id::new(("export_ui_sense", name.to_string()))));
             assert_eq!(live, Some(false), "{name} must be drawn and not interactive");
         }
+    }
+
+    /// The pane at 1280 wide: the summary wraps, so the folder button beside the name is not cut.
+    #[test]
+    fn the_output_bar_fits_a_narrow_pane() {
+        let (project, mut settings, mut state) = (ranged_project(), Settings::default(), ExportUi::default());
+        let ctx = egui::Context::default();
+        ctx.set_fonts(crate::theme::test_fonts());
+        let screen = Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(404.0, 480.0)));
+        for _ in 0..3 {
+            let _ = ctx.run(egui::RawInput { screen_rect: screen, ..Default::default() }, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    body(ui, &mut state, &mut project.clone(), None, &mut settings, &[], false, &mut |_| {});
+                });
+            });
+        }
+        let r = ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::new(("export_ui", "export_folder".to_string())))).unwrap();
+        assert!(r.width() > 60.0 && r.right() <= 404.0, "{r:?}");
     }
 
     #[test]

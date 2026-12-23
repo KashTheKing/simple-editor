@@ -87,6 +87,9 @@ impl Playlist {
         let mut files: Vec<PathBuf> = std::fs::read_dir(dir)
             .map(|rd| rd.flatten().map(|e| e.path()).filter(|p| p.is_file() && is_playable(p)).collect())
             .unwrap_or_default();
+        // `._name` halves are no media; the playing file may be spelled with its accents the other way
+        #[cfg(target_os = "macos")]
+        files.retain(|f| !name(f).starts_with("._") && (f == current || !crate::paths::same(&f.to_string_lossy(), &current.to_string_lossy())));
         if !files.iter().any(|f| f == current) {
             files.push(current.to_path_buf());
         }

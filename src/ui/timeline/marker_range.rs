@@ -116,7 +116,7 @@ pub(super) fn draw(
             }
             DRAG.with(|x| *x.borrow_mut() = Some(d));
         } else if d.changed {
-            (c.undo)(&d.before, "");
+            (c.undo)(&d.before, "Marker length");
             c.project.sort_markers();
             out.edited = true;
         }
@@ -137,7 +137,7 @@ pub(super) fn draw(
     if c.project.marker(mid).is_none() {
         return; // deleted while it was dragged (an undo, an agent): nothing to place, no empty undo step
     }
-    (c.undo)(c.project, "");
+    (c.undo)(c.project, "Move marker");
     place_marker(c.project, mid, t);
     out.edited = true;
 }

@@ -342,6 +342,9 @@ pub fn filter<'a>(skills: &'a [Skill], query: &str, max: usize) -> Vec<&'a Skill
 pub fn open_folder() {
     let dir = user_dir();
     let _ = std::fs::create_dir_all(&dir);
+    #[cfg(target_os = "macos")]
+    crate::mac::workspace::open(&dir.to_string_lossy());
+    #[cfg(windows)]
     let _ = std::process::Command::new("explorer").arg(dir).spawn();
 }
 

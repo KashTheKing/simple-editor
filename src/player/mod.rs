@@ -19,6 +19,8 @@ pub mod chrome;
 pub mod convert;
 pub mod engine;
 pub mod folder;
+#[cfg(target_os = "macos")]
+pub mod mac;
 pub mod panels;
 pub mod social;
 pub mod strip;
@@ -92,6 +94,8 @@ struct Look {
     visualizer_style: String,
     /// How it reacts and looks (`Settings::visualizer_look`), shared the same way.
     visualizer_look: crate::engine::visualizer::Look,
+    /// Settings ▸ Appearance ▸ Keep controls visible, shared the same way (`ui::always_show`).
+    keep_controls: bool,
     /// Settings ▸ Metadata's presets.
     metadata_presets: Vec<crate::engine::tags::MetaPreset>,
 }
@@ -253,12 +257,18 @@ impl PlayerApp {
     /// `engine` was started by `main` before the window existed.
     pub fn new(ctx: &egui::Context, engine: Engine) -> PlayerApp {
         crate::perf::startup_mark("player: window + GL ready");
+        #[cfg(target_os = "macos")]
+        crate::mac::keys::install(ctx);
+        #[cfg(windows)]
         ctx.set_fonts(crate::theme::player_fonts());
+        #[cfg(target_os = "macos")]
+        crate::mac::fonts::install(ctx);
         let look: Look = std::fs::read(crate::settings::Settings::path())
             .ok()
             .and_then(|b| serde_json::from_slice(&b).ok())
             .unwrap_or_default();
         crate::theme::apply_visuals(ctx, &look.theme, &look.palette, &look.ui_look);
+        crate::ui::set_always_show(look.keep_controls);
         let prefs: Prefs =
             std::fs::read(prefs_path()).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
         engine.set_volume(prefs.volume);
@@ -436,6 +446,12 @@ impl PlayerApp {
         self.playlist.autoplay = on;
         self.prefs.autoplay = on;
         self.prefs_dirty = true;
+    }
+
+    /// "Keep controls visible", as the editor's Settings has it: the bars stay up, their buttons named.
+    pub fn set_keep_controls(&mut self, on: bool) {
+        crate::ui::set_always_show(on);
+        save_setting(&crate::settings::Settings::path(), "keep_controls", on.into());
     }
 
     /// Tick / untick audio track `n` (of `count`); the ticked ones are mixed. Remembered per file.
@@ -762,6 +778,9 @@ impl PlayerApp {
     /// Start converting with the panel's choices.
     pub fn start_convert(&mut self, spec: &convert::Spec) {
         if crate::media::ffpipe::ffmpeg_exe().is_none() {
+            #[cfg(target_os = "macos")]
+            return self.say("Converting needs FFmpeg: get it in the editor's Settings ▸ Add-ons", None);
+            #[cfg(windows)]
             return self.say("Converting needs ffmpeg.exe", None);
         }
         let size = self.info.as_ref().map_or((0, 0), |i| i.size);
@@ -874,6 +893,10 @@ impl PlayerApp {
 
     /// Mini player: a small always-on-top window in the corner of the screen; again to restore.
     pub fn toggle_mini(&mut self, ctx: &egui::Context) {
+        #[cfg(target_os = "macos")]
+        if crate::mac::app::main_window().is_some() {
+            return self.mac_mini(ctx);
+        }
         use egui::ViewportCommand as V;
         if let Some(r) = self.mini.take() {
             ctx.send_viewport_cmd(V::WindowLevel(egui::WindowLevel::Normal));
@@ -1030,11 +1053,11 @@ impl PlayerApp {
 
     fn keys(&mut self, ctx: &egui::Context) {
         use egui::{Key, Modifiers};
-        if ctx.memory(|m| m.focused().is_some()) {
-            return;
-        }
+        let kb = crate::ui::keyboard(ctx);
         let (ctrl, none) = (Modifiers::CTRL, Modifiers::NONE);
-        let k = |m: Modifiers, key: Key| ctx.input_mut(|i| i.consume_key(m, key));
+        let k = |m: Modifiers, key: Key| {
+            !kb.keeps(&egui::KeyboardShortcut::new(m, key)) && ctx.input_mut(|i| i.consume_key(m, key))
+        };
         let mut poked = true;
         if k(none, Key::Space) || k(none, Key::K) {
             self.toggle_play();
@@ -1217,6 +1240,8 @@ impl eframe::App for PlayerApp {
             self.engine.wait_first(Duration::from_millis(250));
         }
         self.frame(ctx, Some(frame));
+        #[cfg(target_os = "macos")]
+        crate::mac::power::keep_media(self.engine.is_playing());
         crate::ui::titlebar::set_palette(ctx, crate::theme::palette_with(ctx, &self.look));
         crate::ui::titlebar::corners(ctx, frame);
         let has_picture = self.video.shown.is_some() || self.info.as_ref().is_some_and(|i| !i.has_video) || self.error.is_some();
@@ -1297,6 +1322,8 @@ impl eframe::App for Root {
             Root::Editor(e) => e.update(ctx, frame),
         }
         self.hand_off(ctx, frame);
+        #[cfg(target_os = "macos")]
+        self.mac_tick(ctx, frame);
     }
 
     fn raw_input_hook(&mut self, ctx: &egui::Context, raw_input: &mut egui::RawInput) {

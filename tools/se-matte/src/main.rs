@@ -13,8 +13,16 @@
 //! onnxruntime.dll is loaded from beside this exe. DirectML is the GPU path (any DirectX 12 GPU; the
 //! DirectML.dll that Windows 10 1903+ ships in System32 is used unless one sits beside the exe); when it
 //! cannot be created (`--ep auto`) the CPU provider runs instead.
+//! On macOS: libonnxruntime.dylib, and CoreML (`--ep coreml`, `ep coreml`) in DirectML's place (src/mac.rs).
 
+#[cfg(target_os = "macos")]
+mod mac;
+#[cfg(target_os = "macos")]
+use mac::session;
+
+#[cfg(not(target_os = "macos"))]
 use ort::execution_providers::{CPUExecutionProvider, DirectMLExecutionProvider};
+#[cfg(not(target_os = "macos"))]
 use ort::session::builder::GraphOptimizationLevel;
 use ort::session::Session;
 use ort::value::Tensor;
@@ -86,6 +94,7 @@ fn parse() -> Result<Args, String> {
     Ok(a)
 }
 
+#[cfg(not(target_os = "macos"))]
 fn session(a: &Args) -> Result<(Session, &'static str), String> {
     let e = |e: ort::Error| e.to_string();
     let dml = || -> Result<Session, String> {
@@ -197,7 +206,10 @@ fn to_matte(m: &[f32], ow: usize, oh: usize, sigmoid: bool, w: usize, h: usize, 
 fn run() -> Result<(), String> {
     let a = parse()?;
     let dir = std::env::current_exe().map_err(|e| e.to_string())?.parent().map(|p| p.to_path_buf()).unwrap_or_default();
+    #[cfg(not(target_os = "macos"))]
     let dll = std::env::var_os("SE_ORT_DLL").map(PathBuf::from).unwrap_or_else(|| dir.join("onnxruntime.dll"));
+    #[cfg(target_os = "macos")]
+    let dll = std::env::var_os("SE_ORT_DLL").map(PathBuf::from).unwrap_or_else(|| dir.join(mac::RUNTIME));
     if !dll.is_file() {
         return Err(format!("{} not found", dll.display()));
     }
@@ -229,6 +241,8 @@ fn run() -> Result<(), String> {
         to_matte(&m[..ow * oh], ow, oh, sigmoid, w, h, matte);
         Ok(())
     };
+    #[cfg(target_os = "macos")]
+    mac::warm_up(&a, &mut session, &mut ep, |s| infer(s, &vec![128; w * h * 3], &mut matte, &mut input))?;
     // the first run compiles the graph, and is where DirectML finds out it has too little GPU memory
     // (a big model next to other GPU work): `auto` then goes on on the CPU
     rgb.fill(128);

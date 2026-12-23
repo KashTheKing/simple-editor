@@ -32,7 +32,19 @@ use std::process::Stdio;
 use std::sync::{Arc, Mutex};
 
 /// The pinned download list (also in the online library, for reference).
+#[cfg(windows)]
 pub const MANIFEST: &str = include_str!("../../library/bin/faster-whisper.json");
+#[cfg(target_os = "macos")]
+pub const MANIFEST: &str = crate::mac_manifest_text!("faster-whisper");
+/// python.exe in the add-on's `python` folder.
+#[cfg(windows)]
+const PYTHON: &str = "python.exe";
+/// The interpreter in the add-on's `python` folder (python-build-standalone, a normal Python layout).
+#[cfg(target_os = "macos")]
+const PYTHON: &str = "bin/python3.12";
+/// Where that Python looks for packages by itself (`python -I` included).
+#[cfg(target_os = "macos")]
+const SITE: &str = "lib/python3.12/site-packages";
 /// The runner script, written into the add-on on install (and refreshed before each run).
 const RUNNER: &str = include_str!("fw_runner.py");
 const RUNNER_NAME: &str = "se_fw.py";
@@ -70,7 +82,10 @@ impl Engine {
     /// The engine pickers' tooltip.
     pub fn tip(self) -> &'static str {
         match self {
+            #[cfg(windows)]
             Engine::WhisperCpp => "Built in: whisper.cpp on the CPU",
+            #[cfg(target_os = "macos")]
+            Engine::WhisperCpp => "whisper.cpp from Homebrew (brew install whisper-cpp)",
             Engine::Faster => "The faster-whisper add-on: faster, with word times pinned to the audio",
         }
     }
@@ -213,7 +228,7 @@ pub fn dir() -> PathBuf {
 }
 
 fn python_exe() -> PathBuf {
-    dir().join("python").join("python.exe")
+    dir().join("python").join(PYTHON)
 }
 
 /// The stamp written last by a finished install.
@@ -321,7 +336,7 @@ fn fetch(url: &str, dest: &Path, size: u64, sha256: &str, range: (f32, f32), wha
     if std::fs::metadata(dest).map(|m| m.len() == size).unwrap_or(false) && blitz::sha256_of(dest).ok().as_deref() == Some(sha256) {
         return Ok(()); // already here (a resumed install)
     }
-    let curl = ffpipe::find_exe("curl.exe", "").ok_or("curl.exe not found (it ships with Windows 10 1803+)")?;
+    let curl = ffpipe::find_exe("curl.exe", "").ok_or(ffpipe::missing("curl.exe not found (it ships with Windows 10 1803+)"))?;
     if let Some(d) = dest.parent() {
         std::fs::create_dir_all(d).map_err(|e| format!("{}: {e}", d.display()))?;
     }
@@ -387,10 +402,13 @@ fn fetch_repo(repo: &Repo, dir: &Path, range: (f32, f32), what: &str, prog: &Pro
 
 /// Windows' own tar (bsdtar) reads zip (wheels are zips); git's GNU tar on PATH does not.
 fn unzip(zip: &Path, into: &Path) -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    let tar = PathBuf::from("/usr/bin/tar"); // bsdtar too
+    #[cfg(windows)]
     let tar = std::env::var_os("SystemRoot")
         .map(|r| PathBuf::from(r).join("System32").join("tar.exe"))
         .filter(|p| p.is_file())
-        .ok_or("tar.exe not found")?;
+        .ok_or(ffpipe::missing("tar.exe not found"))?;
     std::fs::create_dir_all(into).map_err(|e| format!("{}: {e}", into.display()))?;
     let out = ffpipe::command(&tar)
         .arg("-xf")
@@ -409,6 +427,7 @@ fn unzip(zip: &Path, into: &Path) -> Result<(), String> {
 
 /// `python312._pth`: the embeddable Python's whole import path (it ignores PYTHONPATH and the user's
 /// site-packages, so a Python the user installed can never leak in).
+#[cfg(windows)]
 fn pth_text(zip_name: &str) -> String {
     format!("{zip_name}\n.\nsite-packages\nstubs\n")
 }
@@ -433,6 +452,8 @@ fn write_runner(root: &Path) -> Result<PathBuf, String> {
 /// started by a click (or `transcribe.install_addon`).
 pub fn install(model_file: &str, prog: &Progress) -> Result<(), String> {
     let m = manifest();
+    #[cfg(target_os = "macos")]
+    crate::mac::addons::supported(MANIFEST)?;
     let bin = blitz::bin_dir();
     let dl = bin.join("faster-whisper.downloads");
     let fresh = bin.join("faster-whisper.new");
@@ -452,8 +473,14 @@ pub fn install(model_file: &str, prog: &Progress) -> Result<(), String> {
             }
             prog.set(0.02 + share(at), "Unpacking…");
             let py = fresh.join("python");
+            #[cfg(windows)]
             unzip(&dl.join(m.python.url.rsplit('/').next().unwrap_or("")), &py)?;
+            #[cfg(target_os = "macos")] // the archive's one folder is `python` already
+            unzip(&dl.join(m.python.url.rsplit('/').next().unwrap_or("")), &fresh)?;
+            #[cfg(windows)]
             let site = py.join("site-packages");
+            #[cfg(target_os = "macos")]
+            let site = py.join(SITE);
             for w in &m.wheels {
                 if prog.is_cancelled() {
                     return Err(export::CANCELLED.into());
@@ -461,21 +488,27 @@ pub fn install(model_file: &str, prog: &Progress) -> Result<(), String> {
                 unzip(&dl.join(w.url.rsplit('/').next().unwrap_or("")), &site)?;
             }
             for (name, text) in STUBS {
+                #[cfg(windows)]
                 let d = py.join("stubs").join(name);
+                #[cfg(target_os = "macos")]
+                let d = site.join(name);
                 std::fs::create_dir_all(&d).map_err(|e| e.to_string())?;
                 std::fs::write(d.join("__init__.py"), text).map_err(|e| e.to_string())?;
             }
             // the one ._pth the zip ships (python312._pth): replace its contents
+            #[cfg(windows)]
             let pth = std::fs::read_dir(&py)
                 .map_err(|e| e.to_string())?
                 .flatten()
                 .map(|e| e.path())
                 .find(|p| p.extension().is_some_and(|e| e == "_pth"))
                 .ok_or("the Python download has no ._pth file")?;
+            #[cfg(windows)]
             let zip_name = pth.file_stem().unwrap_or_default().to_string_lossy().into_owned() + ".zip";
+            #[cfg(windows)]
             std::fs::write(&pth, pth_text(&zip_name)).map_err(|e| e.to_string())?;
             prog.set(0.02 + share(at), "Checking it runs…");
-            check_runs(&py.join("python.exe"))?;
+            check_runs(&py.join(PYTHON))?;
             let dest = dir();
             let _ = std::fs::remove_dir_all(&dest);
             std::fs::rename(&fresh, &dest).map_err(|e| format!("{}: {e}", dest.display()))?;
@@ -504,7 +537,10 @@ pub fn install(model_file: &str, prog: &Progress) -> Result<(), String> {
 /// It starts and imports faster-whisper and onnxruntime (also compiles their .pyc once, so the first
 /// transcription does not pay for it).
 fn check_runs(python: &Path) -> Result<(), String> {
-    let out = ffpipe::command(python)
+    let mut cmd = ffpipe::command(python);
+    #[cfg(target_os = "macos")]
+    cmd.arg("-I"); // no ._pth here to keep the user's own packages and PYTHON* variables out
+    let out = cmd
         .args(["-c", "import faster_whisper, onnxruntime; print('se-fw', faster_whisper.__version__)"])
         .stdin(Stdio::null())
         .output()
@@ -790,7 +826,10 @@ mod tests {
     #[test]
     fn the_shipped_manifest_is_pinned_and_permissive() {
         let m = parse_manifest(MANIFEST).unwrap();
+        #[cfg(windows)]
         assert!(m.python.url.starts_with("https://www.python.org/ftp/python/"));
+        #[cfg(target_os = "macos")]
+        assert!(m.python.url.starts_with("https://github.com/astral-sh/python-build-standalone/releases/download/"));
         let names: Vec<&str> = m.wheels.iter().map(|w| w.name.as_str()).collect();
         for need in ["faster_whisper", "ctranslate2", "numpy", "tokenizers", "onnxruntime", "tqdm"] {
             assert!(names.contains(&need), "{need} missing from {names:?}");
@@ -823,7 +862,8 @@ mod tests {
         let sha = &manifest().python.sha256;
         assert!(parse_manifest(&ok.replacen(sha.as_str(), "abc", 1)).is_err());
         assert!(parse_manifest(&ok.replacen("\"save_as\": \"model.bin\"", "\"save_as\": \"..\\\\model.bin\"", 1)).is_err());
-        assert!(parse_manifest(&ok.replacen("https://www.python.org", "http://www.python.org", 1)).is_err());
+        let host = if cfg!(windows) { "https://www.python.org" } else { "https://github.com" };
+        assert!(parse_manifest(&ok.replacen(host, &host.replace("https", "http"), 1)).is_err());
         assert!(parse_manifest("{}").is_err());
     }
 
@@ -889,6 +929,7 @@ mod tests {
             assert!(RUNNER.contains(key), "{key}");
         }
         assert!(RUNNER.contains("vad_filter=True") && RUNNER.contains("word_timestamps=True"));
+        #[cfg(windows)]
         assert_eq!(pth_text("python312.zip"), "python312.zip\n.\nsite-packages\nstubs\n");
     }
 
@@ -935,6 +976,7 @@ mod tests {
     /// Precise word timing, and prints each one's word-start error and time. Run it in a scratch
     /// profile (APPDATA / LOCALAPPDATA redirected): it downloads ~590 MB into that profile.
     #[test]
+    #[cfg(windows)] // it speaks through SAPI, which knows its word times; `mac::addons_real` is the macOS run
     #[ignore = "real run: downloads the add-on (~590 MB) and runs whisper.cpp + faster-whisper"]
     fn real_run_word_times_against_whisper_cpp() {
         let dir = std::env::temp_dir().join(format!("se-fw-real-{}", std::process::id()));
@@ -1028,6 +1070,7 @@ mod tests {
 
     /// Windows' voice reads a script with long pauses (where whisper.cpp's times drift) into a 16 kHz wav
     /// and writes where each word starts (SpeakProgress' audio position) as JSON.
+    #[cfg(windows)]
     const SAY_PS1: &str = r#"param([string]$Out, [string]$Truth)
 Add-Type -AssemblyName System.Speech
 $s = New-Object System.Speech.Synthesis.SpeechSynthesizer

@@ -7,7 +7,8 @@ use crate::ui::menu;
 use crate::ui::tools::Dir;
 
 /// Draws one track's header cell: a colour stripe down the left edge (also the drag-to-reorder grip),
-/// the name (double-click renames), lock and eye / speaker; Solo appears on hover or while it is on.
+/// the name (double-click renames), lock and eye / speaker; Solo appears on hover, while it is on, or always
+/// with `ui::always_show`. R and M mark a track that ripples / is magnetic (their switches are in the menu).
 /// Everything else - add/remove track, ripple, magnetic, rename, colour, move - is in the right-click
 /// menu (ws:timeline-surface). Returns a deferred `Act` when a toggle or menu item was clicked. Lock /
 /// Ripple / Magnetic report through `track_toggle` instead (ws:timeline-trim-gestures): they are
@@ -57,7 +58,7 @@ pub(super) fn draw_header(
     let mb = Rect::from_center_size(pos2(hr.right() - 4.0 - bw.x * 0.5, hr.center().y), bw);
     let lb = mb.translate(vec2(-(bw.x + 3.0), 0.0));
     let sb = lb.translate(vec2(-(bw.x + 3.0), 0.0));
-    let show_solo = track.solo || ui.rect_contains_pointer(hr);
+    let show_solo = track.solo || crate::ui::always_show() || ui.rect_contains_pointer(hr);
 
     // the track colour is a stripe down the left edge, which doubles as the drag-to-reorder grip
     let grip = Rect::from_min_max(pos2(hr.left(), hr.top() + 1.0), pos2(hr.left() + 6.0, row.bottom() - HANDLE_H));
@@ -85,17 +86,31 @@ pub(super) fn draw_header(
     }
 
     let name_x0 = hr.left() + 10.0;
-    let name_x1 = if show_solo { sb.left() } else { lb.left() } - 2.0;
+    // left of Solo's place, so they stay put when it appears; no room on a header squeezed narrow
+    let mut name_x1 = if show_solo { sb.left() } else { lb.left() } - 2.0;
+    for (on, letter, name) in [(track.magnetic, "M", "Magnetic Track"), (track.ripple == Some(true), "R", "Ripple (Sync)")] {
+        if on {
+            let chip = Rect::from_center_size(pos2(name_x1.min(sb.left() - 2.0) - 7.0, hr.center().y), vec2(13.0, 13.0));
+            bp.rect_stroke(chip, CornerRadius::same(3), Stroke::new(1.0, pal.text_dim), StrokeKind::Inside);
+            bp.text(chip.center(), Align2::CENTER_CENTER, letter, small.clone(), pal.text_dim);
+            ui.interact(chip, tid.with(letter), Sense::hover()).on_hover_text(name);
+            name_x1 = chip.left() - 2.0;
+        }
+    }
     if let Some((_, buf)) = track_rename.as_mut().filter(|(rti, _)| *rti == ti) {
         let name_rect = Rect::from_min_max(pos2(name_x0, hr.top() + 2.0), pos2(lb.left() - 2.0, hr.bottom() - 2.0));
         let te = ui.put(name_rect, egui::TextEdit::singleline(buf).font(font.clone()));
-        te.request_focus();
-        let commit = ui.input(|i| i.key_pressed(egui::Key::Enter));
+        // read before asking for focus again: `lost_focus` is false from then on (as `library::inline_edit`)
+        let left = te.lost_focus() && !te.clicked_elsewhere();
+        let esc = left && ui.input(|i| i.key_pressed(egui::Key::Escape));
+        let commit = (left && !esc) || ui.input(|i| i.key_pressed(egui::Key::Enter));
         if commit {
             act = Some(Act::RenameTrack(ti, buf.clone()));
         }
-        if commit || te.clicked_elsewhere() {
+        if left || commit || te.clicked_elsewhere() {
             *track_rename = None;
+        } else if !te.has_focus() {
+            te.request_focus();
         }
     } else {
         bp.with_clip_rect(Rect::from_min_max(pos2(name_x0, hr.top()), pos2(name_x1, hr.bottom()))).text(

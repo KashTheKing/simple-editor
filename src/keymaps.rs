@@ -8,12 +8,15 @@
 //! ---- ws:command-palette ----
 
 pub mod import;
+#[cfg(target_os = "macos")]
+mod import_mac;
 
 use crate::hotkeys::{Action, Hotkeys};
 
 /// (preset name, [(action id, chord text)]). Chord text parses via `Hotkeys::parse` (the same format
 /// the rebind UI writes back through `Hotkeys::format`). "Simple Editor" is the shipped defaults -
 /// applying it is exactly `Hotkeys::reset_all()`.
+#[cfg(windows)]
 pub const PRESETS: &[(&str, &[(&str, &str)])] = &[
     ("Simple Editor", &[]),
     // an action a row displaces gets a free chord of its own (`every_preset_keeps_every_default_bound`)
@@ -33,6 +36,24 @@ pub const PRESETS: &[(&str, &[(&str, &str)])] = &[
             ("toggle_transitions", "Ctrl+Shift+T"),
             ("overwrite", "Shift+B"),
             ("play_to_out", "Alt+Slash"),
+            ("add_transition", "Alt+T"),
+        ],
+    ),
+    ("Avid", &[("command_palette", "Ctrl+Alt+K"), ("split", "Ctrl+Shift+B")]),
+];
+
+/// The same for a Mac, without the keys macOS keeps: ⌘M minimises (Premiere's export stays on ⌘E) and ⌘Space
+/// is Spotlight (Resolve's palette stays on ⌘P).
+#[cfg(target_os = "macos")]
+pub const PRESETS: &[(&str, &[(&str, &str)])] = &[
+    ("Simple Editor", &[]),
+    ("Premiere", &[("split", "Ctrl+K")]),
+    (
+        "Resolve",
+        &[
+            ("split", "B"),
+            ("toggle_transitions", "Ctrl+Shift+T"),
+            ("overwrite", "Shift+B"),
             ("add_transition", "Alt+T"),
         ],
     ),
@@ -92,16 +113,16 @@ mod tests {
     fn premiere_moves_split_and_the_palette_off_each_other() {
         let mut hk = Hotkeys::defaults();
         apply("Premiere", &mut hk).unwrap();
-        assert_eq!(hk.text(Action::Split), "Ctrl+K");
-        assert_eq!(hk.text(Action::CommandPalette), "Ctrl+P");
+        assert_eq!(hk.chord(Action::Split), "Ctrl+K");
+        assert_eq!(hk.chord(Action::CommandPalette), "Ctrl+P");
     }
 
     #[test]
     fn unknown_preset_is_an_error_and_changes_nothing() {
         let mut hk = Hotkeys::defaults();
-        let before = hk.text(Action::Split);
+        let before = hk.chord(Action::Split);
         assert!(apply("Not A Real Preset", &mut hk).is_err());
-        assert_eq!(hk.text(Action::Split), before);
+        assert_eq!(hk.chord(Action::Split), before);
     }
 
     #[test]
@@ -109,6 +130,6 @@ mod tests {
         let mut hk = Hotkeys::defaults();
         hk.set(Action::Split, None);
         apply("Simple Editor", &mut hk).unwrap();
-        assert_eq!(hk.text(Action::Split), Hotkeys::format(&Action::Split.default_shortcut().unwrap()));
+        assert_eq!(hk.chord(Action::Split), Hotkeys::format(&Action::Split.default_shortcut().unwrap()));
     }
 }

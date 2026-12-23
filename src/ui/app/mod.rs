@@ -36,6 +36,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 // OLE drops deliver no pointer events (winit ignores the drop point), so handle_drops asks the OS for the cursor.
+#[cfg(windows)]
 windows::core::link!("user32.dll" "system" fn GetCursorPos(p: *mut windows::Win32::Foundation::POINT) -> windows::core::BOOL);
 
 const PROJECT_EXT: &str = "sedit";
@@ -49,6 +50,7 @@ mod audio_actions;
 mod autosave;
 mod boot;
 mod caches;
+mod close_ctl;
 mod color_page;
 mod drops;
 mod edit_ops;
@@ -175,8 +177,14 @@ pub(crate) use object_mask_ctl::active_clip as object_mask_clip; // ws:addon-sam
 pub(crate) mod bgremove_ctl; // ws:addon-bg-removal
 mod speech_ctl; // ws:addon-voice
 mod whatsnew;
+#[cfg(target_os = "macos")]
+pub(crate) mod mac_ctl; // documents from Finder, quit, ⌘W, the native menu
 mod batch_export; // ws:parity-editing: Library ▸ Export Each As
 mod perf_ctl; // ws:perf-window
+#[cfg(target_os = "macos")]
+mod replaced_ctl; // a media file replaced while the project shows it
+#[cfg(target_os = "macos")]
+mod awake_ctl; // App Nap, sleep, memory pressure
 mod quick_export; // ws:quick-export
 mod animator_ctl; // ws:animator
 mod tools_animate_bulk; // ws:animator: animate.audit, keyblocks.convert_all, animate.spans_from_transitions
@@ -187,6 +195,8 @@ mod screens_ctl;
 mod transcript_pane;
 mod voiceover_pane;
 mod recorder_pane; // fix/screen-record: the Screen Recording pane
+#[cfg(target_os = "macos")]
+mod capture_access_ctl; // the recorder and macOS's permissions
 mod template_ctl; // ws:animator-templates
 mod retro_ctl; // feat-retro-2000s-pack: slideshow.make, the Make Slideshow card
 mod beats_ctl; // ws:beat-aligner
@@ -204,6 +214,8 @@ mod project_match; // ws:project-color-fps
 mod footage_ctl; // ws:mixed-footage
 mod timeline_tabs; // ws:timeline-tabs
 mod addons_ctl;
+#[cfg(target_os = "macos")]
+pub(crate) mod programs_ctl; // FFmpeg and yt-dlp: the download question, their Settings rows
 mod home_ctl; // ws:home-page
 mod group_sync; // ws:gap-group-sync
 mod plugins_ctl; // feat/plugins: the Plugins pane, plugin panels, Install from URL
@@ -376,8 +388,9 @@ pub struct App {
     /// whether playback was rolling under it).
     screen_rec: Option<(crate::engine::capture::Capture, PathBuf)>,
     voice_rec: Option<(crate::engine::capture::Capture, PathBuf, (f64, bool))>,
-    /// ws:panels-multiscreen: the Rendering pane was brought up for the export / Export Frame running now.
-    render_revealed: bool,
+    /// ws:panels-multiscreen: (an export, Export Frame) was running / open last frame: the Rendering pane
+    /// comes up when one starts (`render_pane::reveal_on_start`).
+    render_revealed: (bool, bool),
     /// ws:panels-multiscreen: monitors, the setup window.
     screens: screens_ctl::ScreensState,
     /// Running Draw take: the drawing every stroke joins, and the timeline time it started at.
@@ -458,10 +471,14 @@ pub struct App {
     /// `pub(crate)`: `confirm::draw` lives in a SIBLING module (`crate::ui::confirm`, not a descendant
     /// of `app`), so it needs crate-wide access to reach this field directly.
     pub(crate) confirm_active: Vec<confirm::Pending>,
-    /// Set by the close-handler's `confirm_discard_then` continuation; `update()`'s top re-sends
-    /// `ViewportCommand::Close` once it sees this, since the original close was cancelled to let the
-    /// (now non-blocking) confirm window run first.
+    /// Send the close again: the original one was held back to ask, commit or finish something first (close_ctl.rs).
+    /// Stays set until it arrives.
     pending_close: bool,
+    /// Said yes to ending the recording / to dropping the unsaved changes, for the close that is sent again.
+    close_agreed: bool,
+    close_discard: bool,
+    /// The number being typed was committed for this close.
+    close_committed: bool,
     /// Debounced off-thread autosave state (see autosave.rs).
     autosave: autosave::AutosaveState,
     /// `Action::RestoreBackup` opened the "Restore Autosave…" window (recovery.rs's `restore_window`).
@@ -652,6 +669,9 @@ pub struct App {
     // ---- ws:timeline-tabs ----
     /// The background timeline tabs' views and the Rename Sequence window.
     tabs: timeline_tabs::TabsState,
+    /// What the media files replaced on disk are like now (`replaced_ctl`).
+    #[cfg(target_os = "macos")]
+    replaced: replaced_ctl::Facts,
     // ---- ws:forum-export ----
     /// Retry in Software / Find the Problem / Play for exports (`export_fix`).
     export_fix: export_fix::ExportFix,
@@ -809,52 +829,127 @@ fn now_secs() -> f64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs_f64()).unwrap_or(0.0)
 }
 
-/// A short, best-effort description of what changed between two project snapshots - compares a handful
-/// of high-signal counts/fields rather than a full structural diff (this is a "quick glance" History
-/// panel label, not a changelog). Falls back to "Project edited" when nothing tracked here differs.
-/// Costs two full `Project::from_json` parses - only the History panel calls it (lazily, cached),
-/// NEVER the per-gesture undo push.
+/// `describe` for two snapshots read as text (`history.list`).
 pub(crate) fn describe_change(old_json: &str, new_json: &str) -> String {
-    let (Ok(old), Ok(new)) = (Project::from_json(old_json), Project::from_json(new_json)) else {
-        return "Project edited".into();
-    };
+    match (Project::from_json(old_json), Project::from_json(new_json)) {
+        (Ok(old), Ok(new)) => describe(&old, &new),
+        _ => "Edit project".into(),
+    }
+}
+
+/// A short, best-effort name for the change from `old` to `new`, worded to follow "Undo" ("Move a clip"). It
+/// compares a handful of high-signal counts and fields, then the clips one by one: a quick glance, not a changelog.
+/// Walks both projects: only what shows a label calls it (lazily, cached: `HistoryState::label_for`), NEVER the
+/// per-gesture undo push.
+pub(crate) fn describe(old: &Project, new: &Project) -> String {
     let clips = |p: &Project| p.tracks.iter().map(|t| t.clips.len()).sum::<usize>();
     let effects = |p: &Project| p.tracks.iter().flat_map(|t| &t.clips).map(|c| c.effects.len()).sum::<usize>();
-    let (oc, nc) = (clips(&old), clips(&new));
-    if oc != nc {
-        return match nc.cmp(&oc) {
-            std::cmp::Ordering::Greater if nc - oc == 1 => "Added a clip".into(),
-            std::cmp::Ordering::Greater => format!("Added {} clips", nc - oc),
-            std::cmp::Ordering::Less if oc - nc == 1 => "Removed a clip".into(),
-            _ => format!("Removed {} clips", oc - nc),
+    let some = |n: usize| if n == 1 { "a clip".to_string() } else { format!("{n} clips") };
+    let (oc, nc) = (clips(old), clips(new));
+    match nc.cmp(&oc) {
+        std::cmp::Ordering::Greater => return format!("Add {}", some(nc - oc)),
+        std::cmp::Ordering::Less => return format!("Remove {}", some(oc - nc)),
+        std::cmp::Ordering::Equal => {}
+    }
+    let same = |a: &str| Some(a.to_string());
+    let field = if (old.width, old.height) != (new.width, new.height) {
+        same("Change project resolution")
+    } else if (old.fps - new.fps).abs() > f64::EPSILON {
+        same("Change project frame rate")
+    } else if old.tracks.len() != new.tracks.len() {
+        same(if old.tracks.len() < new.tracks.len() { "Add a track" } else { "Remove a track" })
+    } else if old.markers.len() != new.markers.len() {
+        same("Edit markers")
+    } else if old.subtitles.len() != new.subtitles.len() {
+        same("Edit subtitles")
+    } else if old.notes.len() != new.notes.len() {
+        same("Edit notes")
+    } else if old.plan.len() != new.plan.len() {
+        same("Edit the planner")
+    } else if old.moodboard.len() != new.moodboard.len() {
+        same("Edit the moodboard")
+    } else if effects(old) != effects(new) {
+        same("Edit effects")
+    } else if old.name != new.name {
+        same("Rename the project")
+    } else if (old.in_point, old.out_point) != (new.in_point, new.out_point) {
+        same("Change In / Out")
+    } else {
+        None
+    };
+    let transitions = || {
+        let of = |p: &Project| p.tracks.iter().flat_map(|t| t.transitions.clone()).collect::<Vec<_>>();
+        let (o, n) = (of(old), of(new));
+        (o != n).then(|| ["Change", "Add", "Remove"][if n.len() > o.len() { 1 } else if n.len() < o.len() { 2 } else { 0 }].to_string() + " transition")
+    };
+    field.or_else(|| describe_clips(old, new)).or_else(transitions).unwrap_or_else(|| "Edit project".into())
+}
+
+/// `describe` for the clips both have: what the changed ones have in common.
+fn describe_clips(old: &Project, new: &Project) -> Option<String> {
+    fn place(p: &Project) -> std::collections::HashMap<Id, (usize, &Clip)> {
+        p.tracks.iter().enumerate().flat_map(|(t, tr)| tr.clips.iter().map(move |c| (c.id, (t, c)))).collect()
+    }
+    let was = place(old);
+    let (mut n, mut moved, mut trimmed, mut fields) = (0, false, false, std::collections::BTreeSet::new());
+    for (id, (track, c)) in place(new) {
+        let Some((t0, c0)) = was.get(&id) else { continue };
+        let (Ok(Value::Object(a)), Ok(Value::Object(b))) = (serde_json::to_value(c0), serde_json::to_value(c)) else {
+            continue;
         };
+        let mut keys: Vec<&String> = a.keys().chain(b.keys()).filter(|k| a.get(*k) != b.get(*k)).collect();
+        if keys.is_empty() && *t0 == track {
+            continue;
+        }
+        n += 1;
+        trimmed |= c0.duration != c.duration;
+        moved |= c0.start != c.start || *t0 != track;
+        keys.retain(|k| !matches!(k.as_str(), "start" | "duration" | "src_in"));
+        fields.extend(keys.into_iter().map(|k| match k.as_str() {
+            "x" | "y" => "position".to_string(),
+            k => k.replace('_', " "),
+        }));
     }
-    if old.width != new.width || old.height != new.height {
-        return "Changed project resolution".into();
+    let clips = if n == 1 { "a clip".to_string() } else { format!("{n} clips") };
+    match (n, fields.len()) {
+        (0, _) => None,
+        (_, 0) if trimmed => Some(format!("Trim {clips}")),
+        (_, 0) if moved => Some(format!("Move {clips}")),
+        (_, 0) => Some(format!("Slip {clips}")),
+        (_, 1) => Some(format!("Change {}", fields.first()?)),
+        _ => Some(format!("Edit {clips}")),
     }
-    if (old.fps - new.fps).abs() > f64::EPSILON {
-        return "Changed project frame rate".into();
+}
+
+/// Drop the undo steps that would change nothing: entering a name field leaves one, and Undo would look dead. Stops
+/// at a layout step. What `timeline_tabs::before_restore` carries over anyway does not count.
+fn skip_unchanged(undo: &mut Vec<UndoEntry>, live: &Project) {
+    while let Some(e) = undo.last().filter(|e| e.json != LAYOUT_STEP) {
+        let Ok(mut p) = e.json.project() else { return };
+        p.audio_only_preview = live.audio_only_preview;
+        p.timeline_tabs = live.timeline_tabs.clone();
+        if !same_project(&p, live) {
+            return;
+        }
+        undo.pop();
     }
-    if old.markers.len() != new.markers.len() {
-        return "Edited markers".into();
+}
+
+/// `a` and `b` would save as the same file. Stops at the first difference.
+fn same_project(a: &Project, b: &Project) -> bool {
+    struct Rest<'a>(&'a [u8]);
+    impl std::io::Write for Rest<'_> {
+        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            self.0 = self.0.strip_prefix(buf).ok_or(std::io::ErrorKind::Other)?;
+            Ok(buf.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
     }
-    if old.notes.len() != new.notes.len() {
-        return "Edited notes".into();
-    }
-    if old.plan.len() != new.plan.len() {
-        return "Edited the planner".into();
-    }
-    if old.moodboard.len() != new.moodboard.len() {
-        return "Edited the moodboard".into();
-    }
-    let (oe, ne) = (effects(&old), effects(&new));
-    if oe != ne {
-        return "Edited effects".into();
-    }
-    if old.name != new.name {
-        return "Renamed the project".into();
-    }
-    "Project edited".into()
+    let Ok(a) = serde_json::to_vec(a) else { return false };
+    let mut rest = Rest(&a);
+    serde_json::to_writer(&mut rest, b).is_ok() && rest.0.is_empty()
 }
 
 /// Push an undo snapshot (capped) and clear the redo history. Labels are NOT derived here - that cost
@@ -862,7 +957,7 @@ pub(crate) fn describe_change(old_json: &str, new_json: &str) -> String {
 fn push_undo_json(undo: &mut Vec<UndoEntry>, redo: &mut Vec<UndoEntry>, json: impl Into<Snap>) {
     let json = json.into();
     let entry = if json == LAYOUT_STEP {
-        UndoEntry { label: "Rearranged panels".into(), category: HistoryCategory::Layout, at: now_secs(), json }
+        UndoEntry { label: "Rearrange panels".into(), category: HistoryCategory::Layout, at: now_secs(), json }
     } else {
         UndoEntry { json, label: String::new(), category: HistoryCategory::Editing, at: now_secs() }
     };
@@ -876,13 +971,15 @@ fn push_undo_json(undo: &mut Vec<UndoEntry>, redo: &mut Vec<UndoEntry>, json: im
 /// Moved/renamed sources: re-point assets to `project_dir/<file name>` when that exists (a silent black
 /// preview is the alternative); returns the paths that are still missing.
 fn relocate_assets(project: &mut Project, project_dir: Option<&Path>) -> Vec<String> {
+    if let Some(d) = project_dir {
+        crate::paths::adopt_project(project, d);
+    }
     let mut missing = Vec::new();
     for a in &mut project.assets {
         if Path::new(&a.path).exists() {
             continue;
         }
-        let alt = Path::new(&a.path).file_name().and_then(|n| project_dir.map(|d| d.join(n)));
-        match alt.filter(|p| p.exists()) {
+        match project_dir.and_then(|d| crate::paths::beside(d, &a.path)) {
             Some(p) => a.path = p.to_string_lossy().into_owned(),
             None => missing.push(a.path.clone()),
         }
@@ -1013,13 +1110,19 @@ impl App {
     /// (and GL, when there is one) - so the player can build the editor late, and a test headless.
     pub(crate) fn build(ctx: &egui::Context, gl: Option<Arc<eframe::glow::Context>>, screenshot: Option<PathBuf>) -> Self {
         EDITORS_BUILT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        #[cfg(target_os = "macos")]
+        crate::mac::keys::install(ctx);
+        crate::ui::number_text(ctx);
         crate::perf::startup_mark("app: build");
         let (mut settings, settings_bad) = Settings::load_reporting();
         crate::perf::startup_mark("app: settings loaded");
+        #[cfg(target_os = "macos")] // the saved UI scale, from the first frame (Windows applies it when the slider moves)
+        ctx.set_zoom_factor(settings.ui_scale);
         // ---- ws:neutral-web ---- (before anything builds a cache path or opens a link)
         Settings::set_cache_folder(&settings.cache_folder);
         crate::engine::browsers::set_choice(&settings.web_browser);
         crate::ui::set_time_format(crate::ui::TimeFormat::from_id(&settings.time_format)); // ws:parity-editing
+        crate::ui::set_always_show(settings.keep_controls);
         // ---- ws:pages ---- (a pre-pages file keeps its old tree as the "Before update" profile)
         layout_ctl::migrate_to_pages(&mut settings);
         media::ffpipe::set_dir(&settings.ffmpeg_dir);
@@ -1161,7 +1264,7 @@ impl App {
             paste_ui: paste_ui::PasteUi::default(),
             screen_rec: None,
             voice_rec: None,
-            render_revealed: false,
+            render_revealed: (false, false),
             screens: Default::default(),
             draw_rec: None,
             was_focused: true,
@@ -1192,6 +1295,9 @@ impl App {
             // ---- ws:forgiveness ----
             confirm_active: Vec::new(),
             pending_close: false,
+            close_agreed: false,
+            close_discard: false,
+            close_committed: false,
             autosave: autosave::AutosaveState::default(),
             restore_backup_open: false,
             play_stop_at: None,
@@ -1268,6 +1374,8 @@ impl App {
             match_offer: None, // ws:project-color-fps
             footage: Default::default(), // ws:mixed-footage
             tabs: Default::default(), // ws:timeline-tabs
+            #[cfg(target_os = "macos")]
+            replaced: Default::default(),
             health: Default::default(), // ws:forum-preview
             group_sync: Default::default(), // ws:gap-group-sync
             plugins: Default::default(), // feat/plugins
@@ -1361,6 +1469,8 @@ impl App {
     /// After any project mutation.
     fn after_edit(&mut self) {
         self.dirty = true;
+        #[cfg(target_os = "macos")]
+        replaced_ctl::keep(self);
         if self.settings.auto_close_gaps {
             crate::ui::timeline::close_all_gaps(&mut self.project);
         }
@@ -1414,6 +1524,8 @@ impl App {
         (lib.selected, lib.sel_seq, lib.seen_selected) = (None, None, None);
         lib.sel_ids.clear();
         lib.sel_seqs.clear();
+        // a file name typed for the old project's export would write over that export
+        (self.export_ui.out_name, self.export_ui.out_name_auto) = Default::default();
         self.playhead = 0.0;
         self.player.pause();
         // ws:browser-layer: zoom details are per project (and old builds' picture clips go)
@@ -1424,6 +1536,13 @@ impl App {
         self.timeline.zoom_to_fit(self.project.view_len(), self.timeline.lanes_rect.width().max(800.0));
     }
 
+    #[cfg(target_os = "macos")] // (the unsaved mark is the dot in the close button; the app is named beside it)
+    fn title(&self) -> String {
+        let file = self.project_path.as_ref().and_then(|p| p.file_name());
+        file.map_or_else(|| self.project.name.clone(), |n| n.to_string_lossy().into_owned())
+    }
+
+    #[cfg(windows)]
     fn title(&self) -> String {
         let name = self
             .project_path
@@ -1558,9 +1677,7 @@ impl eframe::App for App {
             boot::bench_first_frame(ctx);
             crate::crashguard::graphics_ready(); // forum-crash: the first frame is on screen
         }
-        // ws:forgiveness: confirm_discard_then's continuation sets this once the (non-blocking) discard
-        // prompt resolves - the original close was cancelled below to let that prompt run, so re-send it.
-        if std::mem::take(&mut self.pending_close) {
+        if self.pending_close && !ctx.input(|i| i.viewport().close_requested()) {
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
         }
         self.palette = theme::palette_with(ctx, &self.settings.palette);
@@ -1581,6 +1698,7 @@ impl eframe::App for App {
                 }
             }
         }
+        confirm::keys(self, ctx); // before anything else reads Esc and Enter
         // ---- ws:registries-schema-hooks ----
         // A future workstream's per-frame hook (autosave tick, playback tick, ...) is a FRAME_HOOKS
         // entry instead of a line added here. Nothing is registered yet.
@@ -1590,6 +1708,7 @@ impl eframe::App for App {
         crate::perf::frame_trace("@hooks", perf_t0); // ws:page-switch-freeze: SE_FRAME_TRACE marks
         // ---- ws:ui-kit ----: this frame's ui::menu snapshot, last frame's menu clicks, ui.screenshot images
         tools_uikit::frame(self, ctx);
+        crate::ui::age_focus_new_text();
         self.poll_panels();
         self.poll_probes(ctx);
         // ---- ws:job-completion-hitches ----
@@ -1624,34 +1743,7 @@ impl eframe::App for App {
         // the tracking job runs whether or not its pane is on screen
         self.tracking.poll(ctx);
 
-        // close handling: confirm unsaved changes
-        if ctx.input(|i| i.viewport().close_requested()) && !self.close_confirmed {
-            if self.screen_rec.is_some() || self.capture_ui.finishing {
-                // finish the recording first (stop, mux, check, import); the close is re-sent after
-                ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
-                if self.screen_rec.is_some() {
-                    self.stop_screen_capture();
-                    self.capture_ui.finishing = true;
-                    self.toast("Finishing the screen recording, then closing");
-                }
-                self.close_after_recording = true;
-            } else if let Some((prog, _)) = &self.export {
-                // let the export thread stop and clean up first; the close is re-requested once it has finished
-                ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
-                prog.cancel.store(true, std::sync::atomic::Ordering::SeqCst);
-                self.close_after_export = true;
-            } else if self.dirty && !self.still_clean() && self.screenshot.is_none() {
-                ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
-                // non-blocking now: the Close re-send happens at the top of `update` once this resolves
-                // (see `pending_close` above), not synchronously here.
-                self.confirm_discard_then(|app| {
-                    app.close_confirmed = true;
-                    app.pending_close = true;
-                });
-            } else {
-                self.close_confirmed = true;
-            }
-        }
+        self.poll_close(ctx, crate::winpos::quiet());
         // the window really closes this frame: answer held / parked MCP calls instead of letting them time out
         if self.close_confirmed && ctx.input(|i| i.viewport().close_requested()) {
             if Settings::save_pending() {
@@ -1660,6 +1752,8 @@ impl eframe::App for App {
             assistant_ctl::deny_held(self, "the app closed");
             tools_context::end_waits(self, "the app closed");
             crate::crashguard::clean_exit(); // forum-crash: a normal close is never reported as a crash
+            #[cfg(target_os = "macos")]
+            crate::mac::app::answer_quit(true);
         }
 
         // live links (paths / expressions) re-bake when their inputs changed; a hash check otherwise
@@ -1778,6 +1872,7 @@ impl eframe::App for App {
             }
         }
         self.was_focused = focused;
+        self.poll_voiceover();
         if self.screen_rec.is_some() || self.voice_rec.is_some() {
             let c = self.screen_rec.as_ref().map(|(c, _)| c).or(self.voice_rec.as_ref().map(|(c, _, _)| c));
             self.capture_ui.elapsed = c.and_then(|c| guarded(|| c.elapsed())).unwrap_or(0.0);
@@ -1798,7 +1893,8 @@ impl eframe::App for App {
             self.stop_screen_capture();
         }
         self.capture_ui.finishing = self.pending_recordings.iter().any(|r| r.done.is_some() && r.at.is_none());
-        if self.close_after_recording && self.screen_rec.is_none() && !self.capture_ui.finishing {
+        let finishing = self.capture_ui.finishing || self.pending_recordings.iter().any(|r| r.done.is_some());
+        if self.close_after_recording && self.screen_rec.is_none() && !finishing {
             self.close_after_recording = false;
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
         } else if self.close_after_recording {
@@ -1855,7 +1951,8 @@ impl eframe::App for App {
             self.tools.tool = t;
         }
         let mut actions = self.hotkeys.poll(ctx);
-        if !ctx.wants_keyboard_input() && ctx.input_mut(|i| i.consume_key(egui::Modifiers::CTRL, egui::Key::Y)) {
+        let redo = egui::KeyboardShortcut::new(egui::Modifiers::CTRL, egui::Key::Y);
+        if !crate::ui::keyboard(ctx).keeps(&redo) && ctx.input_mut(|i| i.consume_shortcut(&redo)) {
             actions.push(Action::Redo);
         }
         if self.fullscreen && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
@@ -1934,6 +2031,9 @@ impl eframe::App for App {
                     // viewport's own ctx, so Space/J/K/L work in a torn-off Preview (each viewport
                     // has its own input state, so nothing double-fires with the root poll above)
                     &mut |vctx| {
+                        if confirm::pauses_keys(&cell.borrow().confirm_active) {
+                            return;
+                        }
                         let acts = layout_ctl::poll_popout(&cell.borrow().hotkeys, vctx);
                         cell.borrow_mut().pending_actions.extend(acts);
                     },
@@ -1980,7 +2080,7 @@ impl eframe::App for App {
         // them, and only what they leave behind should reach the timeline
         // Backspace (Lift) is swallowed over the panes that own Delete, so it never reaches the clips there
         let bksp = egui::KeyboardShortcut::new(egui::Modifiers::NONE, egui::Key::Backspace);
-        if !ctx.wants_keyboard_input() && !Self::backspace_is_delete(self.layout.hovered) {
+        if !crate::ui::typing(ctx) && !Self::backspace_is_delete(self.layout.hovered) {
             ctx.input_mut(|i| crate::hotkeys::consume_exact(i, &bksp));
         }
         actions.extend(self.hotkeys.poll_late(ctx));
@@ -2332,17 +2432,23 @@ pub(crate) const ACT_HANDLERS: &[fn(&mut App, Action) -> bool] = &[
 ];
 
 pub(crate) const FRAME_HOOKS: &[fn(&mut App, &egui::Context)] = &[
+    #[cfg(target_os = "macos")]
+    mac_ctl::tick,
     // ---- ws:registries-schema-hooks ----
     whatsnew::tick,
     // ---- ws:split-god-files ----
     // ---- ws:audio-analysis ----
     // ---- ws:audio-dsp-automation ----
     tools_mixer::sync_buses,
+    #[cfg(target_os = "macos")]
+    capture_access_ctl::tick,
     // ---- ws:color-engine ----
     // ---- ws:command-palette ----
     palette_ctl::tick,
     // ---- ws:forgiveness ----
     autosave::autosave_tick,
+    #[cfg(target_os = "macos")]
+    replaced_ctl::tick,
     // ---- ws:player-rate-loop ----
     playback_ctl::tick,
     // ---- ws:snap-engine ----
@@ -2425,6 +2531,8 @@ pub(crate) const FRAME_HOOKS: &[fn(&mut App, &egui::Context)] = &[
     // ---- ws:addon-voice ----
     speech_ctl::tick,
     // ---- ws:perf-window ----
+    #[cfg(target_os = "macos")]
+    awake_ctl::tick,
     perf_ctl::tick,
     // ---- ws:animator ----
     animator_ctl::frame,
@@ -2468,6 +2576,8 @@ pub(crate) const WINDOW_DRAWERS: &[fn(&mut App, &egui::Context)] = &[
     // ---- ws:color-engine ----
     // ---- ws:command-palette ----
     palette_ctl::windows,
+    #[cfg(target_os = "macos")]
+    capture_access_ctl::windows,
     // ---- ws:forgiveness ----
     feedback::draw,
     confirm::draw,
@@ -2766,14 +2876,14 @@ impl App {
             Action::ExportVideo | Action::ExportLossless if timeline_empty => {
                 Err("Nothing to export - the timeline is empty")
             }
-            Action::PasteAttributes if no_attrs_copied => Err("Copy attributes from a clip first (Ctrl+Alt+C)"),
+            Action::PasteAttributes if no_attrs_copied => Err(crate::hotkeys::words("Copy attributes from a clip first (Ctrl+Alt+C)")),
             _ => Ok(()),
         }
     }
 
     /// Set an undo entry's label directly (mirrors the existing `LAYOUT_STEP` sentinel path), so the
     /// History panel skips `describe_change`'s lazy diff for a labelled edit and shows `label` instead
-    /// of "Project edited". Callers push the entry themselves (this only sets the label on the last
+    /// of the derived one. Callers push the entry themselves (this only sets the label on the last
     /// one) - see `push_undo_json`. First real caller: ws:forgiveness (Delete/RippleDelete, History
     /// panel restore).
     pub(crate) fn push_undo_labeled(&mut self, before: impl Into<Snap>, label: &'static str) {

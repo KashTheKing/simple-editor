@@ -5,7 +5,7 @@
 /** @type {import('@docusaurus/types').Config} */
 const config = {
   title: 'Simple Editor',
-  tagline: 'A fast, simple video editor for Windows',
+  tagline: 'A fast, simple video editor for Windows and macOS',
   favicon: 'img/favicon.ico',
   url: 'https://kashtheking.com',
   baseUrl: '/simple-editor/guide/',

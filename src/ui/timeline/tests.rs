@@ -145,6 +145,8 @@ struct Harness {
     sel_transitions: Vec<Id>,
     playhead: f64,
     undos: usize,
+    /// The label each undo step was pushed with.
+    labels: Vec<&'static str>,
     waves: WaveformCache,
     tool: Tool,
     snap: bool,
@@ -199,6 +201,7 @@ impl Harness {
             sel_transitions: Vec::new(),
             playhead: 0.0,
             undos: 0,
+            labels: Vec::new(),
             waves,
             tool: Tool::Select,
             snap: false,
@@ -239,6 +242,7 @@ impl Harness {
             sel_transitions,
             playhead,
             undos,
+            labels,
             waves,
             tool,
             snap,
@@ -254,7 +258,10 @@ impl Harness {
         let mut resp = None;
         let full = ctx.run(input, |ctx| {
             egui::CentralPanel::default().show(ctx, |ui| {
-                let mut undo = |_: &Project, _: &'static str| *undos += 1;
+                let mut undo = |_: &Project, l: &'static str| {
+                    *undos += 1;
+                    labels.push(l);
+                };
                 resp = Some(show(
                     ui,
                     state,
@@ -809,7 +816,139 @@ fn headless_volume_line_drag_keys_once_on_animated_clip() {
 }
 
 
+/// A point on A1's volume line (unity gain: 70 % up the clip), `dy` points below it.
+fn on_volume_line(h: &Harness, t: f64, dy: f32) -> Pos2 {
+    let bottom = h.state.lanes_rect.top() + h.project.tracks[0].height + h.project.tracks[1].height - 1.0;
+    pos2(h.state.x_at(t), bottom - 0.7 * (h.project.tracks[1].height - 2.0) + dy)
+}
 
+/// A click on the volume line or a fade handle is a click on the clip: it selects, and the level, the fades
+/// and the undo stack stay as they were - with a couple of points of jitter, or held for a second.
+#[test]
+fn clicking_the_volume_line_or_a_fade_handle_only_selects() {
+    for hold in [0.0, 1.2] {
+        for jitter in [vec2(0.0, 0.0), vec2(0.6, -0.5), vec2(-0.5, 0.7)] {
+            let mut h = Harness::new();
+            let (v, a) = (h.video_clip().id, h.audio_clip().id);
+            let lanes = h.state.lanes_rect;
+            let handle = |x: f32| pos2(x, lanes.top() + 4.0);
+            let spots =
+                [on_volume_line(&h, 4.0, 3.0), handle(h.state.x_at(0.0) + 2.0), handle(h.state.x_at(10.0) - 2.0)];
+            for from in spots {
+                h.settle();
+                h.selection.clear();
+                h.press(from);
+                h.frame(vec![Event::PointerMoved(from + jitter)]);
+                h.time += hold;
+                h.frame(vec![]);
+                let edited = h.release(from + jitter).edited | h.frame(vec![]).edited;
+                let what = format!("press at {from:?}, moved {jitter:?}, held {hold} s");
+                h.selection.sort_unstable();
+                assert_eq!(h.selection, vec![v, a], "{what}");
+                assert_eq!(h.audio_clip().volume.value, 1.0, "{what}");
+                assert_eq!((h.video_clip().fade_in, h.video_clip().fade_out), (0.0, 0.0), "{what}");
+                assert!(!edited && h.undos == 0, "{what}: nothing was edited");
+            }
+        }
+    }
+}
+
+/// The shortest drags still count, and go where the pointer goes: three points, one point after a hold, a
+/// flick whose move and release arrive in one frame. The line does not jump to a pointer beside it.
+#[test]
+fn a_short_drag_moves_the_volume_line_and_the_fade_handles() {
+    let db = |h: &Harness| gain_db(h.audio_clip().volume.value as f32);
+    // the level the line has `dy` points below unity gain
+    let clip_h = Harness::new().project.tracks[1].height - 2.0;
+    let at = |dy: f32| frac_db(0.7 - dy / clip_h);
+    for grab in [-3.0, 0.0, 3.0] {
+        for dy in [3.0_f32, -3.0, 5.0] {
+            let mut h = Harness::new();
+            let from = on_volume_line(&h, 4.0, grab);
+            assert!(h.drag(from, from + vec2(0.0, dy)), "grabbed {grab} off the line, dragged {dy}");
+            assert_eq!(h.undos, 1);
+            assert!((db(&h) - at(dy)).abs() < 0.05, "grabbed {grab}, dragged {dy}: {} dB", db(&h));
+            assert!(h.selection.is_empty(), "a drag is not also a click");
+        }
+    }
+    // held first: a single point
+    let mut h = Harness::new();
+    let from = on_volume_line(&h, 4.0, 2.0);
+    h.press(from);
+    h.time += 1.0;
+    h.frame(vec![]);
+    h.frame(vec![Event::PointerMoved(from + vec2(0.0, 1.0))]);
+    assert!(h.release(from + vec2(0.0, 1.0)).edited);
+    assert!((db(&h) - at(1.0)).abs() < 0.05, "{} dB", db(&h));
+    // a flick: everything after the press in one frame, off the clip's own time range
+    let mut h = Harness::new();
+    let from = on_volume_line(&h, 4.0, 0.0);
+    h.press(from);
+    let to = pos2(h.state.x_at(12.0), from.y + 20.0);
+    let up = Event::PointerButton { pos: to, button: PointerButton::Primary, pressed: false, modifiers: Modifiers::NONE };
+    assert!(h.frame(vec![Event::PointerMoved(to), up]).edited);
+    assert!((db(&h) - at(20.0)).abs() < 0.05, "{} dB", db(&h));
+    assert!(h.state.drag.is_none() && h.state.grab.is_none());
+    // out and back to where it was pressed: the level from before, and no undo step
+    let mut h = Harness::new();
+    let from = on_volume_line(&h, 4.0, 1.0);
+    h.press(from);
+    h.frame(vec![Event::PointerMoved(from + vec2(3.0, 0.0))]);
+    h.release(from + vec2(3.0, 0.0));
+    assert_eq!((h.audio_clip().volume.value, h.undos), (1.0, 0));
+    // fades: grabbed beside the handle's middle, three points in from the clip's edge
+    let mut h = Harness::new();
+    let y = h.state.lanes_rect.top() + 4.0;
+    let from = pos2(h.state.x_at(0.0) + 2.0, y);
+    assert!(h.drag(from, from + vec2(3.0, 0.0)));
+    assert!((h.video_clip().fade_in - 3.0 / 40.0).abs() < 1e-3, "fade in {}", h.video_clip().fade_in);
+    let from = pos2(h.state.x_at(10.0) - 2.0, y);
+    assert!(h.drag(from, from - vec2(40.0, 0.0)));
+    assert!((h.video_clip().fade_out - 1.0).abs() < 1e-3, "fade out {}", h.video_clip().fade_out);
+    assert_eq!(h.undos, 2);
+}
+
+/// A right-click on the line or a handle opens the clip's own menu, which stays open when the pointer goes
+/// to it; the Blade cuts on the line as anywhere else on the clip.
+#[test]
+fn the_volume_line_and_fade_handles_have_the_clip_menu() {
+    for spot in 0..3 {
+        let mut h = Harness::new();
+        let y = h.state.lanes_rect.top() + 4.0;
+        let at = match spot {
+            0 => on_volume_line(&h, 4.0, 0.0),
+            1 => pos2(h.state.x_at(0.0) + 1.0, y),
+            _ => pos2(h.state.x_at(10.0) - 1.0, y),
+        };
+        h.rclick(at);
+        assert!(!h.selection.is_empty(), "a right-click selects ({spot})");
+        h.frame(vec![Event::PointerMoved(pos2(h.state.x_at(12.0), at.y))]);
+        h.frame(vec![]);
+        assert!(h.painted_text("Duplicate").is_some(), "the clip menu is open ({spot}): {:?}", h.texts());
+        assert_eq!(h.undos, 0);
+    }
+    let mut h = Harness::new();
+    h.tool = Tool::Cut;
+    let p = on_volume_line(&h, 4.0, 0.0);
+    h.press(p);
+    h.release(p);
+    h.frame(vec![]);
+    assert_eq!(h.project.tracks[1].clips.len(), 2, "the Blade cuts on the volume line too");
+}
+
+/// Esc while the line is dragged puts the level back, as for every other gesture.
+#[test]
+fn esc_cancels_a_volume_drag() {
+    let mut h = Harness::new();
+    let from = on_volume_line(&h, 4.0, 0.0);
+    h.press(from);
+    h.frame(vec![Event::PointerMoved(from + vec2(0.0, 12.0))]);
+    assert!(h.audio_clip().volume.value < 1.0);
+    let esc = Event::Key { key: egui::Key::Escape, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::NONE };
+    h.frame(vec![esc]);
+    h.release(from + vec2(0.0, 12.0));
+    assert_eq!((h.audio_clip().volume.value, h.undos), (1.0, 0));
+}
 
 #[test]
 fn headless_rubber_band_selects_and_moves_together() {
@@ -2657,8 +2796,9 @@ fn clip_menu_is_grouped_without_the_adjustment_row() {
     probe.run(vec![], &mut draw);
     assert!(probe.has("Match Frame") && probe.has("Reveal in Library"), "{:?}", probe.texts());
     let rows = probe.texts().iter().filter(|t| t.chars().count() > 1).count(); // not the icon glyphs
-    // (26 since ws:animator's "Show Animations" and the Transform submenu joined the top level)
-    assert!(rows <= 26, "grouped into submenus, not ~32 flat rows: {rows}");
+    // (26 since ws:animator's "Show Animations" and the Transform submenu joined the top level, 28 with Move
+    // Earlier / Move Later)
+    assert!(rows <= 28, "grouped into submenus, not ~32 flat rows: {rows}");
     assert!(probe.has("Show Animations"));
     assert!(!probe.texts().iter().any(|t| t.contains("Adjustment")));
     probe.click("Add", &mut draw);
@@ -3406,4 +3546,295 @@ fn headless_markers_panel_row_drop_places_the_marker() {
     assert_eq!(h.undos, 1, "one undo");
     assert!((h.project.marker(mid).unwrap().t - 6.0).abs() < 0.05, "at {}", h.project.marker(mid).unwrap().t);
     assert!(egui::DragAndDrop::payload::<MarkerDragId>(&h.ctx).is_none(), "the payload is used up");
+}
+
+// ---- what a still picture of the timeline has to show ----
+
+fn test_pal() -> Palette {
+    Palette::new(true, Color32::from_rgb(0, 120, 212))
+}
+
+fn key(key: egui::Key) -> Event {
+    Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::NONE }
+}
+
+/// The edit point the trim keys act on is on screen: ] before it, [ after it, both for a cut - and gone once
+/// no clip edge is there any more.
+#[test]
+fn the_selected_edit_point_is_drawn() {
+    let mut h = Harness::new();
+    h.project.split_at(2.0, None);
+    // the accent arms at the edit point: (left ones, right ones)
+    let arms = |h: &Harness| {
+        let x = h.state.x_at(2.0);
+        let arm = |cs: &egui::epaint::ClippedShape| match &cs.shape {
+            Shape::LineSegment { points: [a, b], stroke } if stroke.color == test_pal().accent && stroke.width == 3.0 => {
+                (a.y == b.y).then_some((a.x.min(b.x) < x - 1.0, a.x.max(b.x) > x + 1.0))
+            }
+            _ => None,
+        };
+        let all: Vec<_> = h.shapes.iter().filter_map(arm).collect();
+        (all.iter().filter(|a| a.0).count(), all.iter().filter(|a| a.1).count())
+    };
+    h.frame(vec![]);
+    assert_eq!(arms(&h), (0, 0), "none selected");
+    for (side, want) in [(Side::Left, (2, 0)), (Side::Right, (0, 2)), (Side::Both, (2, 2))] {
+        h.state.edit_point = Some(EditPoint { track: 0, t: 2.0, side });
+        h.frame(vec![]);
+        assert_eq!(arms(&h), want, "{side:?}");
+    }
+    for _ in 0..30 {
+        h.frame(vec![]);
+    }
+    assert!(!h.ctx.has_requested_repaint(), "an idle frame with an edit point asked for a repaint");
+    h.project.tracks[0].clips.clear();
+    h.frame(vec![]);
+    assert_eq!(arms(&h), (0, 0), "the cut is gone");
+}
+
+/// A selected clip has a light line inside its accent edge, a hair-thin clip a light middle; no other clip.
+#[test]
+fn a_selected_clip_has_a_light_inner_line() {
+    let mut h = Harness::new();
+    h.project.tracks[1].clips.clear();
+    h.project.split_at(2.0, None);
+    let (a, b) = (h.project.tracks[0].clips[0].id, h.project.tracks[0].clips[1].id);
+    let light = |h: &Harness| {
+        let line = Stroke::new(1.0, test_pal().text);
+        let on = |cs: &egui::epaint::ClippedShape| match &cs.shape {
+            Shape::Rect(r) if r.stroke == line => Some(r.rect.x_range()),
+            Shape::LineSegment { points: [p, q], stroke } if *stroke == line && p.x == q.x => Some(Rangef::point(p.x)),
+            _ => None,
+        };
+        h.shapes.iter().filter_map(on).collect::<Vec<_>>()
+    };
+    h.frame(vec![]);
+    assert!(light(&h).is_empty(), "nothing selected: {:?}", light(&h));
+    h.selection = vec![b];
+    h.frame(vec![]);
+    let got = light(&h);
+    assert_eq!(got.len(), 1);
+    assert!((got[0].min - (h.state.x_at(2.0) + 2.0)).abs() < 0.01, "inside the 2 pt accent of B: {got:?}");
+    h.selection = vec![a];
+    h.state.zoom = 1.0; // A is 2 pt wide
+    h.frame(vec![]);
+    let got = light(&h);
+    assert_eq!(got.len(), 1, "{got:?}");
+    assert!((got[0].min - h.state.x_at(1.0)).abs() < 0.01, "down its middle: {got:?}");
+}
+
+/// A clip that is switched off says so with the closed eye before its name; one on a hidden track does not
+/// (the header's eye says that).
+#[test]
+fn a_disabled_clip_has_the_closed_eye() {
+    let mut h = Harness::new();
+    let name = h.video_clip().name.clone();
+    let left = h.state.lanes_rect.left();
+    let name_x = |h: &Harness| h.texts().into_iter().find(|(t, p)| *t == name && p.x > left).unwrap().1.x;
+    h.frame(vec![]);
+    let x0 = name_x(&h);
+    h.project.tracks[0].muted = true;
+    h.frame(vec![]);
+    assert_eq!(name_x(&h), x0, "a hidden track's clip has no badge");
+    h.project.tracks[0].muted = false;
+    h.project.tracks[0].clips[0].enabled = false;
+    h.frame(vec![]);
+    assert_eq!(name_x(&h), x0 + 18.0, "the badge comes first");
+    let (icon, y) = (Glyph::EyeOff.icon().unwrap().to_string(), h.state.lanes_rect.top());
+    let badge = h.texts().into_iter().any(|(t, p)| t == icon && p.x > left && p.x < x0 + 18.0 && p.y < y + 20.0);
+    assert!(badge, "{:?}", h.texts());
+}
+
+/// Move Earlier / Move Later are in the clip's menu, by name.
+#[test]
+fn clip_menu_offers_move_earlier_and_later() {
+    use crate::hotkeys::Action;
+    for (row, action) in [("Move Earlier", Action::MoveEarlier), ("Move Later", Action::MoveLater)] {
+        let mut h = Harness::new();
+        crate::ui::menu::take_queued();
+        h.rclick(pos2(h.state.x_at(3.0), h.state.lanes_rect.top() + 8.0));
+        h.click_text(row);
+        assert_eq!(crate::ui::menu::take_queued(), vec![action], "{row}");
+    }
+}
+
+/// A clip dragged onto its neighbour goes back where it was: that is reported, a drag that moved it is not.
+#[test]
+fn a_blocked_drop_is_reported() {
+    let mut h = Harness::new();
+    h.project.tracks[1].clips.clear();
+    h.project.split_at(5.0, None);
+    h.frame(vec![]);
+    let drop = |h: &mut Harness, dx: f32| {
+        let from = pos2(h.state.x_at(2.0), h.state.lanes_rect.top() + 30.0);
+        h.press(from);
+        h.frame(vec![Event::PointerMoved(from + vec2(dx, 0.0))]);
+        let r = h.release(from + vec2(dx, 0.0));
+        (r.no_room, r.edited)
+    };
+    assert_eq!(drop(&mut h, 80.0), (true, false), "B is in the way");
+    assert_eq!((h.video_clip().start, h.undos), (0.0, 0));
+    assert_eq!(drop(&mut h, -60.0), (false, false), "against the start there is nothing to refuse");
+    h.project.tracks[0].clips.truncate(1);
+    h.selection.clear();
+    assert_eq!(drop(&mut h, 80.0), (false, true));
+}
+
+/// A new project shows 30 s; its first clips are fitted once if they end out of sight, and only then: not a
+/// project opened with clips, not after the user has zoomed, not again after an undo.
+#[test]
+fn first_clips_of_an_empty_timeline_come_into_view() {
+    let clip = |id, d| Clip::new(id, ClipKind::Video, "a", 0.0, d);
+    let shown = |h: &Harness, t: f64| h.state.lanes_rect.x_range().contains(h.state.x_at(t));
+    let empty = || {
+        let mut h = Harness::new();
+        h.project.tracks.iter_mut().for_each(|t| t.clips.clear());
+        h.state.zoom_to_fit(0.0, h.state.lanes_rect.width());
+        h.frame(vec![]);
+        h
+    };
+    let mut h = empty();
+    assert!(shown(&h, 30.0) && !shown(&h, 32.0), "30 s across the lanes");
+    let zoom = h.state.zoom;
+    h.project.tracks[0].clips.push(clip(900, 8.0));
+    h.frame(vec![]);
+    assert!(shown(&h, 8.0));
+    assert_eq!(h.state.zoom, zoom, "in view already: the zoom stays");
+    // the second clip is not the first
+    h.project.tracks[0].clips.push(Clip::new(901, ClipKind::Video, "b", 8.0, 90.0));
+    h.frame(vec![]);
+    assert_eq!(h.state.zoom, zoom);
+
+    let mut h = empty();
+    h.project.tracks[0].clips.push(clip(900, 90.0));
+    h.frame(vec![]);
+    assert!(shown(&h, 90.0), "a long first clip is fitted");
+    h.state.zoom = 200.0;
+    h.project.tracks[0].clips.clear();
+    h.frame(vec![]);
+    h.project.tracks[0].clips.push(clip(900, 90.0));
+    h.frame(vec![]);
+    assert_eq!(h.state.zoom, 200.0, "deleted and undone: the user's zoom stays");
+
+    let mut h = Harness::new(); // clips in its first frame
+    h.project.tracks[0].clips.push(Clip::new(901, ClipKind::Video, "b", 10.0, 90.0));
+    h.state.zoom = 300.0;
+    h.frame(vec![]);
+    assert_eq!(h.state.zoom, 300.0);
+}
+
+/// With "Keep controls visible" on, Solo is there without the pointer; the header says R / M for a rippling /
+/// magnetic track either way. None of it moves the name or costs an idle repaint.
+#[test]
+fn headers_show_their_state_at_rest() {
+    let mut h = Harness::new();
+    let lanes = h.state.lanes_rect;
+    let rest = Event::PointerMoved(pos2(lanes.right() - 20.0, lanes.top() + 10.0));
+    let at = |h: &Harness, s: &str| h.texts().iter().filter(|(t, p)| t == s && p.x < lanes.left()).count();
+    h.project.tracks[0].ripple = Some(false);
+    h.project.tracks[1].ripple = Some(false);
+    h.frame(vec![rest.clone()]);
+    assert_eq!((at(&h, "R"), at(&h, "M"), at(&h, "S")), (0, 0, 0));
+    h.project.tracks[0].ripple = Some(true);
+    h.project.tracks[0].magnetic = true;
+    h.frame(vec![]);
+    assert_eq!((at(&h, "R"), at(&h, "M"), at(&h, "S")), (1, 1, 0));
+    crate::ui::set_always_show(true);
+    h.frame(vec![]);
+    let solo = at(&h, "S");
+    for _ in 0..30 {
+        h.frame(vec![]);
+    }
+    let idle = !h.ctx.has_requested_repaint();
+    crate::ui::set_always_show(false);
+    assert_eq!(solo, 2, "one per track");
+    assert!(idle, "an idle frame with the header chips asked for a repaint");
+    // hovering says what the letter is
+    let r = h.painted_text("R").unwrap() + vec2(3.0, 4.0);
+    h.frame(vec![Event::PointerMoved(r)]);
+    h.time += 2.0;
+    h.frame(vec![]);
+    h.frame(vec![]);
+    assert!(h.painted_text("Ripple (Sync)").is_some(), "{:?}", h.texts());
+}
+
+/// Esc leaves the track's name field with the old name; Enter and Tab keep the new one.
+#[test]
+fn header_rename_esc_cancels() {
+    for (k, want) in [(egui::Key::Escape, "V1"), (egui::Key::Enter, "V1x"), (egui::Key::Tab, "V1x")] {
+        let mut h = Harness::new();
+        h.state.track_rename = Some((0, "V1".into()));
+        h.frame(vec![]);
+        h.frame(vec![]);
+        h.frame(vec![Event::Text("x".into())]);
+        assert_eq!(h.state.track_rename.as_ref().map(|r| r.1.as_str()), Some("V1x"));
+        h.frame(vec![key(k)]);
+        h.frame(vec![]);
+        assert!(h.state.track_rename.is_none(), "{k:?} leaves the field");
+        assert_eq!(h.project.tracks[0].name, want, "{k:?}");
+    }
+}
+
+/// Tab onto a header button shows where the keys are.
+#[test]
+fn a_focused_header_button_has_an_accent_frame() {
+    let mut h = Harness::new();
+    let framed = |h: &Harness| {
+        let s = Stroke::new(1.5, test_pal().accent);
+        h.shapes.iter().any(|cs| matches!(&cs.shape, Shape::Rect(r) if r.stroke == s))
+    };
+    h.frame(vec![]);
+    assert!(!framed(&h));
+    for _ in 0..12 {
+        h.frame(vec![key(egui::Key::Tab)]);
+        h.frame(vec![]);
+        if framed(&h) {
+            return;
+        }
+    }
+    panic!("no header button showed the focus");
+}
+
+/// Every edit made by dragging has a name in History, and is one step.
+#[test]
+fn every_timeline_drag_names_its_undo_step() {
+    let mut h = Harness::new();
+    let lanes = h.state.lanes_rect;
+    let mid = lanes.top() + 30.0;
+    let top = lanes.top() + 4.0;
+    let mut go = |h: &mut Harness, from: Pos2, by: Vec2, want: &str| {
+        h.settle();
+        let n = h.undos;
+        assert!(h.drag(from, from + by), "{want}: edited");
+        assert_eq!((h.undos - n, h.labels.last().copied()), (1, Some(want)));
+    };
+    use egui::Vec2;
+    let line = on_volume_line(&h, 4.0, 0.0);
+    go(&mut h, line, vec2(0.0, 8.0), "Volume");
+    let x = h.state.x_at(10.0);
+    go(&mut h, pos2(x - 2.0, mid), vec2(-80.0, 0.0), "Trim");
+    let x = h.state.x_at(0.0);
+    go(&mut h, pos2(x + 1.0, top), vec2(30.0, 0.0), "Fade");
+    let x = h.state.x_at(4.0);
+    go(&mut h, pos2(x, mid), vec2(40.0, 0.0), "Move clips");
+    h.project.in_point = Some(2.0);
+    h.project.out_point = Some(6.0);
+    h.project.add_marker(8.0, "m");
+    h.frame(vec![]);
+    let ruler = lanes.top() - 4.0;
+    let (i, o, m) = (h.state.x_at(2.0), h.state.x_at(6.0), h.state.x_at(8.0));
+    go(&mut h, pos2(i, ruler), vec2(20.0, 0.0), "Move In point");
+    go(&mut h, pos2(o, ruler), vec2(20.0, 0.0), "Move Out point");
+    go(&mut h, pos2(m + 2.0, lanes.top() - 18.0), vec2(20.0, 0.0), "Move marker");
+    h.tool = Tool::Stretch;
+    let x = h.state.x_at(h.video_clip().end());
+    go(&mut h, pos2(x - 2.0, mid), vec2(20.0, 0.0), "Change speed");
+    // a click's edits too
+    h.tool = Tool::Cut;
+    h.settle();
+    let p = pos2(h.state.x_at(4.0), mid);
+    h.press(p);
+    h.release(p);
+    assert_eq!(h.labels.last().copied(), Some("Split"));
+    assert!(h.labels.iter().all(|l| !l.is_empty()), "{:?}", h.labels);
 }

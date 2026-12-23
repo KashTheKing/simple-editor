@@ -193,7 +193,7 @@ pub(super) fn tick(app: &mut App, ctx: &egui::Context) {
         }
     }
     // queued proxies need a stat per asset - only while the pane is actually shown, every 2 s
-    if drew && app.settings.use_proxies {
+    if drew && app.settings.use_proxies && !crate::media::proxy::no_ffmpeg() {
         let scan = &mut app.jobs.proxy_queued;
         if scan.0.is_none_or(|t| t <= now) {
             let h = app.settings.proxy_height.max(120);
@@ -226,9 +226,17 @@ pub(super) fn draw(app: &mut App, ui: &mut egui::Ui, pane: Pane) -> bool {
         return false;
     }
     app.jobs.drew = true;
+    // usability: how the last export ended, until the next one (the Recent log keeps a row 60 s)
+    let (last, mut asked) = (export_fix::outcome(app), render_pane::Asked::default());
     let rows = std::mem::take(&mut app.jobs.last);
-    let resp = jobs_ui::show(ui, &mut app.jobs, &rows, &app.palette);
+    let resp = jobs_ui::show(ui, &mut app.jobs, &rows, &app.palette, |ui| {
+        if let Some(o) = &last {
+            render_pane::outcome_row(ui, o, &mut asked);
+            ui.separator();
+        }
+    });
     app.jobs.last = rows;
+    export_fix::answer(app, &asked);
     apply(app, resp);
     true
 }
@@ -238,25 +246,47 @@ pub(super) fn draw(app: &mut App, ui: &mut egui::Ui, pane: Pane) -> bool {
 pub(super) fn indicator(app: &mut App, ui: &mut egui::Ui) {
     let n = app.jobs.running();
     app.jobs.drew = true;
-    if count_button(ui, &app.palette, n, app.pane_drawn(Pane::Jobs)).clicked() {
-        app.toggle_panel(Pane::Jobs);
+    let home = home_ctl::showing(app); // the pane is in the editor
+    if count_button(ui, &app.palette, n, app.pane_drawn(Pane::Jobs) && !home).clicked() {
+        if home {
+            app.home.open = false;
+            app.surface(Pane::Jobs);
+        } else {
+            app.toggle_panel(Pane::Jobs);
+        }
     }
+}
+
+fn count_text(n: usize) -> String {
+    if n == 0 { "✓".to_string() } else { n.to_string() }
+}
+
+/// What the indicator takes of the bar, up to two digits (more push nothing around while jobs come and go).
+pub(super) fn indicator_w(app: &App, ui: &egui::Ui) -> f32 {
+    let font = egui::FontId::proportional(13.0);
+    let w = |t: String| ui.painter().layout_no_wrap(t, font.clone(), egui::Color32::PLACEHOLDER).size().x;
+    40.0 + w("88".into()).max(w(count_text(app.jobs.running())))
 }
 
 /// The indicator's one button: count then glyph (right-to-left layout puts the glyph on the right), one
 /// hit rect over both, the bar's full height and fills.
 fn count_button(ui: &mut egui::Ui, palette: &crate::theme::Palette, n: usize, open: bool) -> egui::Response {
-    let label = if n == 0 { "✓".to_string() } else { n.to_string() };
-    let galley = ui.painter().layout_no_wrap(label, egui::FontId::proportional(13.0), palette.text);
+    let galley = ui.painter().layout_no_wrap(count_text(n), egui::FontId::proportional(13.0), palette.text);
     let w = 10.0 + galley.size().x + 2.0 + 28.0;
     let (rect, _) = ui.allocate_exact_size(egui::vec2(w, crate::ui::titlebar::BUTTON.y), egui::Sense::hover());
     let r = ui.interact(rect, egui::Id::new("se-jobs-indicator"), egui::Sense::click());
     // lit while the Jobs pane is on screen (a panel button, `titlebar::toggle_fill`)
     let fg = crate::ui::titlebar::toggle_fill(ui, palette, rect, &r, open);
+    // usability: the name under both, as the bar's other buttons
+    let named = crate::ui::always_show();
+    let row = if named { crate::ui::titlebar::caption_icon(rect) } else { rect };
     let p = ui.painter();
-    let text_at = egui::pos2(rect.left() + 10.0, rect.center().y - galley.size().y / 2.0);
+    if named {
+        tools::caption(p, rect, "Jobs", fg);
+    }
+    let text_at = egui::pos2(rect.left() + 10.0, row.center().y - galley.size().y / 2.0);
     p.galley_with_override_text_color(text_at, galley, fg);
-    let icon = egui::Rect::from_min_max(egui::pos2(rect.right() - 28.0, rect.top()), rect.right_bottom());
+    let icon = egui::Rect::from_min_max(egui::pos2(row.right() - 28.0, row.top()), row.right_bottom());
     tools::draw_glyph(p, icon, tools::Glyph::Queue, fg);
     r.on_hover_text(if n == 0 { "No background jobs - show the Jobs pane" } else { "Background jobs - show the Jobs pane" })
 }

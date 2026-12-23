@@ -11,15 +11,24 @@
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+// `rfd::FileDialog` is `mac::dialogs::FileDialog` on a Mac: every dialog in the app keeps its one spelling
+#[cfg(target_os = "macos")]
+extern crate self as rfd;
+#[cfg(target_os = "macos")]
+use mac::dialogs::FileDialog;
+
 mod contextmenu;
 mod crashguard;
 mod engine;
 mod graphics;
 mod hotkeys;
 mod keymaps;
+#[cfg(target_os = "macos")]
+mod mac;
 mod mcp;
 mod media;
 mod model;
+mod paths;
 mod perf;
 mod playback;
 mod player;
@@ -58,6 +67,8 @@ fn main() {
         }
         return;
     }
+    #[cfg(target_os = "macos")]
+    mac::shellpath::start(); // asks the login shell for PATH on a thread, when Finder gave us none
     let mut screenshot: Option<PathBuf> = None;
     let mut open: Option<PathBuf> = None;
     let mut size: Option<[f32; 2]> = None;
@@ -120,11 +131,15 @@ fn main() {
     if winpos::background() {
         viewport = viewport.with_active(false); // shown with SW_SHOWNOACTIVATE
     }
+    #[cfg(target_os = "macos")]
+    let viewport = mac::window::builder(viewport);
     let options = graphics::native_options(eframe::NativeOptions {
         viewport,
         // inert either way now that eframe's "persistence" feature is gone - false for clarity, so
         // this field doesn't read as a live knob it no longer is.
         persist_window: false,
+        #[cfg(target_os = "macos")]
+        event_loop_builder: mac::launch::event_loop(),
         ..Default::default()
     });
     // the UI thread shows every frame the player publishes: above normal, so a busy PC (parallel builds)
@@ -143,6 +158,9 @@ fn main() {
         options,
         Box::new(move |cc| {
             perf::startup_mark("window + GL ready");
+            #[cfg(target_os = "macos")] // the player, when the document that launched the app is a media file
+            return Ok(player::mac::root(cc, open, screenshot));
+            #[cfg(windows)]
             Ok(Box::new(ui::app::App::new(cc, open, screenshot)))
         }),
     );
@@ -182,7 +200,15 @@ fn run_player(path: PathBuf, size: Option<[f32; 2]>) {
     if winpos::background() {
         viewport = viewport.with_active(false);
     }
-    let options = eframe::NativeOptions { viewport, persist_window: false, ..Default::default() };
+    #[cfg(target_os = "macos")]
+    let viewport = mac::window::builder(viewport);
+    let options = eframe::NativeOptions {
+        viewport,
+        persist_window: false,
+        #[cfg(target_os = "macos")]
+        event_loop_builder: mac::launch::event_loop(),
+        ..Default::default()
+    };
     media::bg::inherit(i32::MAX);
     if let Err(e) = eframe::run_native(
         "Simple Editor",

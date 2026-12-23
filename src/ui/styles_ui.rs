@@ -240,7 +240,7 @@ pub fn learn_window(ctx: &egui::Context, l: &mut Learn, v: &LearnView) -> LearnO
                 if ui.add_enabled(!running, egui::Button::new("Choose…")).on_hover_text("The file is only read, never changed").clicked() {
                     out = LearnOut::Pick;
                 }
-                let name = std::path::Path::new(&l.path).file_name().map(|f| f.to_string_lossy().to_string()).unwrap_or_default();
+                let name = crate::paths::of(&l.path).file_name().map(|f| f.to_string_lossy().to_string()).unwrap_or_default();
                 ui.add(egui::Label::new(if name.is_empty() { "None".to_string() } else { name }).truncate()).on_hover_text(&l.path);
             });
             ui.end_row();
@@ -357,6 +357,7 @@ pub fn learn_window(ctx: &egui::Context, l: &mut Learn, v: &LearnView) -> LearnO
             }
         }
     });
+    crate::ui::esc_closes(ctx, &mut open);
     if !open {
         out = LearnOut::Close;
     }

@@ -53,6 +53,14 @@ changes meaning - an app refuses a helper that speaks another protocol, and old 
    Test on a machine with `%APPDATA%\SimpleEditor\bin` emptied, or point Settings > Library folder at a local
    copy of `library/` to try the flow before publishing.
 
+## macOS
+
+`scripts/build-helpers-mac.sh se-html` builds `se-html-macos-arm64` and `-x64` with their manifests
+(`library/bin/se-html-mac-<arch>.json`); the header of that script has the publishing steps. The differences are in
+`src/mac.rs` (memory figures) and two twins in `src/page.rs` ("Arial Black" as a file). The mac build turns on
+`vello_cpu`'s `png` feature, because Apple Color Emoji is a font of PNG pictures. There is no Segoe UI on a Mac: a page
+falls to its next family, as it does in a browser there.
+
 ## Protocol (see `src/main.rs` for the exact fields)
 
 `ping`, `load` (a page stays loaded), `frame` (one picture at time `t`, PNG or raw RGBA, with `vars`, `ptr`,

@@ -37,6 +37,22 @@ To ship: copy `se-matte.exe` from the target dir, `gh release create bgremove-v0
 KashTheKing/simple-editor --title "Background removal 0.1.0"`, then set the `helper` part's `size` and
 `sha256` in `library/bin/bgremove.json` to that file's.
 
+## macOS
+
+Same protocol, with `libonnxruntime.dylib` beside the program and CoreML in DirectML's place: `--ep coreml`, `ep coreml`
+(`src/mac.rs`). Measured on an M1 Pro, 512x288 input, ONNX Runtime 1.23.2:
+
+| Model | CPU | CoreML |
+|---|---|---|
+| MODNet (Fast) | 150 ms a frame | 25 ms on the GPU, 45 ms on the Neural Engine |
+| BiRefNet lite (Best) | 8 to 20 s a frame while other builds ran | unusable: with the missing `pad` of its deformable convolutions put into the model it took minutes to compile, then 166 s a frame, and pushed 17 GB to swap. `--ep auto` uses the CPU |
+
+MODNet's input sizes are fixed before CoreML sees the graph; with unknown sizes it was split into pieces and slower than the
+CPU. What CoreML compiled is kept in `coreml-cache/` beside the program (50 MB), so later starts take a third of a
+second. `SE_COREML_CACHE` moves it.
+
+Build: `scripts/build-helpers-mac.sh se-matte` (its header has the publishing steps).
+
 ## Licences
 
 | Part | Licence |

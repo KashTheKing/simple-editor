@@ -1,6 +1,6 @@
 use super::*;
 use crate::ui::menu;
-use crate::ui::tools::{icon_button, Glyph};
+use crate::ui::tools::{icon_button, named_button, named_button_w, Glyph};
 
 // The sequence tabs live in the Timeline pane's own tab (ws:pages); view presets and the overview
 // strip are in the ruler's right-click ▸ View (ws:timeline-surface).
@@ -11,6 +11,28 @@ fn tip(name: &str, a: Action) -> String {
         k if k.is_empty() => name.to_string(),
         k => format!("{name} ({k})"),
     }
+}
+
+/// `icon_button` in `named_button`'s place, for a row with no room for names.
+fn unnamed_button(
+    ui: &mut egui::Ui,
+    pal: &crate::theme::Palette,
+    id: egui::Id,
+    icon: Glyph,
+    _name: &str,
+    tip: &str,
+    on: bool,
+) -> egui::Response {
+    icon_button(ui, pal, id, icon, tip, on)
+}
+
+/// The toolbar's toggles by their names on the buttons, and Fit's.
+const NAMES: [&str; 5] = ["Snapping", "Linked", "Close Gaps", "Follow", "Fit"];
+
+/// What `toolbar` takes with its names on: the toggles, the warning (`over`) and the zoom.
+fn toolbar_w(ui: &egui::Ui, over: bool) -> f32 {
+    const ZOOM_W: f32 = 24.0 * 2.0 + 110.0 + 20.0;
+    NAMES.iter().map(|n| named_button_w(ui, n) + 2.0).sum::<f32>() - 2.0 + ZOOM_W + if over { 110.0 } else { 0.0 }
 }
 
 /// The Timeline toolbar's right part: Snap, Auto Close Gaps, Assistant follows the selection, and zoom
@@ -25,38 +47,29 @@ fn toolbar(
 ) -> Vec<Action> {
     let (snap, linked, gaps, follow) = snap;
     let mut out = Vec::new();
-    ui.horizontal(|ui| {
+    // (as tall as its buttons from the start, so they are level with the edit tools before them)
+    let row = egui::vec2(ui.available_width(), 22.0);
+    ui.allocate_ui_with_layout(row, egui::Layout::left_to_right(egui::Align::Center), |ui| {
         ui.spacing_mut().item_spacing.x = 2.0;
-        if icon_button(ui, pal, ui.id().with("tl_snap"), Glyph::Magnet, &tip("Snapping", Action::ToggleSnap), snap)
-            .clicked()
-        {
-            out.push(Action::ToggleSnap);
-        }
-        let ltip = tip("Linked Selection", Action::ToggleLinkedSelection);
-        if icon_button(ui, pal, ui.id().with("tl_linked"), Glyph::Chain, &ltip, linked).clicked() {
-            out.push(Action::ToggleLinkedSelection);
-        }
-        let gtip = tip("Auto Close Gaps", Action::ToggleAutoCloseGaps);
-        if icon_button(ui, pal, ui.id().with("tl_gaps"), Glyph::Spacer, &gtip, gaps).clicked() {
-            out.push(Action::ToggleAutoCloseGaps);
-        }
-        // ---- ws:assistant-pane ----
-        let ftip = tip("Assistant follows the selection", Action::ToggleAssistantFollow);
-        if icon_button(ui, pal, ui.id().with("tl_assistant"), Glyph::Assistant, &ftip, follow).clicked() {
-            out.push(Action::ToggleAssistantFollow);
+        // (name on the button, name in the tooltip)
+        let toggles = [
+            ("tl_snap", Glyph::Magnet, NAMES[0], "Snapping", Action::ToggleSnap, snap),
+            ("tl_linked", Glyph::Chain, NAMES[1], "Linked Selection", Action::ToggleLinkedSelection, linked),
+            ("tl_gaps", Glyph::Spacer, NAMES[2], "Auto Close Gaps", Action::ToggleAutoCloseGaps, gaps),
+            // ---- ws:assistant-pane ----
+            ("tl_assistant", Glyph::Assistant, NAMES[3], "Assistant follows the selection", Action::ToggleAssistantFollow, follow),
+        ];
+        // the names (`always_show`) are the first to go when the row has no room for them and the zoom
+        let button = if toolbar_w(ui, over.is_some()) <= ui.available_width() { named_button } else { unnamed_button };
+        for (id, glyph, short, name, action, on) in toggles {
+            if button(ui, pal, ui.id().with(id), glyph, short, &tip(name, action), on).clicked() {
+                out.push(action);
+            }
         }
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             ui.add_space(4.0);
-            if icon_button(
-                ui,
-                pal,
-                ui.id().with("tl_fit"),
-                Glyph::Maximize,
-                &tip("Zoom to Fit", Action::ZoomFit),
-                false,
-            )
-            .clicked()
-            {
+            let ztip = tip("Zoom to Fit", Action::ZoomFit);
+            if button(ui, pal, ui.id().with("tl_fit"), Glyph::Maximize, NAMES[4], &ztip, false).clicked() {
                 out.push(Action::ZoomFit);
             }
             let zin = tip("Zoom In", Action::ZoomIn);
@@ -89,13 +102,14 @@ pub(super) fn draw(app: &mut App, ui: &mut egui::Ui) {
     // tools-panel: the tool groups lead the row, Premiere-style (right-click / long-press a group)
     let mut acts = Vec::new();
     ui.horizontal(|ui| {
+        let over = app.project.over_by();
+        let rest = toolbar_w(ui, over.is_some()) + 10.0; // (the space between them)
         let (tool, crop) = (&mut app.tools.tool, &mut app.preview.crop_mode);
-        if crate::ui::tools::panel(ui, tool, crop, &mut app.settings.hidden_tools, &app.palette) {
+        if crate::ui::tools::panel(ui, tool, crop, &mut app.settings.hidden_tools, &app.palette, rest) {
             app.settings.save();
         }
         ui.add_space(6.0);
         let s = &app.settings;
-        let over = app.project.over_by();
         let flags = (s.snap, s.linked_selection, s.auto_close_gaps, s.assistant_follow);
         acts = toolbar(ui, &app.palette, flags, &mut zoom, over);
     });
@@ -234,11 +248,15 @@ pub(super) fn draw(app: &mut App, ui: &mut egui::Ui) {
     if resp.edited {
         app.after_edit();
     }
+    if resp.no_room {
+        app.toast("No room there");
+    }
     if !resp.dropped_files.is_empty() {
         for (path, t, track) in resp.dropped_files {
+            let known = app.project.assets.len();
             let ids = app.import_files(&[path]);
             let vt = track.filter(|&i| app.project.tracks[i].kind == TrackKind::Video);
-            app.place_assets(&ids, t, vt, DropMode::Place);
+            super::drops::place_dropped(app, known, &ids, t, vt, DropMode::Place);
         }
         app.after_edit();
     }
@@ -265,11 +283,11 @@ pub(super) fn draw(app: &mut App, ui: &mut egui::Ui) {
         }
         match payload {
             DragPayload::Sequence(id) => {
-                let snap = app.project.to_json();
+                let snap = app.project.clone();
                 if app.project.insert_sequence_clip(id, t, vt).is_none() {
                     app.toast("A sequence can't contain itself");
                 } else {
-                    push_undo_json(&mut app.undo, &mut app.redo, snap);
+                    app.push_undo_labeled(snap, "Place sequence");
                     app.after_edit();
                 }
             }
@@ -369,5 +387,86 @@ mod tests {
         assert_eq!(click(egui::pos2(8.0 + 78.0 + 12.0, 19.0)), vec![Action::ToggleAssistantFollow]);
         // right-aligned from the 792 pt edge, 4 pt in: Zoom to Fit
         assert_eq!(click(egui::pos2(792.0 - 4.0 - 12.0, 19.0)), vec![Action::ZoomFit]);
+    }
+
+    /// "Keep controls visible" puts the names on the toolbar's buttons while the row has room for them; the zoom
+    /// buttons stay whole on a narrow one. Off, no name is painted.
+    #[test]
+    fn toolbar_names_go_first_when_narrow() {
+        let ctx = egui::Context::default();
+        ctx.set_fonts(crate::theme::test_fonts());
+        let pal = crate::theme::Palette::new(true, egui::Color32::from_rgb(0, 120, 212));
+        let texts = |w: f32, on: bool| -> Vec<(String, f32)> {
+            crate::ui::set_always_show(on);
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(w, 100.0))),
+                ..Default::default()
+            };
+            let out = ctx.run(input, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    toolbar(ui, &pal, (true, true, false, true), &mut 40.0, Some(1.0));
+                });
+            });
+            crate::ui::set_always_show(false);
+            let text = |cs: egui::epaint::ClippedShape| match cs.shape {
+                egui::Shape::Text(t) => Some((t.galley.text().to_string(), t.pos.x + t.galley.size().x)),
+                _ => None,
+            };
+            out.shapes.into_iter().filter_map(text).collect()
+        };
+        let has = |t: &[(String, f32)], s: &str| t.iter().any(|(x, _)| x == s);
+        let wide = texts(900.0, true);
+        for name in ["Snapping", "Linked", "Close Gaps", "Follow", "Fit"] {
+            assert!(has(&wide, name), "{name}: {wide:?}");
+            assert!(!has(&texts(400.0, true), name), "{name} on a narrow row");
+            assert!(!has(&texts(900.0, false), name), "{name} with the setting off");
+        }
+        // at every width in between, nothing on the left runs into the zoom on the right
+        for w in (380..900).step_by(10) {
+            let t = texts(w as f32, true);
+            let left = t.iter().filter(|(x, _)| x == "Follow").map(|p| p.1).fold(0.0, f32::max);
+            let over = t.iter().find(|(x, _)| x.starts_with("over by")).map(|(x, r)| r - x.len() as f32 * 7.0);
+            assert!(over.is_none_or(|x| left < x), "{w} pt: Follow ends at {left}, the warning starts at {over:?}");
+        }
+    }
+
+    /// The edit tools at the row's start say their names too while "Keep controls visible" is on and there is room
+    /// for all of the row's; a narrow row keeps the toggles' names, and nothing ever runs into the zoom.
+    #[test]
+    fn the_edit_tools_are_named_when_there_is_room() {
+        let mut app = super::super::tests::test_app("tool-names");
+        let ctx = egui::Context::default();
+        ctx.set_fonts(crate::theme::test_fonts());
+        let mut texts = |w: f32, on: bool| -> Vec<(String, egui::Rect)> {
+            crate::ui::set_always_show(on);
+            let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(w, 300.0))), ..Default::default() };
+            let out = ctx.run(input, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| draw(&mut app, ui));
+            });
+            crate::ui::set_always_show(false);
+            let text = |cs: egui::epaint::ClippedShape| match cs.shape {
+                egui::Shape::Text(t) => Some((t.galley.text().to_string(), t.galley.rect.translate(t.pos.to_vec2()))),
+                _ => None,
+            };
+            out.shapes.into_iter().filter_map(text).filter(|t| t.1.top() < 30.0).collect()
+        };
+        let at = |t: &[(String, egui::Rect)], s: &str| t.iter().find(|x| x.0 == s).map(|x| x.1);
+        const TOOLS: [&str; 5] = ["Selection", "Ripple Edit", "Slip", "Razor", "Hand"];
+        let t = texts(1264.0, true);
+        let (a, b) = (at(&t, "Selection").map(|r| r.center().y), at(&t, "Snapping").map(|r| r.center().y));
+        assert_eq!(a, b, "one line of buttons");
+        for name in TOOLS {
+            assert!(at(&texts(1264.0, true), name).is_some(), "{name}: {:?}", texts(1264.0, true));
+            assert!(at(&texts(1264.0, false), name).is_none(), "{name} with the setting off");
+            assert!(at(&texts(700.0, true), name).is_none(), "{name} on a narrow row");
+        }
+        for w in (400..1300).step_by(10) {
+            let t = texts(w as f32, true);
+            assert!(at(&t, "Snapping").is_some() || at(&t, "Razor").is_none(), "{w} pt: the toggles keep theirs first");
+            let Some(zoom) = at(&t, "−") else { panic!("{w} pt: {t:?}") };
+            for (name, r) in t.iter().filter(|x| TOOLS.contains(&x.0.as_str()) || x.0 == "Follow") {
+                assert!(r.right() < zoom.left(), "{w} pt: {name} runs into the zoom");
+            }
+        }
     }
 }

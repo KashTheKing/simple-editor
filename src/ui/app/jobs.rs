@@ -52,6 +52,10 @@ impl App {
         if self.screen_rec.is_some() || self.ffmpeg_missing() {
             return;
         }
+        #[cfg(target_os = "macos")]
+        if !self.capture_allowed(&opts) {
+            return;
+        }
         let out = opts.out.clone();
         if let Some(dir) = out.parent() {
             let _ = std::fs::create_dir_all(dir);
@@ -77,6 +81,10 @@ impl App {
         }
         match guarded(|| crate::engine::capture::start_screen(opts)) {
             Some(Ok(c)) => {
+                #[cfg(target_os = "macos")]
+                if let Some(p) = &pill {
+                    p.attach(&c);
+                }
                 self.screen_rec = Some((c, out));
                 self.capture_ui.pill = pill;
             }
@@ -91,6 +99,10 @@ impl App {
     pub(super) fn stop_screen_capture(&mut self) {
         let Some((c, out)) = self.screen_rec.take() else { return };
         self.capture_ui.pill = None; // restores what Hide on Record hid
+        #[cfg(target_os = "macos")]
+        {
+            self.capture_ui.paused = false;
+        }
         let done = c.progress();
         if guarded(move || c.stop()).is_none() {
             return;
@@ -102,8 +114,16 @@ impl App {
     /// Record a voiceover take at the playhead. `from_playhead` rolls the timeline under it (from the
     /// playhead, never rewinding to 0 at the end), so what you say lines up with what you hear.
     pub(super) fn start_voiceover(&mut self, opts: crate::engine::capture::VoiceoverOptions, from_playhead: bool) {
-        if self.voice_rec.is_some() || self.ffmpeg_missing() {
+        if self.voice_rec.is_some() {
             return;
+        }
+        #[cfg(windows)] // (a Mac records it without ffmpeg)
+        if self.ffmpeg_missing() {
+            return;
+        }
+        #[cfg(target_os = "macos")]
+        if crate::mac::access::of(crate::mac::access::Kind::Mic) == crate::mac::access::Access::Denied {
+            return self.push_toast(feedback::Toast::new(crate::mac::access::MIC_OFF).kind(feedback::ToastKind::Error));
         }
         let out = opts.out.clone();
         if let Some(dir) = out.parent() {
@@ -120,6 +140,21 @@ impl App {
             Some(Err(e)) => self.toast(format!("Voiceover failed: {e}")),
             None => self.toast("Voiceover recording is not available in this build"),
         }
+    }
+
+    /// Per frame: a take that ended by itself (the microphone is off or was unplugged, the disk is full) stops here,
+    /// as with the Stop button. Its error is said when `poll_recordings` looks at it.
+    pub(super) fn poll_voiceover(&mut self) {
+        let done = self.voice_rec.as_ref().map(|(c, _, _)| c.progress()).filter(|p| p.is_done());
+        let Some(p) = done else { return };
+        if p.error().is_none() {
+            #[cfg(windows)]
+            let why = "The voiceover ended by itself";
+            #[cfg(target_os = "macos")] // `mac::voiceover` leaves the reason there
+            let why = p.status();
+            self.toast(why);
+        }
+        self.stop_voiceover();
     }
 
     pub(super) fn stop_voiceover(&mut self) {
@@ -166,11 +201,19 @@ impl App {
     /// our windows step aside first; a webcam never needs that), imported like a recording. False when it
     /// can't start (no ffmpeg, a snapshot already running).
     pub(super) fn take_snapshot(&mut self) -> bool {
-        if self.ffmpeg_missing() || self.pending_recordings.iter().any(|r| r.snapshot && r.done.as_ref().is_some_and(|p| !p.is_done())) {
+        if self.pending_recordings.iter().any(|r| r.snapshot && r.done.as_ref().is_some_and(|p| !p.is_done())) {
+            return false;
+        }
+        #[cfg(windows)] // (a Mac takes it without ffmpeg)
+        if self.ffmpeg_missing() {
             return false;
         }
         let src = capture_ui::source_of(&self.capture_ui, &self.screens.monitors);
         let webcam = matches!(src, crate::engine::capture::CaptureSource::Webcam(_));
+        #[cfg(target_os = "macos")]
+        if !self.snapshot_allowed(webcam) {
+            return false;
+        }
         if webcam {
             self.capture_ui.preview = None; // lets go of the camera now; `feed_preview` keeps it closed
             self.capture_ui.snapping = true;
@@ -377,6 +420,12 @@ impl App {
             }
             if let Some(e) = p.error() {
                 eprintln!("proxy for {src}: {e}");
+                if e != crate::engine::export::CANCELLED {
+                    crate::media::proxy::set_failed(src);
+                    let name = std::path::Path::new(src).file_name().unwrap_or_default().to_string_lossy();
+                    let t = feedback::Toast::new(format!("No proxy for {name}: the build failed. The original plays instead"));
+                    self.push_toast(t.kind(feedback::ToastKind::Error));
+                }
             }
             self.proxy_job = None;
             self.proxy_scan_at = None; // pick up the finished file (and start the next) right away
@@ -424,7 +473,12 @@ impl App {
             self.player.set_proxies(map);
         }
         if let Some((src, dst)) = want {
-            if crate::media::ffpipe::ffmpeg_exe().is_some() {
+            let found = crate::media::ffpipe::ffmpeg_exe().is_some();
+            if crate::media::proxy::set_no_ffmpeg(!found) {
+                let t = feedback::Toast::new("FFmpeg not found, so no proxies are built").kind(feedback::ToastKind::Warn);
+                self.push_toast(t.action("Settings", Action::Settings));
+            }
+            if found {
                 // ws:html-layer: an alpha source below the proxy height is built at its own height
                 let ph = self.project.assets.iter().find(|a| a.path == src).map_or(h, |a| crate::media::proxy::height_for(a, h));
                 let job = crate::media::proxy::generate(src.clone(), dst.clone(), ph);
@@ -443,12 +497,13 @@ fn proxy_eligible(a: &crate::model::Asset, h: u32) -> bool {
     crate::media::proxy::eligible(a, h)
 }
 
-/// Eligible assets whose proxy is not built yet (and whose source is on disk), in library order -
+/// Eligible assets whose proxy is not built yet (and whose source is on disk), in library order, but none
+/// whose build failed this session -
 /// the Jobs pane's "queued proxies" and `pick_next_proxy`'s input.
 pub(super) fn proxy_candidates(assets: &[crate::model::Asset], h: u32) -> Vec<(String, std::path::PathBuf)> {
     assets
         .iter()
-        .filter(|a| proxy_eligible(a, h))
+        .filter(|a| proxy_eligible(a, h) && !crate::media::proxy::failed(&a.path))
         .filter_map(|a| {
             let dst = crate::media::proxy::proxy_path(&a.path, crate::media::proxy::height_for(a, h));
             (!dst.exists() && std::path::Path::new(&a.path).exists()).then(|| (a.path.clone(), dst))
@@ -502,6 +557,34 @@ mod proxy_tests {
         order_by_playhead(&mut cands, &p, 5.0);
         let names: Vec<_> = cands.iter().map(|c| c.0.as_str()).collect();
         assert_eq!(names, ["here", "near", "far", "unused"]);
+    }
+
+    // ---- usability ----
+    /// A source whose build failed is not a candidate again (it read "queued" for ever and was rebuilt every
+    /// scan), until somebody asks for it or the file changes; its badge says so.
+    #[test]
+    fn a_failed_proxy_is_not_tried_again_until_asked() {
+        use crate::media::proxy::{self, ProxyStatus};
+        use crate::model::{Asset, ClipKind};
+        let path = std::env::temp_dir().join(format!("se-failed-proxy-{}.mp4", std::process::id()));
+        std::fs::write(&path, b"not a video").unwrap();
+        let src = path.to_string_lossy().into_owned();
+        let a = Asset { kind: ClipKind::Video, duration: 10.0, height: 2160, proxy: Some(true), ..crate::engine::import::placeholder(&src) };
+        let assets = [a];
+        let next = || pick_next_proxy(&proxy_candidates(&assets, 540), Some(&src)).map(|c| c.0);
+        // (eligible once the background probe has looked at the file)
+        let end = Instant::now() + Duration::from_secs(10);
+        while next().is_none() && Instant::now() < end {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert_eq!(next().as_deref(), Some(&*src));
+        assert_eq!(proxy::status(&assets[0], true, 540), ProxyStatus::Queued);
+        proxy::set_failed(&src);
+        assert_eq!(next(), None);
+        assert_eq!(proxy::status(&assets[0], true, 540), ProxyStatus::Failed);
+        proxy::retry(&src);
+        assert_eq!(next().as_deref(), Some(&*src));
+        let _ = std::fs::remove_file(&path);
     }
 
     #[test]

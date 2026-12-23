@@ -14,8 +14,10 @@
 //!   clock so the face matches the screen and the microphone; the result is shifted back to 0 after the
 //!   overlay. Nothing extra runs in the app: the cost is ffmpeg's.
 
+#[cfg(windows)]
 use crate::media::ffpipe;
 use std::collections::HashMap;
+#[cfg(windows)]
 use std::process::Stdio;
 use std::sync::Mutex;
 
@@ -70,7 +72,8 @@ pub struct CamSpec {
     pub mirror: bool,
 }
 
-/// ffmpeg input args that open `spec`. `fps` is the rate asked for when no format is picked.
+/// ffmpeg input args that open `spec`. `fps` is the rate asked for when no format is picked. (macOS: `mac::camera`.)
+#[cfg(windows)]
 pub fn input_args(spec: &CamSpec, fps: u32) -> Vec<String> {
     let mut a: Vec<String> = ["-f", "dshow", "-rtbufsize", "256M", "-thread_queue_size", "1024", "-use_wallclock_as_timestamps", "1"]
         .iter()
@@ -93,6 +96,7 @@ pub fn input_args(spec: &CamSpec, fps: u32) -> Vec<String> {
 
 /// Video device names out of `ffmpeg -list_devices true -f dshow -i dummy` (both the modern
 /// `"name" (video)` layout and the older section headers).
+#[cfg(any(windows, test))]
 pub fn parse_video_devices(stderr: &str) -> Vec<String> {
     crate::engine::capture::parse_dshow(stderr, true).into_iter().map(|(n, _)| n).collect()
 }
@@ -100,6 +104,7 @@ pub fn parse_video_devices(stderr: &str) -> Vec<String> {
 /// A camera's formats out of `ffmpeg -list_options true -f dshow -i video=<name>`:
 /// `vcodec=mjpeg  min s=1280x720 fps=5 max s=1280x720 fps=30` / `pixel_format=yuyv422 ...`. Each size
 /// once per kind, at its highest rate; largest first, compressed before raw at the same size.
+#[cfg(any(windows, test))]
 pub fn parse_formats(stderr: &str) -> Vec<CamFormat> {
     let mut out: Vec<CamFormat> = Vec::new();
     for line in stderr.lines() {
@@ -143,7 +148,14 @@ pub fn parse_formats(stderr: &str) -> Vec<CamFormat> {
     out
 }
 
+/// The cameras on this machine.
+#[cfg(target_os = "macos")]
+pub fn devices() -> Vec<String> {
+    crate::mac::camera::names()
+}
+
 /// The cameras on this machine (blocking: it runs ffmpeg).
+#[cfg(windows)]
 pub fn devices() -> Vec<String> {
     let Some(exe) = ffpipe::ffmpeg_exe() else { return Vec::new() };
     match ffpipe::command(&exe)
@@ -169,7 +181,29 @@ pub fn refresh() {
     *FORMATS.lock().unwrap_or_else(|e| e.into_inner()) = None;
 }
 
+/// A camera's formats, listed like `parse_formats` does: each size once per kind at its highest rate, largest first.
+#[cfg(target_os = "macos")]
+pub fn formats(device: &str) -> Vec<CamFormat> {
+    let mut out: Vec<CamFormat> = Vec::new();
+    for (pix, w, h, fps) in crate::mac::camera::formats(device.trim()) {
+        let fps = (fps * 1000.0).round() / 1000.0;
+        match out.iter_mut().find(|o| (o.pix == pix || o.codec == pix) && o.w == w && o.h == h) {
+            Some(o) => o.fps = o.fps.max(fps),
+            None => {
+                let mut f = CamFormat { codec: String::new(), pix, w, h, fps };
+                if let Some(k) = CamFormat::from_key(&f.key()) {
+                    f = k; // a compressed kind goes into `codec`
+                }
+                out.push(f)
+            }
+        }
+    }
+    out.sort_by(|a, b| (b.w * b.h).cmp(&(a.w * a.h)).then(b.fps.total_cmp(&a.fps)));
+    out
+}
+
 /// A camera's formats (blocking: it runs ffmpeg).
+#[cfg(windows)]
 pub fn formats(device: &str) -> Vec<CamFormat> {
     let Some(exe) = ffpipe::ffmpeg_exe() else { return Vec::new() };
     match ffpipe::command(&exe)
@@ -325,7 +359,17 @@ video=Cam: Immediate exit requested"#;
         assert_eq!(CamFormat::from_key("nv12 1280x720 29.97").map(|f| (f.pix, f.fps)), Some(("nv12".into(), 29.97)));
     }
 
+    /// Whatever cameras this Mac has, their formats round-trip through the settings.
     #[test]
+    #[cfg(target_os = "macos")]
+    fn camera_formats_round_trip() {
+        for f in devices().iter().flat_map(|d| formats(d)) {
+            assert_eq!(CamFormat::from_key(&f.key()), Some(f));
+        }
+    }
+
+    #[test]
+    #[cfg(windows)]
     fn input_args_pick_the_format() {
         let mut spec = CamSpec { device: "HD Cam".into(), format: None, mirror: false };
         let a = input_args(&spec, 30).join(" ");

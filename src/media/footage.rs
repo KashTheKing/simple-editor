@@ -83,7 +83,7 @@ pub fn from_probe(stream: &Value, format: &Value, path: &str) -> FootageMeta {
             }
         }
     }
-    hay.push_str(&std::path::Path::new(path).file_name().unwrap_or_default().to_string_lossy());
+    hay.push_str(&crate::paths::of(path).file_name().unwrap_or_default().to_string_lossy());
     let hay = hay.to_ascii_lowercase().replace(['-', '_', ' '], "");
     let trc = stream.get("color_transfer").and_then(Value::as_str).unwrap_or("");
     let gamma = if hay.contains("slog3") {

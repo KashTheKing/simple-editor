@@ -37,6 +37,12 @@ static BUILDING: Mutex<Option<(String, f32)>> = Mutex::new(None);
 /// - pushed in the same breath as the player's proxy map, so badges and playback agree.
 static READY: Mutex<Vec<String>> = Mutex::new(Vec::new());
 
+/// Sources (lowercased path, modified time) whose build failed this session: not tried again until the file
+/// changes or somebody asks (`retry`).
+static FAILED: Mutex<Vec<(String, u64)>> = Mutex::new(Vec::new());
+/// There is no ffmpeg to build with, so nothing is waiting its turn (`App::sync_proxies`).
+static NO_FFMPEG: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 /// What the proxy pipeline is doing for one asset - drives the per-asset badges.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum ProxyStatus {
@@ -47,6 +53,35 @@ pub enum ProxyStatus {
     /// The transcode running right now (fraction 0..1).
     Building(f32),
     Ready,
+    /// The build failed this session: the original plays.
+    Failed,
+}
+
+pub fn failed(src: &str) -> bool {
+    let failed = lock(&FAILED);
+    !failed.is_empty() && failed.contains(&(src.to_ascii_lowercase(), mtime_secs(src)))
+}
+
+pub fn set_failed(src: &str) {
+    let key = (src.to_ascii_lowercase(), mtime_secs(src));
+    let mut failed = lock(&FAILED);
+    if !failed.contains(&key) {
+        failed.push(key);
+    }
+}
+
+/// Asked for by hand (Regenerate proxy, a Proxy: choice): try `src` once more.
+pub fn retry(src: &str) {
+    lock(&FAILED).retain(|(s, _)| !s.eq_ignore_ascii_case(src));
+}
+
+pub fn no_ffmpeg() -> bool {
+    NO_FFMPEG.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// Returns true when it was not known yet.
+pub fn set_no_ffmpeg(missing: bool) -> bool {
+    !NO_FFMPEG.swap(missing, std::sync::atomic::Ordering::Relaxed) && missing
 }
 
 /// The build in flight, if any: (source path, fraction 0..1).
@@ -79,6 +114,12 @@ pub fn status(a: &crate::model::Asset, use_proxies: bool, _proxy_height: u32) ->
     }
     if ready {
         return ProxyStatus::Ready;
+    }
+    if failed(&a.path) {
+        return ProxyStatus::Failed;
+    }
+    if no_ffmpeg() {
+        return ProxyStatus::NotNeeded; // nothing builds it: not "queued"
     }
     ProxyStatus::Queued
 }
@@ -424,6 +465,11 @@ fn hw_encode(enc: &str) -> Option<Vec<&'static str>> {
         "h264_nvenc" => &["-c:v", "h264_nvenc", "-preset", "p2", "-rc", "constqp", "-qp", "21", "-g", "1", "-bf", "0"],
         "h264_qsv" => &["-c:v", "h264_qsv", "-preset", "veryfast", "-global_quality", "21", "-g", "1", "-bf", "0"],
         "h264_amf" => &["-c:v", "h264_amf", "-quality", "speed", "-rc", "cqp", "-qp_i", "21", "-qp_p", "21", "-g", "1", "-bf", "0"],
+        #[cfg(target_os = "macos")] // an Intel Mac: no constant quality; about what x264 spends on a 540p all-intra proxy
+        "h264_videotoolbox" if !crate::engine::encoders::constant_quality() => {
+            &["-c:v", "h264_videotoolbox", "-b:v", "20M", "-g", "1", "-bf", "0"]
+        }
+        "h264_videotoolbox" => &["-c:v", "h264_videotoolbox", "-q:v", "72", "-g", "1", "-bf", "0"],
         _ => return None,
     };
     Some(v.iter().copied().chain(["-pix_fmt", "yuv420p", "-an", "-movflags", "+faststart"]).collect())
@@ -468,17 +514,28 @@ fn run(src: &str, dst: &PathBuf, height: u32, prog: &Progress) -> Result<(), Str
 }
 
 fn run_with(src: &str, dst: &PathBuf, height: u32, prog: &Progress, encode: &[&str]) -> Result<(), String> {
-    let ffmpeg = ffpipe::ffmpeg_exe().ok_or("ffmpeg.exe not found")?;
+    let ffmpeg = ffpipe::ffmpeg_exe().ok_or(ffpipe::missing("ffmpeg.exe not found"))?;
+    #[cfg(target_os = "macos")]
+    let (ffmpeg, tonemap) = crate::mac::programs::for_tonemap(ffmpeg, if ffpipe::is_hdr(src) { ffpipe::TONEMAP_YUV } else { "" });
     std::fs::create_dir_all(dir()).map_err(|e| format!("proxies dir: {e}"))?;
     let dur = crate::engine::convert::probe_seconds(std::path::Path::new(src)).unwrap_or(0.0);
     let tmp = export::temp_output(dst);
     let mut cmd = super::bg::command(&ffmpeg);
     cmd.args(["-y", "-hide_banner", "-loglevel", "error", "-progress", "pipe:1"]);
+    // the media engine reads the source (H.264, HEVC, ProRes; anything else quietly in software): a 4K proxy takes
+    // a third of the processor, which is what the timeline beside it needs. Not for alpha: it drops the plane.
+    #[cfg(target_os = "macos")]
+    if !is_stacked(dst) {
+        cmd.args(["-hwaccel", "videotoolbox"]);
+    }
     cmd.arg("-i").arg(src);
     // -2 keeps aspect at an even width; -g 1 = all-intra; no audio (the original supplies it)
     let mut vf = format!("scale=-2:{}", height.max(2)); // ws:html-layer: callers pick the height (`height_for`)
     if ffpipe::is_hdr(src) {
-        vf = format!("{},{vf}", ffpipe::TONEMAP_YUV); // ws:project-color-fps: proxies are SDR like every decode
+        #[cfg(target_os = "macos")]
+        (vf = format!("{tonemap},{vf}"));
+        #[cfg(windows)]
+        (vf = format!("{},{vf}", ffpipe::TONEMAP_YUV)); // ws:project-color-fps: proxies are SDR like every decode
     }
     if is_stacked(dst) {
         vf = stacked_filter(height);
@@ -835,7 +892,7 @@ mod tests {
 
     #[test]
     fn hardware_encoders_are_all_intra_and_unknown_ones_fall_back() {
-        for e in ["h264_nvenc", "h264_qsv", "h264_amf"] {
+        for e in ["h264_nvenc", "h264_qsv", "h264_amf", "h264_videotoolbox"] {
             let a = hw_encode(e).unwrap();
             assert!(a.windows(2).any(|w| w == ["-g", "1"]), "{e} all-intra");
             assert!(a.contains(&"-an"));

@@ -321,6 +321,7 @@ pub(super) fn restore_window(app: &mut App, ctx: &egui::Context) {
             let _ = rows.finish(ui);
         });
     });
+    crate::ui::esc_closes(ctx, &mut open);
     app.restore_backup_open = open;
     if let Some(path) = pick {
         if let Some(project) = std::fs::read_to_string(&path).ok().and_then(|j| Project::from_json(&j).ok()) {

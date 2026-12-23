@@ -470,7 +470,11 @@ fn bind<'s, 'r, 'a: 'r>(scope: &'s mlua::Scope<'s, 'r>, lua: &mlua::Lua, host: &
         "programs.run",
         scope.create_function(move |_, (exe, args): (String, Option<Vec<String>>)| {
             ctx.check_run().map_err(mlua::Error::runtime)?;
-            let child = std::process::Command::new(&exe)
+            #[cfg(target_os = "macos")]
+            let mut cmd = mac_program(&exe).map_err(mlua::Error::runtime)?;
+            #[cfg(windows)]
+            let mut cmd = std::process::Command::new(&exe);
+            let child = cmd
                 .args(args.unwrap_or_default())
                 .stdin(std::process::Stdio::null())
                 .spawn()
@@ -480,6 +484,26 @@ fn bind<'s, 'r, 'a: 'r>(scope: &'s mlua::Scope<'s, 'r>, lua: &mlua::Lua, host: &
     )?;
     let _ = lua;
     Ok(())
+}
+
+/// What `programs.run(exe)` starts on a Mac: an app ("Notes", "/Applications/X.app") through `open`, which
+/// passes the arguments on as its documents or flags; a bare name from wherever the user's tools are (an app
+/// opened from Finder has none of Homebrew on its PATH); a path as it is.
+#[cfg(target_os = "macos")]
+fn mac_program(exe: &str) -> Result<std::process::Command, String> {
+    let p = Path::new(exe);
+    if p.extension().is_some_and(|e| e.eq_ignore_ascii_case("app")) {
+        let mut c = std::process::Command::new("/usr/bin/open");
+        c.arg("-a").arg(p);
+        return Ok(c);
+    }
+    if p.components().count() > 1 {
+        return Ok(std::process::Command::new(p));
+    }
+    let found = crate::mac::shellpath::dirs(false).into_iter().map(|d| d.join(exe)).find(|p| p.is_file());
+    let mut c = std::process::Command::new(found.ok_or_else(|| format!("{exe}: not found"))?);
+    c.env("PATH", crate::mac::shellpath::path(false));
+    Ok(c)
 }
 
 /// How long a plugin script may run (it is on the UI thread, like the user's own scripts).
@@ -495,6 +519,19 @@ pub fn run_script(env: &Env, src: &str, name: &str) -> Result<Vec<String>, Strin
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_plugin_starts_apps_tools_and_paths() {
+        let line = |exe: &str| {
+            let c = mac_program(exe).unwrap();
+            std::iter::once(c.get_program()).chain(c.get_args()).map(|a| a.to_string_lossy().into_owned()).collect::<Vec<_>>()
+        };
+        assert_eq!(line("/Applications/Notes.app"), ["/usr/bin/open", "-a", "/Applications/Notes.app"]);
+        assert_eq!(line("/bin/echo"), ["/bin/echo"]);
+        assert!(line("tar")[0].ends_with("/tar"), "a bare name is found on PATH");
+        assert!(mac_program("no-such-program").unwrap_err().contains("not found"));
+    }
 
     pub(crate) fn ctx(granted: Permissions, declared: Permissions) -> Ctx {
         Ctx {

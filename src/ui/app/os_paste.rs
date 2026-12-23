@@ -109,9 +109,12 @@ pub(super) fn try_paste(app: &mut App) -> bool {
 /// Per frame: Ctrl+V while no text field has focus and egui saw no text paste (a picture or a file list
 /// on the clipboard) runs Paste.
 pub(super) fn tick(app: &mut App, ctx: &egui::Context) {
-    let armed = ctx.input(|i| i.focused && i.modifiers.command) && !ctx.wants_keyboard_input();
+    let armed = ctx.input(|i| i.focused && i.modifiers.command) && crate::ui::keyboard(ctx) != crate::ui::Keyboard::Text;
     // SAFETY: GetAsyncKeyState has no preconditions; the high bit is "down now".
+    #[cfg(windows)]
     let v = armed && unsafe { windows::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState(i32::from(b'V')) } < 0;
+    #[cfg(target_os = "macos")]
+    let v = armed && crate::mac::keys::paste_down();
     let pressed = v && !V_DOWN.swap(v, Ordering::Relaxed);
     if !v {
         V_DOWN.store(false, Ordering::Relaxed);

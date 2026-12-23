@@ -1,0 +1,9 @@
+{
+  "name": "Speech denoise (DeepFilterNet deep-filter CLI)",
+  "version": "0.5.6",
+  "min_macos": "13.0",
+  "url": "https://github.com/Rikorose/DeepFilterNet/releases/download/v0.5.6/deep-filter-0.5.6-aarch64-apple-darwin",
+  "sha256": "4601e7f4e4c03e59a4c5b5000216ef3add3e808799cfccd95e14e83ea4611081",
+  "size": 27877081,
+  "license": "MIT OR Apache-2.0 (https://github.com/Rikorose/DeepFilterNet/blob/main/LICENSE)"
+}

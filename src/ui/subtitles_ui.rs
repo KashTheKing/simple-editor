@@ -8,7 +8,7 @@
 //! editable Text clips on a "Subtitles" track), Delete in range (the In/Out range) and Clear all.
 //! The Style section: font combo from `fonts`, size, colour, outline width/colour, background box
 //! colour, margin from bottom = project.subtitle_margin.
-//! Below: the cue list - one row per cue: start and end as editable DragValues in seconds (3 decimals,
+//! Below: the cue list - one row per cue: start and end as typed timecodes (`time_field`,
 //! end ≥ start + 0.1, keep the list sorted via Project::sort_cues) and the text; the cue containing the
 //! playhead is highlighted. Click a row to select it and seek there (Ctrl/Shift+click toggles it in the
 //! multi-selection, Shift+drag sweeps rows in); its right-click: Play cue (→ `seeked` + `play`), Split at
@@ -43,7 +43,7 @@ use crate::model::{Id, Project};
 use crate::theme::Palette;
 use crate::ui::tools::{glyph_text_button, Glyph};
 use crate::ui::transcript_ui;
-use crate::ui::{edit_start, menu, once};
+use crate::ui::{edit_start, menu, once, time_field};
 use eframe::egui::{self, Button, DragValue, Response, Sense, Slider};
 use std::path::PathBuf;
 use std::sync::atomic::Ordering;
@@ -325,6 +325,7 @@ pub fn show(
             style_section(ui, project, fonts, &mut undone, undo, &mut resp);
             ui.separator();
         }
+        let fps = project.fps;
         for i in 0..project.subtitles.len() {
             let (id, start, end) = {
                 let c = &project.subtitles[i];
@@ -343,28 +344,34 @@ pub fn show(
                 // the row senses clicks under its fields: click = select + seek, right-click = its menu
                 ui.scope_builder(egui::UiBuilder::new().sense(Sense::click()), |ui| {
                     ui.horizontal(|ui| {
-                        let mut v = start;
-                        let s =
-                            ui.add(DragValue::new(&mut v).range(0.0..=(end - MIN_CUE)).speed(0.05).fixed_decimals(3));
+                        // start and end side by side, or one over the other where that leaves the words no room
+                        let (mut from, mut to) = (start, end);
+                        let layout = if ui.available_width() < 420.0 {
+                            egui::Layout::top_down(egui::Align::Min)
+                        } else {
+                            egui::Layout::left_to_right(egui::Align::Center)
+                        };
+                        let (s, e) = ui
+                            .scope_builder(egui::UiBuilder::new().layout(layout), |ui| {
+                                let s = time_field(ui, &mut from, fps, 0.0..=(end - MIN_CUE));
+                                (s, time_field(ui, &mut to, fps, (start + MIN_CUE)..=86400.0))
+                            })
+                            .inner;
                         if edit_start(&s) {
                             once(&mut undone, undo, project);
                         }
                         if s.changed() {
-                            project.subtitles[i].start = v.clamp(0.0, end - MIN_CUE);
+                            project.subtitles[i].start = from.clamp(0.0, end - MIN_CUE);
                             resp.edited = true;
                         }
                         if s.drag_stopped() || (s.changed() && !s.dragged()) {
                             resort = true;
                         }
-                        let mut v = end;
-                        let e = ui.add(
-                            DragValue::new(&mut v).range((start + MIN_CUE)..=86400.0).speed(0.05).fixed_decimals(3),
-                        );
                         if edit_start(&e) {
                             once(&mut undone, undo, project);
                         }
                         if e.changed() {
-                            project.subtitles[i].end = v.max(start + MIN_CUE);
+                            project.subtitles[i].end = to.max(start + MIN_CUE);
                             resp.edited = true;
                         }
                         let mut text = project.subtitles[i].text.clone();
@@ -393,7 +400,10 @@ pub fn show(
                             resp.edited = true;
                         }
                         #[cfg(test)]
-                        ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new(("cue_text", id)), t.rect));
+                        ui.ctx().data_mut(|d| {
+                            d.insert_temp(egui::Id::new(("cue_text", id)), t.rect);
+                            d.insert_temp(egui::Id::new(("cue_times", id)), [s.rect, e.rect]);
+                        });
                         (t.clicked(), s.union(e).union(t))
                     })
                     .inner
@@ -548,7 +558,7 @@ fn more_menu(
         resp.embed = true;
     }
     let r = menu::row(ui, Some(Glyph::Folder), "Open folder", "")
-        .on_hover_text("Open the project's subtitle folder in Explorer");
+        .on_hover_text(crate::paths::per_os!("Open the project's subtitle folder in Explorer", "Open the project's subtitle folder in Finder"));
     if r.clicked() {
         resp.open_folder = true;
     }
@@ -1437,5 +1447,31 @@ mod tests {
         assert_eq!(p.subtitles[1].text, "Now the actual video");
         assert_eq!(st.segments.len(), 2, "the transcript follows the cut");
         assert!(st.groups.is_empty(), "nothing is a duplicate any more");
+    }
+
+    /// A cue's start and end take a timecode, one undo step each.
+    #[test]
+    fn cue_times_are_typed_timecodes() {
+        let mut h = H::new();
+        h.project.fps = 30.0;
+        let b = h.id("b");
+        h.frame(vec![]);
+        for (i, typed) in ["00:00:01:15", "+15"].into_iter().enumerate() {
+            let r = h.ctx.data(|d| d.get_temp::<[Rect; 2]>(egui::Id::new(("cue_times", b)))).unwrap()[i];
+            h.press(r.center(), PointerButton::Primary, Modifiers::NONE);
+            for c in typed.chars() {
+                h.frame(vec![Event::Text(c.to_string())]);
+            }
+            h.frame(vec![Event::Key {
+                key: egui::Key::Enter,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: Modifiers::NONE,
+            }]);
+            assert_eq!(h.undos, i + 1, "{typed}");
+        }
+        let c = h.project.subtitles.iter().find(|c| c.id == b).unwrap();
+        assert_eq!((c.start, c.end), (1.5, 3.5));
     }
 }

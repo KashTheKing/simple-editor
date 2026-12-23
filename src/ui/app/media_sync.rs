@@ -207,12 +207,13 @@ pub(super) fn tick(app: &mut App, ctx: &egui::Context) {
         start_offline_scan(&app.project, ctx);
     }
     // keyboard navigation over the hovered library - before Hotkeys::poll consumes the same keys
-    if app.library.hovered && !ctx.wants_keyboard_input() {
+    if app.library.hovered {
         let nav = library::keyboard(&mut app.library, ctx);
         if !nav.add_to_timeline.is_empty() {
-            app.push_undo();
-            app.place_assets(&nav.add_to_timeline, app.playhead, None, DropMode::Place);
-            app.after_edit();
+            app.add_in_order(nav.add_to_timeline, &[], app.playhead, library::PlaceAt::Playhead, false);
+        }
+        if nav.nothing {
+            app.toast("Nothing is selected in the Library");
         }
         if !nav.remove.is_empty() {
             let before = app.project.to_json();
@@ -227,7 +228,7 @@ pub(super) fn tick(app: &mut App, ctx: &egui::Context) {
         }
     }
     // the Media Browser only takes Ctrl+A (its rows are files, not assets: nothing to nav/remove)
-    if app.media_browser.hovered && !ctx.wants_keyboard_input() {
+    if app.media_browser.hovered {
         let _ = library::keyboard(&mut app.media_browser, ctx);
     }
     for job in take_done(&mut app.media_jobs) {
@@ -292,9 +293,22 @@ fn finish_consolidate(app: &mut App, prog: &Progress, results: &[(Id, PathBuf, R
 
 // ws:jobs-panel: the "Media" job window moved into the Jobs pane (jobs_pane.rs reads `media_jobs`).
 
+/// Why Add to Timeline can't run.
+pub(super) const NO_MEDIA: &str = "Select media in the Library first";
+
 /// ACT_HANDLERS entry.
 pub(super) fn act(app: &mut App, a: Action) -> bool {
     match a {
+        // Enter over the Library, from anywhere
+        Action::AddToTimeline => {
+            if app.library.has_media_selected() {
+                let ids = library::nav(&mut app.library, library::NavKey::Open).add_to_timeline;
+                app.add_in_order(ids, &[], app.playhead, library::PlaceAt::Playhead, false);
+            } else {
+                app.toast(NO_MEDIA);
+            }
+            true
+        }
         Action::RelinkMedia => {
             let sel: Vec<Id> =
                 app.library.sel_ids.iter().copied().filter(|id| app.library.offline.contains(id)).collect();
@@ -512,7 +526,7 @@ pub(super) fn start_import_sequence_in(
     let seq = detect_sequence(first_frame)
         .ok_or_else(|| format!("{} is not part of a numbered still sequence (3+ frames)", first_frame.display()))?;
     if media::ffpipe::ffmpeg_exe().is_none() {
-        return Err("ffmpeg.exe not found".into());
+        return Err(crate::media::ffpipe::missing("ffmpeg.exe not found").into());
     }
     let out = sequence_output(&seq);
     let fps = fps.filter(|f| *f > 0.0).unwrap_or(app.project.fps);

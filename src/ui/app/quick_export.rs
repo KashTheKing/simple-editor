@@ -82,6 +82,8 @@ pub(crate) fn swap_with_backup(temp: &Path, original: &Path) -> std::io::Result<
     if std::fs::hard_link(original, &bak).is_err() {
         std::fs::copy(original, &bak)?;
     }
+    #[cfg(target_os = "macos")]
+    crate::mac::sys::keep_attributes(original, temp);
     let mut r = std::fs::rename(temp, original);
     let deadline = Instant::now() + Duration::from_millis(3000);
     let mut wait = 10;
@@ -114,10 +116,16 @@ pub(crate) fn keep_as_copy(temp: &Path, original: &Path) -> std::io::Result<Path
 }
 
 /// Open a finished file in the default app for its type (the user's media player).
+#[cfg(windows)]
 pub(super) fn open_in_player(path: &Path) {
     // explorer opens Documents instead for a forward-slash path
     let p = path.to_string_lossy().replace('/', "\\");
     let _ = std::process::Command::new("explorer").arg(p).spawn();
+}
+
+#[cfg(target_os = "macos")]
+pub(super) fn open_in_player(path: &Path) {
+    crate::mac::workspace::open(&path.to_string_lossy());
 }
 
 impl App {
@@ -215,7 +223,8 @@ pub(super) fn act(app: &mut App, a: Action) -> bool {
 
 /// Top bar: the Quick Export button (right side, beside the Jobs indicator).
 pub(super) fn button(app: &mut App, ui: &mut egui::Ui) {
-    let r = crate::ui::titlebar::icon_button(ui, &app.palette, egui::Id::new("se-quick-export"), tools::Glyph::Upload, "Quick export");
+    let after = 2.0 * crate::ui::titlebar::ICON_W + super::jobs_pane::indicator_w(app, ui); // Performance, Script Editor, Jobs
+    let r = crate::ui::titlebar::named_button(ui, &app.palette, egui::Id::new("se-quick-export"), tools::Glyph::Upload, "Quick export", after, false);
     if r.clicked() {
         app.act(Action::QuickExportAs);
     }
@@ -385,6 +394,7 @@ mod tests {
         assert_eq!(std::fs::read(&orig).unwrap(), b"old".to_vec());
     }
 
+    #[cfg(windows)] // an open file is no obstacle to a rename elsewhere
     #[test]
     fn overwrite_failure_leaves_the_original_and_a_visible_copy() {
         let d = tmp_dir("swaplock");

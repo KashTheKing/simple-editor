@@ -388,16 +388,16 @@ fn editor(ui: &mut egui::Ui, st: &mut ScriptEditor) -> Vec<Act> {
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             if ui
                 .button("Open Externally")
-                .on_hover_text("Open the file in the app Windows uses for it, or Notepad")
+                .on_hover_text(crate::paths::per_os!("Open the file in the app Windows uses for it, or Notepad", "Open the file in the app your Mac uses for it, or TextEdit"))
                 .clicked()
             {
                 acts.push(Act::OpenExternally);
             }
-            if ui.button("Open Folder").on_hover_text("Show the file in File Explorer").clicked() {
+            if ui.button("Open Folder").on_hover_text(crate::paths::per_os!("Show the file in File Explorer", "Show the file in Finder")).clicked() {
                 acts.push(Act::OpenFolder);
             }
             if let Some(p) = st.path.clone() {
-                if ui.button("Delete…").on_hover_text("Move it to the Recycle Bin").clicked() {
+                if ui.button("Delete…").on_hover_text(crate::paths::per_os!("Move it to the Recycle Bin", "Move it to the Trash")).clicked() {
                     acts.push(Act::Menu(MenuAct::Delete(p.clone())));
                 }
                 let r = ui.button("Rename…");
@@ -409,7 +409,7 @@ fn editor(ui: &mut egui::Ui, st: &mut ScriptEditor) -> Vec<Act> {
                 acts.push(Act::Run);
             }
             let save = ui.add_enabled(st.dirty(), egui::Button::new("Save"));
-            if save.on_hover_text("Save (Ctrl+S while editing)").clicked() {
+            if save.on_hover_text(crate::hotkeys::words("Save (Ctrl+S while editing)")).clicked() {
                 acts.push(Act::Save);
             }
         });
@@ -619,6 +619,8 @@ fn code(ui: &mut egui::Ui, st: &mut ScriptEditor, id: egui::Id, code_h: f32) {
         }
     }
     let ask = focused && ui.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::Space));
+    #[cfg(target_os = "macos")] // ⌘Space is Spotlight
+    let ask = ask || (focused && ui.input_mut(|i| i.consume_key(Modifiers::CTRL, Key::Space)));
     let mut taken = false;
     if let Some(k) = take {
         if let Some((c, _)) = st.intel.list.take() {
@@ -966,7 +968,7 @@ fn script_rows(ui: &mut egui::Ui, m: &ScriptMeta, external: bool) -> Option<Menu
     if menu::row(ui, None, "Open", "").on_hover_text(tip).clicked() {
         return Some(MenuAct::Open(p()));
     }
-    if menu::row(ui, Some(tools::Glyph::Folder), "Open Folder", "").on_hover_text("Show it in File Explorer").clicked()
+    if menu::row(ui, Some(tools::Glyph::Folder), "Open Folder", "").on_hover_text(crate::paths::per_os!("Show it in File Explorer", "Show it in Finder")).clicked()
     {
         return Some(MenuAct::OpenFolder(p()));
     }
@@ -974,7 +976,7 @@ fn script_rows(ui: &mut egui::Ui, m: &ScriptMeta, external: bool) -> Option<Menu
     if r.clicked() {
         return Some(MenuAct::Rename(p(), r.rect.left_top()));
     }
-    if menu::row(ui, None, "Delete…", "").on_hover_text("Move it to the Recycle Bin").clicked() {
+    if menu::row(ui, None, "Delete…", "").on_hover_text(crate::paths::per_os!("Move it to the Recycle Bin", "Move it to the Trash")).clicked() {
         return Some(MenuAct::Delete(p()));
     }
     None
