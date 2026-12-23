@@ -54,7 +54,7 @@ what it found. The check line below each case says what that looks at.
    - If a question about two screens is up: click `Keep one screen`.
    - On Home click the card `Blank`. **Shows:** the Edit page of a project "Untitled", with "Drop video, audio or images here" in the Library.
 2. Click `File`, then `Settings…`. **Shows:** a window "Settings" with a row of tabs.
-3. Click `Appearance`, then `Keep controls visible`. **Shows:** a tick in its circle, and names under the icons at once (Select, Crop, Text... on the picture; Home, Jobs, Quick export at the top), and beside those above the timeline (Selection, Razor, Ripple Edit, Snapping...).
+3. Click `Appearance`, then `Keep controls visible`. **Shows:** a tick in its box, and names under the icons at once (Select, Crop, Text... on the picture; Home, Jobs, Quick export at the top), and beside those above the timeline (Selection, Razor, Ripple Edit, Snapping...).
 4. Press `Escape`. **Shows:** Settings is gone.
 
 Also in the menu: `Window` ▸ `Keep Controls Visible`.
@@ -131,7 +131,7 @@ Also in the menu: `Window` ▸ `Keep Controls Visible`.
 
 ### 9. Transition
 
-1. Click `second.mp4` on V1, then `Clip` ▸ `Transition` ▸ `Add Last Used Transition` (Cmd+T). **Shows:** a dark block "Cross Fade" on the cut at 0:06; message "Cross Fade (1.00 s)".
+1. Click `second.mp4` on V1, then `Clip` ▸ `Transition` ▸ `Add Last Used Transition` (Cmd+T). **Shows:** a pale block "Cross Fade" on the cut at 0:06; message "Cross Fade (1.00 s)".
 2. Click the block on V1. **Shows:** "Transition" in the Inspector with Kind, Duration, Ease.
 3. `Duration`: type `0.5`, Return. **Shows:** 0.50 s, the block on V1 half as wide (the sound's block stays 1 s).
 4. Press Cmd+S.
@@ -173,7 +173,7 @@ ffmpeg -v error -y -ss 6 -i dist/skydive/out/trip-final.mp4 -frames:v 1 dist/sky
 
 ### 13. Text that is no time
 
-1. Click the page `Edit`. Click the time, type `abc`, Return. **Shows:** the box stays open with abc selected, an orange outline; the red line has not moved.
+1. Click the page `Edit`. Click the time, type `abc`, Return. **Shows:** the box stays open with abc selected, a red-brown outline; the red line has not moved.
 2. Press `Escape`. **Shows:** the old time.
 3. Click `second.mp4` on V1, the value beside `Duration`, type `abc`, Return. **Shows:** 00:00:04:00 as before.
 
@@ -181,7 +181,7 @@ ffmpeg -v error -y -ss 6 -i dist/skydive/out/trip-final.mp4 -frames:v 1 dist/sky
 
 ### 14. A move without room, a trim without sense
 
-1. With second.mp4 selected: `Start`, type `00:00:03:00`, Return. **Shows:** "No room" in orange under Start, the value 00:00:06:00 again, the clip not moved.
+1. With second.mp4 selected: `Start`, type `00:00:03:00`, Return. **Shows:** "No room" in brown-orange under Start, the value 00:00:06:00 again, the clip not moved.
 2. With the red line at 0:00: `Timeline` ▸ `Trim` ▸ `Trim End to Playhead (Tail)`. **Shows:** message "The playhead is outside the clip"; the clip is as long as before.
 
 **Pass:** press Cmd+S; check 14: still the same project.
@@ -207,7 +207,7 @@ ffmpeg -v error -y -ss 6 -i dist/skydive/out/trip-final.mp4 -frames:v 1 dist/sky
 ## Known limits for a screenshot-only operator
 
 - **Shrunk pictures.** Names under icons are 9 pt: look at a full-size picture when a screenshot is scaled below about 1280 wide.
-- **Small windows.** Use 1280 x 800 or more. Below about 1200 wide the project's name and its dot are not shown, and only Home and Jobs have their names at the top; near the smallest size the last pages are in a `More` menu beside the others. In a narrow Library, Search and Filter are a second row. On the Audio page below 1280 the Inspector's keyframe buttons are past its edge: right-click the value, or use the Edit page.
+- **Small windows.** Use 1280 x 800 or more. Below about 1200 wide the project's name and its dot are not shown, and only Home and Jobs have their names at the top; near the smallest size the last pages are in a `More` menu beside the others. In a narrow Library, Search and Filter are a second row. At 1280, Bold and Italic of a title are in a row "Style" of their own, and on the Audio page only the middle one of the Inspector's keyframe buttons is there.
 - **Small targets.** A clip's edge is 10 pt wide, the fade handle at its corner 10 pt, the volume line an 8 pt band. Use the values in the Inspector instead of dragging these.
 - **Same words twice.** "Edit" (menu, page), Format and Resolution (Export pane: the first ones change the project, those under Video the file), "Duration" (Library column, Inspector).
 - **Rows move.** A first title or music clip adds a track, so tracks shift down: take a new picture before clicking the timeline.
@@ -215,8 +215,8 @@ ffmpeg -v error -y -ss 6 -i dist/skydive/out/trip-final.mp4 -frames:v 1 dist/sky
 - **Messages cover the right end of the timeline** for up to 12 s. They have no close button.
 - **Long lists.** The Window menu is higher than an 800 pt window: scroll it. A title's Timing is below its Text settings: scroll the Inspector.
 - **Where the pointer is decides.** Keys such as Delete go to the pane under the pointer (outlined in blue with the setting on). Rest it over the Timeline before Delete.
-- **Hold Option alone** for half a second and the Navigator covers the window: a card of pages, panels and jobs. Escape closes it.
-- **The assistant's box** ("Ask about this clip...") lies over the lower part of the picture while a clip is selected. Settings ▸ General turns it off.
+- **Hold Option alone** for half a second and the Navigator covers the window: a card of pages, panels and jobs. Escape closes it, a click on a tile runs it.
+- **The assistant's box** ("Ask about this clip...") lies over the lower part of the picture while a clip is selected. Its × folds it to a small `Ask` button in the corner; `Ask` is grey while the box is empty. No case needs it.
 - **The wheel over the timeline zooms** it; Shift and the wheel move it sideways. The time at the right above the timeline ("0:00.0–0:14.3") is what is on screen: click it for set lengths.
 - **Typing goes to the open box.** After a title, press Escape before using a shortcut.
 - **Only on hover:** explanations (tooltips), among them why a greyed row is greyed, and the whole path of a file.
